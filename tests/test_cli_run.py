@@ -80,3 +80,15 @@ def test_backtest_writes_report(tmp_path, capsys) -> None:
     assert payload["status"] == "COMPLETED"
     assert payload["synthetic"] is True
     assert payload["artifacts"]["report"] == str(out)
+
+
+def test_cli_research_synthetic_writes_report(tmp_path, capsys) -> None:
+    out = tmp_path / "research.json"
+    payload = _run_json(capsys, ["research", "--synthetic", "--bars", "1000", "--out", str(out)])
+    assert payload["ok"] is True
+    assert payload["synthetic"] is True
+    assert payload["rows"] >= 1000
+    saved = json.loads(out.read_text())
+    assert saved["status"] == "ok"
+    assert saved["data"]["source"] == "synthetic"
+    assert saved["data"]["rows"] == payload["rows"]

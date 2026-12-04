@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import ccxt
+import pandas as pd
 import pytest
 
 from apex.data import DataValidationError, PublicMarketDataClient
 from apex.data.adapter import COLUMNS, SUPPORTED_TIMEFRAMES
+from apex.data.store import LocalDataStore
 from apex.safety import SafetyViolation
-
 
 START = 1_704_067_200_000
 HOUR = 3_600_000
@@ -197,3 +198,57 @@ def test_public_view_blocks_private_methods() -> None:
 
 def test_supported_timeframes_are_explicit() -> None:
     assert SUPPORTED_TIMEFRAMES == ("1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w")
+
+
+def test_memory_store_reuses_one_database_across_operations() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        frame = pd.DataFrame(
+            {
+                "timestamp": [START, START + HOUR],
+                "symbol": ["BTC/USD", "BTC/USD"],
+                "timeframe": ["1h", "1h"],
+                "open": [100.0, 101.0],
+                "high": [102.0, 103.0],
+                "low": [99.0, 100.0],
+                "close": [101.0, 102.0],
+                "volume": [10.0, 11.0],
+                "source": ["binanceus.public", "binanceus.public"],
+                "fetched_at": ["2024-01-01T00:00:00+00:00", "2024-01-01T00:00:00+00:00"],
+            }
+        )
+
+        assert store.upsert(frame, "BTC/USD", "1h") == 2
+        assert store.count("BTC/USD", "1h") == 2
+
+        fetched = store.fetch("BTC/USD", "1h")
+        assert len(fetched) == 2
+        assert fetched["timestamp"].tolist() == [START, START + HOUR]
+        assert store.count("BTC/USD", "1h", START, START + 2 * HOUR) == 2
+    finally:
+        store.close()
+
+
+def test_file_store_persists_bars_across_reopen(tmp_path) -> None:
+    path = tmp_path / "data.sqlite"
+    frame = pd.DataFrame(
+        {
+            "timestamp": [START, START + HOUR],
+            "symbol": ["BTC/USD", "BTC/USD"],
+            "timeframe": ["1h", "1h"],
+            "open": [100.0, 101.0],
+            "high": [102.0, 103.0],
+            "low": [99.0, 100.0],
+            "close": [101.0, 102.0],
+            "volume": [10.0, 11.0],
+            "source": ["binanceus.public", "binanceus.public"],
+            "fetched_at": ["2024-01-01T00:00:00+00:00", "2024-01-01T00:00:00+00:00"],
+        }
+    )
+
+    with LocalDataStore(path) as store:
+        assert store.upsert(frame, "BTC/USD", "1h") == 2
+
+    with LocalDataStore(path) as reopened:
+        assert reopened.count("BTC/USD", "1h") == 2
+        assert len(reopened.fetch("BTC/USD", "1h")) == 2

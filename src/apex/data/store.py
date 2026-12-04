@@ -16,7 +16,7 @@ from typing import Any, Iterable, Iterator
 import numpy as np
 import pandas as pd
 
-from .adapter import COLUMNS, DataValidationError
+from .adapter import DataValidationError
 from .timeframes import _timeframe_ms
 
 SCHEMA_VERSION = "1"
@@ -69,6 +69,9 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_STORE_COLUMNS = ("timestamp", "open", "high", "low", "close", "volume")
+
+
 def _prepare_frame(
     frame: pd.DataFrame, symbol: str, timeframe: str
 ) -> pd.DataFrame:
@@ -79,11 +82,11 @@ def _prepare_frame(
     if not isinstance(timeframe, str) or not timeframe.strip():
         raise DataStoreError("timeframe must be a non-empty string")
 
-    missing = [column for column in COLUMNS if column not in frame.columns]
+    missing = [column for column in _STORE_COLUMNS if column not in frame.columns]
     if missing:
         raise DataStoreError(f"bar frame is missing columns: {', '.join(missing)}")
 
-    out = frame.loc[:, list(COLUMNS)].copy()
+    out = frame.loc[:, list(_STORE_COLUMNS)].copy()
     out["symbol"] = symbol
     out["timeframe"] = timeframe
 
@@ -124,23 +127,44 @@ class LocalDataStore:
     """
 
     def __init__(self, path: str | Path):
-        self.path = Path(path).expanduser()
+        raw_path = str(path)
+        self.path = Path(raw_path).expanduser()
+        self._memory = raw_path == ":memory:"
+        self._memory_connection: sqlite3.Connection | None = None
+        if self._memory:
+            # A private in-memory database is per connection, so keep one
+            # persistent connection for the store's lifetime. Otherwise the
+            # schema created during construction would vanish on the next query.
+            self._memory_connection = sqlite3.connect(":memory:")
+            self._memory_connection.row_factory = sqlite3.Row
+            self._memory_connection.execute("PRAGMA busy_timeout=5000")
+            self._initialize_schema(self._memory_connection)
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as connection:
+            self._initialize_schema(connection)
+
+    def _initialize_schema(self, connection: sqlite3.Connection) -> None:
+        if not self._memory:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA synchronous=NORMAL")
-            connection.executescript(_CREATE_SQL)
-            connection.execute(
-                "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
-            )
-            connection.execute(
-                "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
-                (SCHEMA_VERSION,),
-            )
-            connection.commit()
+        connection.executescript(_CREATE_SQL)
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', ?)",
+            (SCHEMA_VERSION,),
+        )
+        connection.commit()
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
+        if self._memory:
+            if self._memory_connection is None:
+                raise DataStoreError("in-memory data store is closed")
+            yield self._memory_connection
+            return
         connection = sqlite3.connect(self.path, timeout=30.0)
         try:
             connection.row_factory = sqlite3.Row
@@ -235,14 +259,16 @@ class LocalDataStore:
         return int(row["min_ts"]), int(row["max_ts"])
 
     def close(self) -> None:
-        """No-op kept for symmetry with other store implementations."""
+        """Close the persistent in-memory connection when one is held."""
+        if self._memory_connection is not None:
+            self._memory_connection.close()
+            self._memory_connection = None
 
     def __enter__(self) -> "LocalDataStore":
         return self
 
     def __exit__(self, *exc: object) -> None:
-        return None
-
+        self.close()
 
 def grid_bar_count(start: int, end: int, timeframe_ms: int) -> int:
     """Number of regular grid bars in the half-open [start, end) range."""
