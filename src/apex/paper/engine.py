@@ -8,8 +8,9 @@ live-order code path; every order goes through :class:`PaperBroker`.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -144,7 +145,6 @@ def _metric(equity: pd.Series) -> dict[str, float]:
     returns = equity.pct_change().fillna(0.0)
     peak = equity.cummax()
     drawdown = (equity / peak - 1.0).clip(upper=0.0)
-    downside = returns[returns < 0]
     vol = float(returns.std(ddof=1) * math.sqrt(252)) if len(returns) > 1 else 0.0
     mean = float(returns.mean() * 252) if len(returns) > 1 else 0.0
     sharpe = float(mean / vol) if vol > 0 else 0.0

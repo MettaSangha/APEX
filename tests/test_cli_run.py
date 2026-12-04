@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from apex.cli import main
+from apex.cli import build_parser, main
 
 
 def _run_json(capsys, argv: list[str]) -> dict[str, Any]:
@@ -31,3 +31,16 @@ def test_cli_equal_weight_run_is_synthetic_paper_only(capsys) -> None:
     assert payload["synthetic"] is True
     assert payload["mode"] == "paper"
     assert payload["final_equity"] > 0
+
+
+def test_backtest_parser_keeps_output_option() -> None:
+    args = build_parser().parse_args(["backtest", "--out", "reports/custom.json"])
+    assert args.out == "reports/custom.json"
+
+def test_backtest_writes_report(tmp_path, capsys) -> None:
+    out = tmp_path / "report.json"
+    assert main(["backtest", "--out", str(out), "--bars", "120"]) == 0
+    payload = json.loads(out.read_text())
+    assert payload["status"] == "COMPLETED"
+    assert payload["synthetic"] is True
+    assert payload["artifacts"]["report"] == str(out)

@@ -18,7 +18,6 @@ import json
 import math
 import os
 import threading
-from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -28,11 +27,8 @@ import pandas as pd
 
 from .backtest.engine import run_backtest
 from .backtest.panel import build_panel, synthetic_bars
-from .backtest.signals import equal_weight, make_strategy
-from .config import ConfigError, load_config
+from .backtest.signals import make_strategy
 from .registry import ExperimentRegistry
-from .safety import assert_safety
-
 
 DEFAULT_REGISTRY = os.environ.get("APEX_REGISTRY_PATH", "data/apex_registry.sqlite3")
 
@@ -209,8 +205,6 @@ class APIServer:
         self._thread: threading.Thread | None = None
 
     def make_handler(self) -> type[BaseHTTPRequestHandler]:
-        server = self
-
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
@@ -234,7 +228,7 @@ class APIServer:
             def _query(self) -> dict[str, list[str]]:
                 return parse_qs(urlparse(self.path).query)
 
-            def do_GET(self) -> None:  # noqa: N802 - BaseHTTPRequestHandler API
+            def do_GET(self) -> None:
                 path = self._path()
                 if path == "/":
                     self._send(200, _DASHBOARD.encode("utf-8"), "text/html; charset=utf-8")
@@ -276,7 +270,7 @@ class APIServer:
                     return
                 self._error(404, "not found")
 
-            def do_POST(self) -> None:  # noqa: N802
+            def do_POST(self) -> None:
                 if self._path() != "/api/backtest":
                     self._error(404, "not found")
                     return
@@ -326,7 +320,6 @@ class APIServer:
                         strategy_version="1.0.0",
                         min_bars=lookback if strategy == "momentum" else 0,
                     )
-                    summary = result.summary()
                     self._json(200, {
                         "ok": True,
                         "synthetic": True,
@@ -338,7 +331,7 @@ class APIServer:
                         "total_return": result.total_return,
                         "sharpe": result.metrics.get("sharpe"),
                         "max_drawdown": result.metrics.get("max_drawdown"),
-                        "trade_count": int(len(result.trades)),
+                        "trade_count": len(result.trades),
                         "metrics": result.metrics,
                         "data_quality": result.data_quality,
                         "validation": result.validation,
@@ -365,7 +358,7 @@ class APIServer:
         Handler.registry_path = self.registry_path  # type: ignore[attr-defined]
         return Handler
 
-    def start(self) -> "APIServer":
+    def start(self) -> APIServer:
         if self._server is not None:
             raise RuntimeError("server is already running")
         handler = self.make_handler()
@@ -382,7 +375,7 @@ class APIServer:
             self._server = None
         self._thread = None
 
-    def __enter__(self) -> "APIServer":
+    def __enter__(self) -> APIServer:
         return self.start()
 
     def __exit__(self, exc_type, exc, tb) -> None:

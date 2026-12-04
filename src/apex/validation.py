@@ -15,11 +15,9 @@ Conventions
 from __future__ import annotations
 
 import math
-import random
-import warnings
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from itertools import combinations
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -522,7 +520,7 @@ class BootstrapResult(tuple):
         alpha: float,
         n_bootstraps: int,
         method: str,
-    ) -> "BootstrapResult":
+    ) -> BootstrapResult:
         return super().__new__(cls, (lower, upper, point_estimate, alpha, n_bootstraps, method))
 
     def __getitem__(self, key: Any) -> Any:
@@ -717,7 +715,7 @@ class WalkForwardSplit(tuple):
         *,
         purge_bars: int = 0,
         embargo_bars: int = 0,
-    ) -> "WalkForwardSplit":
+    ) -> WalkForwardSplit:
         train_array = np.asarray(train, dtype=np.int64)
         test_array = np.asarray(test, dtype=np.int64)
         return super().__new__(cls, (train_array, test_array))
@@ -887,7 +885,6 @@ def nested_cross_validation(
         inner = KFold(n_splits=inner_folds, shuffle=True, random_state=int(random_state) + fold_index)
         best_index = 0
         best_score = -math.inf
-        inner_scores: list[float] = []
         for candidate_index, candidate in enumerate(candidates):
             values: list[float] = []
             for inner_train, inner_val in inner.split(X_array[train_idx]):
@@ -930,8 +927,8 @@ def nested_cross_validation(
                 "selected_model": best_index,
                 "inner_score": best_score,
                 "outer_score": score,
-                "n_train": int(len(train_idx)),
-                "n_test": int(len(test_idx)),
+                "n_train": len(train_idx),
+                "n_test": len(test_idx),
             }
         )
     return {
