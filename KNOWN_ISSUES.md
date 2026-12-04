@@ -38,8 +38,8 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    `min_test_bars=100`, `embargo=24`, `bootstrap_n=100`) completed in
    27.31s with status `COMPLETED`, no coverage rejections, and all six
    candidates `REJECTED`. The earlier 90s kill is not reproduced; it may have
-   been a different configuration or resource contention. Keep the repro
-   config/manifest for regression.
+   been a different configuration or resource contention. The repro evidence is
+   committed at `c0056d1` in `reports/apex_600_repro/`.
 
 3. **Rejected paper orders persist without fills (Lead, low/medium).** A price
    resolution failure leaves an order row in the ledger with no fill. The ledger

@@ -102,11 +102,13 @@ concern.
   train_end 176/376, embargo 24; no coverage rejections; all six candidates
   `REJECTED`. Fold 1 test Sharpe 1.5159 (baseline 0.4955), fold 2 0.9305
   (baseline 1.2696); selections V-001-03 and V-001-02.
-- Manifest: scratch
-  `apex_600_repro/APEX-600-REPRO/manifest.json` (not committed; diagnostic).
+- Manifest: `reports/apex_600_repro/manifest.json` (committed at `c0056d1`);
+  full evidence and `SUMMARY.md` are in the same directory.
 - Interpretation: the earlier 90s kill is not reproduced with this
   configuration; it may have been a different configuration or resource
   contention. The pipeline completes and rejects all candidates in 27.31s.
+  The manifest records `min_folds=3` while the run used 2 folds; this is a
+  reproducibility check, not a min-folds-3 promotion.
 
 ## Worktree isolation evidence
 

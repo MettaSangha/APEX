@@ -42,7 +42,8 @@ capital allocation, and no verified performance claims.
    tournament/strategy audits (results pending) and verify any findings.
 2. Close the `assess_quality` window-completeness lead.
 3. Bounded 600-bar/2-fold tournament repro — DONE (27.31s, `COMPLETED`, all
-   candidates `REJECTED`); the earlier 90s kill was not reproduced.
+   candidates `REJECTED`; evidence `c0056d1`); the earlier 90s kill was not
+   reproduced.
 4. Monitor the 5000-bar 6-fold determinism harness (PID 23064): run1 is
    COMPLETED at 21:19:49Z; run2 is RUNNING and no comparison exists. It is
    slowing full-suite runs; decide whether to let it finish or stop/restart.

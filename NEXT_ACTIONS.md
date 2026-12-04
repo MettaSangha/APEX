@@ -25,7 +25,7 @@ reproduction/acceptance criterion and a commit only after evidence.
      status `COMPLETED`, no coverage rejections, all six candidates
      `REJECTED`.
    - Acceptance met. The earlier 90s kill is not reproduced with this config;
-     retain the manifest/config for regression.
+     evidence is committed at `c0056d1` in `reports/apex_600_repro/`.
 
 ## P1 — Close the data leads
 
