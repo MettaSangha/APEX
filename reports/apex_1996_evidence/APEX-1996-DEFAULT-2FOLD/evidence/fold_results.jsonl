@@ -1,0 +1,2 @@
+{"baseline_test_sharpe": 0.023854188537625266, "fold_id": 1, "selection": "V-001-03", "test_sharpe": 1.4639469585503344, "test_total_return": 0.0343818477201685, "test_trades": 10, "train_sharpe": 15.755581996424684}
+{"baseline_test_sharpe": 8.48673449660157, "fold_id": 2, "selection": "V-001-01", "test_sharpe": 9.60294778710361, "test_total_return": 0.3919067032333492, "test_trades": 34, "train_sharpe": 4.131849554394635}
