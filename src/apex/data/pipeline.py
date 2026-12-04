@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 
 from .adapter import PublicMarketDataClient
-from .store import LocalDataStore, assert_in_range, ensure_complete, grid_bar_count
+from .store import LocalDataStore, assert_in_range, ensure_complete, first_grid_bar, grid_bar_count
 
 
 class DataFetchError(RuntimeError):
@@ -20,7 +20,7 @@ def _count_for_range(
 ) -> int:
     if end <= start or timeframe_ms <= 0:
         return 0
-    first = start + ((-start) % timeframe_ms)
+    first = first_grid_bar(start, timeframe_ms)
     if first >= end:
         return 0
     return (end - 1 - first) // timeframe_ms + 1

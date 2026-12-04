@@ -9,11 +9,30 @@ import pytest
 from apex.data import DataValidationError, PublicMarketDataClient
 from apex.data.adapter import COLUMNS, SUPPORTED_TIMEFRAMES
 from apex.data.pipeline import DataFetchError, load_range
-from apex.data.store import LocalDataStore
+from apex.data.store import LocalDataStore, ensure_complete
 from apex.safety import SafetyViolation
 
 START = 1_704_067_200_000
 HOUR = 3_600_000
+
+
+def _one_row(timestamp: int, timeframe: str = "1h") -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {
+                "timestamp": timestamp,
+                "symbol": "BTC/USD",
+                "timeframe": timeframe,
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.5,
+                "volume": 10.0,
+                "source": "binanceus.public",
+                "fetched_at": "2024-01-01T00:00:00+00:00",
+            }
+        ]
+    )
 
 
 def _bar(offset: int, *, o: float = 100.0, h: float = 101.0, l: float = 99.0, c: float = 100.5, v: float = 10.0):
@@ -257,6 +276,33 @@ def test_load_range_rejects_gapped_local_range() -> None:
             load_range(store, "BTC/USD", "1h", START, START + 10 * HOUR)
     finally:
         store.close()
+
+
+def test_monday_opened_1w_grid_is_complete() -> None:
+    frame = _one_row(START, "1w")
+    assert ensure_complete(frame, "BTC/USD", "1w", START, START + 7 * 24 * HOUR) is True
+
+
+def test_load_range_accepts_monday_opened_1w() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        assert store.upsert(_one_row(START, "1w"), "BTC/USD", "1w") == 1
+        loaded = load_range(store, "BTC/USD", "1w", START, START + 7 * 24 * HOUR)
+        assert len(loaded) == 1
+        assert int(loaded["timestamp"].iloc[0]) == START
+    finally:
+        store.close()
+
+
+def test_1w_grid_rejects_non_monday_timestamp() -> None:
+    frame = _one_row(START + HOUR, "1w")
+    assert ensure_complete(frame, "BTC/USD", "1w", START, START + 7 * 24 * HOUR) is False
+
+
+def test_count_for_range_uses_monday_1w_grid() -> None:
+    from apex.data.pipeline import _count_for_range
+
+    assert _count_for_range(START, START + 7 * 24 * HOUR, 604_800_000, 1000) == 1
 
 
 def test_file_store_persists_bars_across_reopen(tmp_path) -> None:
