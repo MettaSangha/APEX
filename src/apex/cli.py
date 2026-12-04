@@ -13,6 +13,9 @@ import os
 import sys
 from pathlib import Path
 
+from .backtest.engine import run_backtest
+from .backtest.panel import build_panel, synthetic_bars
+from .backtest.signals import make_strategy
 from .config import ConfigError, load_config
 from .registry import ExperimentRegistry
 from .safety import assert_safety
@@ -69,6 +72,15 @@ def build_parser() -> argparse.ArgumentParser:
     reg_promote.add_argument("--ref", required=True)
     reg_promote.add_argument("--reason", default="")
     reg_promote.add_argument("--db", default=None)
+
+    run_parser = sub.add_parser("run", help="Run a paper-only synthetic backtest and print a JSON summary")
+    run_parser.add_argument("--strategy", choices=["momentum", "equal_weight"], default="momentum")
+    run_parser.add_argument("--lookback", type=int, default=20)
+    run_parser.add_argument("--bars", type=int, default=300)
+    run_parser.add_argument("--timeframe", default="1h")
+    run_parser.add_argument("--symbol", default="BTC/USD")
+    run_parser.add_argument("--initial-equity", type=float, default=10000.0)
+    run_parser.add_argument("--config", default=None, help="Safety config to validate first (default: config.toml or config.example.toml)")
 
     return parser
 
@@ -189,6 +201,72 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_run(args: argparse.Namespace) -> int:
+    """Run a clearly labeled synthetic paper backtest.
+
+    This is a local, deterministic smoke path. It never touches network
+    endpoints and does not use a live account or order path.
+    """
+    config_path = args.config
+    if config_path is None:
+        for candidate in ("config.toml", "config.example.toml"):
+            if Path(candidate).exists():
+                config_path = candidate
+                break
+    if config_path is None:
+        print(json.dumps({"ok": False, "error": "No configuration file found"}, sort_keys=True))
+        return 2
+    try:
+        config = load_config(config_path)
+        assert_safety(config)
+    except (ConfigError, OSError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 2
+
+    try:
+        bars = synthetic_bars(bars=args.bars, symbol=args.symbol, timeframe=args.timeframe)
+        panel = build_panel(bars)
+        if args.strategy == "momentum":
+            fn = make_strategy("momentum", lookback=args.lookback)
+            min_bars = args.lookback
+        else:
+            fn = make_strategy("equal_weight")
+            min_bars = 0
+        result = run_backtest(
+            panel,
+            fn,
+            initial_equity=args.initial_equity,
+            strategy_name=args.strategy,
+            strategy_version="1.0.0",
+            min_bars=min_bars,
+        )
+    except Exception as exc:  # Keep CLI failures machine-readable.
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 1
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "synthetic": True,
+                "mode": "paper",
+                "strategy": args.strategy,
+                "lookback": args.lookback if args.strategy == "momentum" else None,
+                "bars": args.bars,
+                "timeframe": args.timeframe,
+                "symbol": args.symbol,
+                "final_equity": float(result.final_equity),
+                "total_return": float(result.total_return),
+                "sharpe": result.metrics.get("sharpe"),
+                "max_drawdown": result.metrics.get("max_drawdown"),
+                "trade_count": int(len(result.trades)),
+            },
+            sort_keys=True,
+        )
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     parser.add_argument("--config", default="config.toml")
@@ -198,10 +276,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "doctor":
         return cmd_doctor(args)
-    if args.command == "init":
-        return cmd_init(args)
     if args.command == "registry":
         return _cmd_registry(args)
+    if args.command == "run":
+        return cmd_run(args)
     parser.print_error(f"Unknown command: {args.command}")
     return 2
 

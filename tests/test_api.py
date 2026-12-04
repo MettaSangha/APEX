@@ -1,0 +1,161 @@
+"""Regression tests for the local read-only API and embedded dashboard."""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.request
+from typing import Any
+
+import pytest
+
+from apex.api import APIServer
+from apex.registry import ExperimentRegistry
+
+
+@pytest.fixture
+def api(monkeypatch, tmp_path):
+    # The global unit-test fixture blocks sockets, including loopback. These
+    # tests exercise only the server's own 127.0.0.1 listener; undo the guard
+    # for the duration of this test so the local HTTP path is actually covered.
+    monkeypatch.undo()
+    db = tmp_path / "registry.sqlite3"
+    server = APIServer(str(db), host="127.0.0.1", port=0).start()
+    base = f"http://127.0.0.1:{server._server.server_address[1]}"
+    try:
+        yield base, str(db)
+    finally:
+        server.stop()
+
+
+def _get(base: str, path: str) -> tuple[int, Any]:
+    status = 200
+    try:
+        with urllib.request.urlopen(base + path, timeout=5) as response:
+            status = response.status
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        raw = exc.read()
+    try:
+        return status, json.loads(raw)
+    except json.JSONDecodeError:
+        return status, raw.decode("utf-8")
+
+
+def _post(base: str, body: object) -> tuple[int, Any]:
+    data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(
+        base + "/api/backtest",
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read())
+
+
+def test_health_is_paper_only(api) -> None:
+    base, db = api
+    status, payload = _get(base, "/api/health")
+    assert status == 200
+    assert payload["mode"] == "paper"
+    assert payload["live_enabled"] is False
+    assert payload["registry_path"] == db
+    assert payload["registry_exists"] is False
+
+
+def test_dashboard_is_served_from_root(api) -> None:
+    base, _ = api
+    status, body = _get(base, "/")
+    assert status == 200
+    assert "APEX local research" in body
+    assert "Synthetic backtest" in body
+
+
+def test_empty_registry_lists_no_runs(api) -> None:
+    base, _ = api
+    status, payload = _get(base, "/api/runs?limit=20")
+    assert status == 200
+    assert payload == {"runs": [], "count": 0}
+
+
+def test_invalid_limit_is_rejected(api) -> None:
+    base, _ = api
+    status, payload = _get(base, "/api/runs?limit=abc")
+    assert status == 400
+    assert "limit must be an integer" in payload["error"]
+
+
+def test_backtest_is_synthetic_and_writes_no_registry_rows(api) -> None:
+    base, db = api
+    status, payload = _post(
+        base,
+        {
+            "strategy": "momentum",
+            "lookback": 20,
+            "bars": 300,
+            "timeframe": "1h",
+            "symbol": "BTC/USD",
+            "initial_equity": 10000,
+        },
+    )
+    assert status == 200
+    assert payload["ok"] is True
+    assert payload["synthetic"] is True
+    assert payload["run_id"]
+    assert payload["strategy_name"] == "momentum"
+    assert payload["final_equity"] > 0
+    assert len(payload["equity"]["timestamps"]) == len(payload["equity"]["values"])
+
+    with ExperimentRegistry(db) as registry:
+        assert registry.list_runs() == []
+
+
+def test_backtest_accepts_equal_weight(api) -> None:
+    base, _ = api
+    status, payload = _post(base, {"strategy": "equal_weight", "bars": 200})
+    assert status == 200
+    assert payload["synthetic"] is True
+    assert payload["strategy_name"] == "equal_weight"
+    assert payload["final_equity"] > 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"strategy": "unknown", "bars": 200},
+        {"strategy": "momentum", "bars": 10},
+        {"strategy": "momentum", "bars": 200, "lookback": 0},
+        {"strategy": "momentum", "bars": 200, "initial_equity": -1},
+        {"strategy": "momentum", "bars": 200, "timeframe": "2h"},
+        [],
+    ],
+)
+def test_backtest_rejects_invalid_payloads(api, payload) -> None:
+    base, _ = api
+    status, response = _post(base, payload)
+    assert status == 400
+    assert "error" in response
+
+
+def test_backtest_rejects_malformed_json(api) -> None:
+    base, _ = api
+    status, response = _post(base, b"{not-json")
+    assert status == 400
+    assert "invalid JSON body" in response["error"]
+
+
+def test_unknown_run_is_404(api) -> None:
+    base, _ = api
+    status, payload = _get(base, "/api/runs/does-not-exist")
+    assert status == 404
+
+
+def test_get_backtest_is_405(api) -> None:
+    base, _ = api
+    status, _ = _get(base, "/api/backtest")
+    assert status == 405
