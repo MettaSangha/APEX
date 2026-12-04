@@ -3,8 +3,9 @@
 Last updated: 2026-12-04 (Haiti Standard Time, UTC-05:00)
 Repository: `C:/Users/metta/Desktop/APEX`
 Branch: `fix/a3-order-lifecycle` (not merged to main)
-Last verified commit: `617612b` — "Complete A3 order lifecycle and ledger hardening"
-Prior verified: `721c3bd` (engine dedupe), `d92c92d` (order-ID fingerprint),
+Last verified commit: `8f99145` — "Make PBO eligibility explicit and fail closed"
+Prior verified: `617612b` (A3 order lifecycle), `721c3bd` (engine
+  dedupe), `d92c92d` (order-ID fingerprint),
   `29b247d` (tournament validation gaps), `809ca10` (paper sell-fee sign),
   `793dd00` (larger 6-fold reproducibility), `b420636` (1w grid),
   `7a38aab` (harness), `bc74a0f` (1996 evidence), `f5c7f26` (load_range)
@@ -35,21 +36,23 @@ capital allocation, and no verified performance claims.
   read-only API/dashboard surface.
 - **Tournament** — `run_cycle`, `make_folds`, candidate lifecycle/rejection
   reasons, fold coverage, and a committed 1996 evidence bundle.
-- **Verification** — full suite: **168 passed, 2 skipped** (45.75s) at
-  `617612b` (A3); earlier `721c3bd` was 146/2 (26.50s). Focused
-  `tests/test_data.py`: 20 passed (4.78s). Earlier `b420636` (136/2),
-  `f5c7f26` (132/2), and `bc74a0f` (132/2) remain valid for their commits.
+- **Verification** — full suite: **174 passed, 2 skipped** (51.99s) at
+  `8f99145` (T4); earlier `617612b` was 168/2 (45.75s) and `721c3bd` was
+  146/2 (26.50s). Focused `tests/test_data.py`: 20 passed (4.78s). Earlier
+  `b420636` (136/2), `f5c7f26` (132/2), and `bc74a0f` (132/2) remain valid
+  for their commits.
 
 ## Active tasks
 
 1. Review the completed audit findings (`AUDIT_FINDINGS.md`); A1/A2/A3/A4 and
-   T1/T2/T3 are fixed. Track the open items, starting with T4.
+   T1-T4 are fixed. Track the open items, starting with T5.
 2. Close the `assess_quality` window-completeness lead.
 3. **A3 order lifecycle — DONE (`617612b`).** Tombstone contract, legacy
    migration guard, ledger fill guards, and restart/conflict/rollback
    regressions pass; full suite 168/2. No remaining A3 action.
-4. PBO not-evaluable governance (T4) — add the explicit config warning and
-   rejection reason; 2/3-fold cycles must fail closed with a clear reason.
+4. **T4 PBO eligibility — DONE (`8f99145`).** Explicit cycle `pbo_status`,
+   manifest/result exposure, warnings, fail-closed statistical gate, and
+   PBO-not-evaluable rejection reasons; 174/2. No remaining T4 action.
 5. Traceability/governance gaps T5-T9 and the low/process items A5-A11.
 6. The 5000-bar 6-fold harness is DONE: run1/run2 COMPLETED, substantive
    comparison equal, raw differences only volatile metadata; evidence
@@ -58,8 +61,7 @@ capital allocation, and no verified performance claims.
 ## Blockers and open risks
 
 - The audits are complete; findings are in `AUDIT_FINDINGS.md`. Fixed: A1,
-  A2, A3, A4, T1, T2, T3. Open: T4 (PBO not-evaluable governance), T5-T9,
-  and A5-A11.
+  A2, A3, A4, T1, T2, T3, T4. Open: T5-T9, and A5-A11.
 - The 2-fold/600-bar stall is not reproduced in a bounded 27.31s run; the
   900-bar 1996 reproduction also completed with all candidates rejected. The
   earlier 90s kill may have been a different config or resource contention.
@@ -77,7 +79,7 @@ capital allocation, and no verified performance claims.
 
 ## Next highest-priority action
 
-Close T4 (PBO not-evaluable governance) and then T5 (parameter sensitivity);
-A3 is done at `617612b` (168/2). The `assess_quality` window-completeness
+Close T5 (parameter sensitivity), then T6/T7; A3 (`617612b`, 168/2) and
+T4 (`8f99145`, 174/2) are done. The `assess_quality` window-completeness
 lead remains. The 1w grid, audit fixes, 600-bar repro, and 5000-bar harness
 verification are complete.

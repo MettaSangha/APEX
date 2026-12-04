@@ -9,8 +9,8 @@ reproduction/acceptance criterion and a commit only after evidence.
    `AUDIT_FINDINGS.md`. A1/A2/A3/A4 are fixed; A5-A11 remain open. Read-only;
    no file modifications. A3 is at `617612b` (168/2).
 
-2. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
-   T4-T9 remain open. Read-only; no file modifications.
+2. **Tournament/strategy-evaluation audit — COMPLETED.** T1-T4 are fixed;
+   T5-T9 remain open. Read-only; no file modifications.
 
 3. **Bounded tournament reproduction — DONE.**
    - 600 bars, 2 symbols, 1h, seed 20261204, folds 2, `min_test_bars=100`,
@@ -57,10 +57,11 @@ reproduction/acceptance criterion and a commit only after evidence.
    only performance charts.
 10. **Independent risk approval workflow** — separate from generation and
     backtesting; no self-approval.
-11. **PBO not-evaluable governance (T4).** Add an explicit config warning when
-    `folds < 4` or `folds < min_folds`, and a rejection reason that says PBO
-    is not evaluable. Acceptance: 2/3-fold cycles fail closed with the
-    specific reason; no false promotion.
+11. **PBO not-evaluable governance (T4) — DONE (`8f99145`).** `pbo_status`
+    exposes folds/min_folds/eligible/status/reason/warnings in the manifest
+    and result; the statistical gate fails closed when PBO is not evaluable;
+    rejection reasons name the condition. Acceptance met: 2/3-fold cycles
+    fail closed with the specific reason; 174/2.
 12. **Traceability/governance gaps T5-T9 and process/low items A5-A11.**
     Work from `AUDIT_FINDINGS.md`; prioritize T5 (parameter sensitivity),
     T6/T7 (per-hypothesis fold evidence and rejected hypotheses), and T8

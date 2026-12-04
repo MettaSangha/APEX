@@ -16,6 +16,7 @@
 | T1 | `min_folds` was a no-op when `folds < min_folds`; the multiple-testing gate was silently inert | High | `29b247d` |
 | T2 | `_cycle_id` omitted risk/stress/DSR knobs; `resume=True` could replay stale evidence | Medium | `29b247d` |
 | T3 | `volatility_target`/`regime_trend` annualized hourly bars with `sqrt(365)` instead of 8760, overstating weights ~4.9x | Medium | `29b247d` |
+| T4 | PBO was unevaluable below 4 folds without an explicit status/warning, and low-fold reasons were misattributed | High governance | `8f99145` |
 | A4 | `PaperEngine` result lists duplicated fills/orders when a strategy resubmitted the same order ID | Medium | `721c3bd` |
 | A3 | Rejected orders persisted as statusless accepted orders; rejections lived only in the in-memory broker list | Medium | `617612b` |
 
@@ -37,12 +38,19 @@ A3 is implemented as a tombstone contract, not a purge:
 
 The broker exposes `persisted` on each `Rejection`: `True` when the rejection has a durable order tombstone, `False` for transient requests (malformed/hold, conflict, non-terminal duplicate, or terminal-commit failure). The ledger, not the in-memory list, is the source of truth.
 
+## T4 PBO eligibility (explicit and fail closed)
+
+- PBO requires at least four folds. A cycle also requires the configured `min_folds` to be met by the actual fold geometry. Either condition makes PBO not evaluable.
+- `run_cycle` records `pbo_status` in the manifest and result with `folds`, `min_folds`, `pbo_min_folds`, `eligible`, `status` (`EVALUABLE`/`NOT_EVALUABLE`), `reason`, and `warnings`. A 2-fold/min_folds=3 cycle says both conditions; a 3-fold/min_folds=3 cycle names only the 4-fold requirement.
+- When PBO is not evaluable, the candidate PBO is marked `evaluated=false` and `pbo_eligible=false`; `_statistical_audit` cannot pass; the rejection reason includes `PBO not evaluable: <reason>` instead of a generic statistical failure. The cycle still completes with candidates rejected; no candidate can be promoted.
+- Boundaries: 2/3 not evaluable for both reasons, 3/3 not evaluable for PBO only, 3/4 not evaluable for both, 4/3 and 4/4 evaluable. A 400-bar/2-fold/min_folds=3 cycle produces all-rejected candidates with the explicit reason; 174/2 verified.
+
 ## Confirmed open (prioritized)
 
 | ID | Finding | Severity | Status | Next |
 |---|---|---|---|---|
 | A3 | Rejected orders persist as statusless accepted orders; rejections live only in the in-memory broker list | Medium | Fixed (`617612b`) | Tombstone contract, migration guard, ledger guards, restart/conflict/rollback tests, 168/2 verified; no remaining A3 action. |
-| T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Open | Explicit config warning and PBO-not-evaluable rejection reason |
+| T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Fixed (`8f99145`) | Explicit cycle `pbo_status`, manifest/result exposure, warnings, fail-closed statistical gate, PBO-not-evaluable rejection reason, 174/2 verified; no remaining T4 action. |
 | T5 | Parameter-sensitivity gate vetoes a hypothesis if any variant is invalid in any fold, even when selected variants cover every fold | Medium latent | Open | Gate on selected variants/complete coverage |
 | T6 | Manifest `fold_results` shows the global winner, not the per-hypothesis selected variants | Low-medium | Open | Add per-hypothesis fold table |
 | T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Open | Emit rejected lifecycle records |
