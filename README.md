@@ -26,8 +26,8 @@ The package uses setuptools and a `src/` layout. `pytest` is the test runner.
 ```bash
 apex doctor --config config.example.toml
 apex init
-apex backtest synthetic --strategy momentum --lookback 20 --out reports/synthetic.json
-apex research synthetic --out reports/research.json
+apex backtest --strategy momentum --lookback 20 --out reports/synthetic.json
+apex research --synthetic --out reports/research.json
 apex registry run reports/research.json --experiment synthetic-study
 ```
 

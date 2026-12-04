@@ -38,6 +38,12 @@ def test_backtest_parser_keeps_output_option() -> None:
     assert args.out == "reports/custom.json"
 
 
+def test_readme_quick_start_backtest_and_research_commands_are_valid() -> None:
+    parser = build_parser()
+    parser.parse_args(["backtest", "--strategy", "momentum", "--out", "reports/synthetic.json"])
+    parser.parse_args(["research", "--synthetic", "--out", "reports/research.json"])
+
+
 def test_cli_api_dispatches_to_server(monkeypatch) -> None:
     captured: dict[str, object] = {}
 
