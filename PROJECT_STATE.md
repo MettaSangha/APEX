@@ -41,8 +41,8 @@ capital allocation, and no verified performance claims.
 1. Review the two dispatched read-only architecture/risk/API and
    tournament/strategy audits (results pending) and verify any findings.
 2. Close the `assess_quality` window-completeness lead.
-3. Reproduce the suspected 2-fold/600-bar tournament stall with a bounded
-   timeout and stack capture.
+3. Bounded 600-bar/2-fold tournament repro — DONE (27.31s, `COMPLETED`, all
+   candidates `REJECTED`); the earlier 90s kill was not reproduced.
 4. Monitor the 5000-bar 6-fold determinism harness (PID 23064): run1 is
    COMPLETED at 21:19:49Z; run2 is RUNNING and no comparison exists. It is
    slowing full-suite runs; decide whether to let it finish or stop/restart.
@@ -53,8 +53,9 @@ capital allocation, and no verified performance claims.
 - The architecture/risk/API and tournament/strategy audits are in progress
   (two read-only agents dispatched); their results are pending, so no final
   audit reports exist yet.
-- The 2-fold/600-bar stall is unconfirmed. The 900-bar 1996 reproduction
-  completed with all candidates rejected.
+- The 2-fold/600-bar stall is not reproduced in a bounded 27.31s run; the
+  900-bar 1996 reproduction also completed with all candidates rejected. The
+  earlier 90s kill may have been a different config or resource contention.
 - The `assess_quality` window-blindness is an open lead. The 1w Monday-open
   rejection is fixed and covered by `b420636`.
 - The 5000-bar 6-fold determinism harness is still RUNNING: run1 COMPLETED at
@@ -70,6 +71,6 @@ capital allocation, and no verified performance claims.
 ## Next highest-priority action
 
 Review the dispatched read-only audit results, verify any findings, and close
-the `assess_quality` window-completeness lead. The 1w Monday-grid fix is
-complete; the next implementation priority is the tournament stall
-investigation and the harness decision.
+the `assess_quality` window-completeness lead. The 1w Monday-grid fix and the
+bounded 600-bar/2-fold tournament repro are complete; the harness decision
+and the audit findings remain.

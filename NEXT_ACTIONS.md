@@ -19,11 +19,13 @@ reproduction/acceptance criterion and a commit only after evidence.
      candidate lifecycle, DSR/PBO/multiple-testing inputs.
    - Acceptance: final findings and the 2-fold/600-bar repro result.
 
-3. **Bounded tournament reproduction.**
-   - Run a 600-bar/2-fold cycle with a hard timeout and faulthandler stack
-     capture; compare with the completed 900-bar 1996 reproduction.
-   - Acceptance: recorded runtime and either a clean completion or a stack
-     identifying the stall.
+3. **Bounded tournament reproduction — DONE.**
+   - 600 bars, 2 symbols, 1h, seed 20261204, folds 2, `min_test_bars=100`,
+     `embargo=24`, `bootstrap_n=100`, cost stress 2.0: rc 0, 27.31s,
+     status `COMPLETED`, no coverage rejections, all six candidates
+     `REJECTED`.
+   - Acceptance met. The earlier 90s kill is not reproduced with this config;
+     retain the manifest/config for regression.
 
 ## P1 — Close the data leads
 

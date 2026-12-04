@@ -32,11 +32,14 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    this cycle. Next: add a focused test with an explicit expected row count and
    decide the API (expected_rows/window) before changing behavior.
 
-2. **2-fold/600-bar tournament stall (Unconfirmed, medium).** An earlier
-   long-running 2-fold/600-bar cycle was killed without a stack. The 900-bar
-   1996 reproduction completed with all candidates rejected. Next: run a
-   bounded 600-bar/2-fold cycle with a hard timeout and faulthandler stack
-   capture; record runtime and stack if it hangs.
+2. **2-fold/600-bar tournament stall (Not reproduced, low/medium).** An
+   earlier long-running 2-fold/600-bar cycle was killed without a stack. A
+   bounded 600-bar/2-fold run (2 symbols, 1h, seed 20261204,
+   `min_test_bars=100`, `embargo=24`, `bootstrap_n=100`) completed in
+   27.31s with status `COMPLETED`, no coverage rejections, and all six
+   candidates `REJECTED`. The earlier 90s kill is not reproduced; it may have
+   been a different configuration or resource contention. Keep the repro
+   config/manifest for regression.
 
 3. **Rejected paper orders persist without fills (Lead, low/medium).** A price
    resolution failure leaves an order row in the ledger with no fill. The ledger

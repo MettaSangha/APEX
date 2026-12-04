@@ -90,6 +90,24 @@ concern.
   `first_grid_bar(START, 1w) == 1704067200000`, grid count 1,
   `ensure_complete` True, and `load_range` returns one bar.
 
+### 6. Bounded 600-bar/2-fold tournament reproduction
+
+- Config: 600 bars, 2 symbols (BTC/USD, ETH/USD), 1h, seed 20261204,
+  folds 2, `min_test_bars=100`, `embargo=24`, `bootstrap_n=100`,
+  `bootstrap_block=24`, cost stress 2.0, `min_validation_dsr=0.95`,
+  `max_pbo=0.5`, `max_drawdown=-0.2`, `min_fold_sharpe=-0.5`,
+  `allow_paper_trading=False`, `approve_for_review=False`.
+- Result: rc 0, 27.31s (32.08s wall), status `COMPLETED`,
+  `completed_at=2026-12-04T21:24:43.383014Z`; folds [200,400) and [400,600),
+  train_end 176/376, embargo 24; no coverage rejections; all six candidates
+  `REJECTED`. Fold 1 test Sharpe 1.5159 (baseline 0.4955), fold 2 0.9305
+  (baseline 1.2696); selections V-001-03 and V-001-02.
+- Manifest: scratch
+  `apex_600_repro/APEX-600-REPRO/manifest.json` (not committed; diagnostic).
+- Interpretation: the earlier 90s kill is not reproduced with this
+  configuration; it may have been a different configuration or resource
+  contention. The pipeline completes and rejects all candidates in 27.31s.
+
 ## Worktree isolation evidence
 
 A linked worktree proof was run at `054ce6e`: `apex_wt_verify` on
@@ -104,8 +122,9 @@ not in main.
 - The architecture/risk/API and tournament/strategy audits are in progress
   (two read-only agents dispatched); results are pending. The paper-order-ID
   finding was confirmed and fixed.
-- The 2-fold/600-bar tournament stall is unconfirmed; the 900-bar 1996
-  reproduction completed with all candidates rejected.
+- The 2-fold/600-bar stall is not reproduced in a bounded 27.31s run; the
+  900-bar 1996 reproduction also completed with all candidates rejected. The
+  earlier 90s kill may have been a different config or resource contention.
 - The `assess_quality` window-blindness remains an open lead. The
   Monday-opened 1w rejection is fixed by `b420636`.
 - The 5000-bar 6-fold determinism harness is still RUNNING: run1 COMPLETED at
