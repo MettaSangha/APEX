@@ -45,6 +45,26 @@ class Rejection:
         }
 
 
+def _same_paper_order(order: Order, stored: Mapping[str, Any]) -> bool:
+    """Compare the trade-identifying fields of an order and a stored order."""
+    stored_limit = stored.get("limit_price")
+    return (
+        str(stored.get("symbol")) == order.symbol
+        and str(stored.get("side", "")).lower() == order.normalized_side
+        and float(stored.get("quantity", 0.0)) == float(order.quantity)
+        and str(stored.get("order_type")) == order.order_type
+        and (
+            (stored_limit is None and order.limit_price is None)
+            or (
+                stored_limit is not None
+                and order.limit_price is not None
+                and float(stored_limit) == float(order.limit_price)
+            )
+        )
+        and bool(stored.get("reduce_only")) == bool(order.reduce_only)
+    )
+
+
 class PaperBroker:
     """A deterministic, paper-only spot broker.
 
@@ -147,11 +167,26 @@ class PaperBroker:
             return Rejection(parsed.order_id, parsed.symbol, parsed.side, "hold order has no target")
         if timestamp is not None:
             parsed = _replace_timestamp(parsed, timestamp)
-        # Order IDs are idempotent: a re-submission of an already-filled order
-        # returns the original fill instead of trading the position twice.
-        existing_fills = self.ledger.get_fills(parsed.order_id)
-        if existing_fills:
-            return existing_fills[0]
+        # Order IDs are idempotent only for the same payload.  A retry with a
+        # different symbol/side/quantity must not be attributed to the original
+        # fill or silently executed as the original order.
+        existing_orders = [
+            order
+            for order in self.ledger.get_orders()
+            if order.get("order_id") == parsed.order_id
+        ]
+        if existing_orders:
+            original = existing_orders[0]
+            if not _same_paper_order(parsed, original):
+                return Rejection(
+                    parsed.order_id,
+                    parsed.symbol,
+                    parsed.side,
+                    "order_id reused with different payload",
+                )
+            existing_fills = self.ledger.get_fills(parsed.order_id)
+            if existing_fills:
+                return existing_fills[0]
         try:
             self.ledger.record_order(parsed)
         except PaperOrderError as exc:

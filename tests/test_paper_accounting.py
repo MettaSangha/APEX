@@ -179,3 +179,21 @@ def test_paper_engine_executes_buy_and_partial_close():
     assert final["quantity"] == pytest.approx(5.0)
     assert final["average_cost"] == pytest.approx(100.0)
     assert final["realized_pnl"] == pytest.approx(50.0)
+
+
+def test_order_id_reuse_with_different_symbol_is_rejected():
+    broker = PaperBroker(initial_cash=100_000.0, fee_bps=0.0, slippage_bps=0.0)
+    first = broker.submit_order(
+        Order("BTC/USD", "buy", 1.0, order_id="shared"), price=100.0
+    )
+    assert isinstance(first, Fill)
+
+    second = broker.submit_order(
+        Order("ETH/USD", "buy", 10.0, order_id="shared"), price=10.0
+    )
+    assert isinstance(second, Rejection)
+    assert "different payload" in second.reason
+    assert broker.get_position("ETH/USD").is_flat
+    assert len(broker.get_orders()) == 1
+    assert len(broker.get_fills()) == 1
+    assert broker.get_position("BTC/USD").quantity == 1.0
