@@ -11,21 +11,21 @@ import argparse
 import json
 import os
 import sys
-from collections.abc import Mapping
-from typing import Any
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
+from .agents import DEFAULT_REGISTRY_PATH, AgentError, ResearchAgent
 from .backtest.engine import run_backtest
 from .backtest.panel import build_panel, synthetic_bars
 from .backtest.signals import make_strategy
 from .config import ConfigError, load_config
 from .data.adapter import PublicMarketDataClient
-from .data.timeframes import _timeframe_ms
-from .data.synthetic import SyntheticMarketDataClient
 from .data.pipeline import ensure_bars
 from .data.store import LocalDataStore
+from .data.synthetic import SyntheticMarketDataClient
+from .data.timeframes import _timeframe_ms
 from .registry import ExperimentRegistry, RegistryError
 from .research.engine import ResearchError, run_research, write_research_report
 from .safety import assert_safety
@@ -117,6 +117,26 @@ def build_parser() -> argparse.ArgumentParser:
     backtest_parser.add_argument("--initial-equity", type=float, default=10000.0)
     backtest_parser.add_argument("--out", default="reports/backtest.json")
     backtest_parser.add_argument("--config", default=None)
+
+    agent_parser = sub.add_parser("agent", help="Run the paper-only synthetic research agent")
+    agent_sub = agent_parser.add_subparsers(dest="agent_command", required=True)
+    agent_run = agent_sub.add_parser("run", help="Run a synthetic research study and record it")
+    agent_run.add_argument("--experiment", default="agent-run", help="Experiment id in the registry")
+    agent_run.add_argument("--strategy", choices=["momentum", "equal_weight"], default="momentum")
+    agent_run.add_argument("--symbols", nargs="+", default=["BTC/USD"], help="Symbols to study")
+    agent_run.add_argument("--timeframe", default="1h")
+    agent_run.add_argument("--bars", type=int, default=600)
+    agent_run.add_argument("--lookback", type=int, default=20)
+    agent_run.add_argument("--initial-equity", type=float, default=10000.0)
+    agent_run.add_argument("--fee-bps", type=float, default=2.0)
+    agent_run.add_argument("--spread-bps", type=float, default=0.5)
+    agent_run.add_argument("--slippage-bps", type=float, default=1.0)
+    agent_run.add_argument("--max-weight", type=float, default=1.0)
+    agent_run.add_argument("--max-leverage", type=float, default=1.0)
+    agent_run.add_argument("--seed", type=int, default=7)
+    agent_run.add_argument("--n-bootstraps", type=int, default=300)
+    agent_run.add_argument("--alpha", type=float, default=0.05)
+    agent_run.add_argument("--db", default=None, help="Registry database path")
 
     research_parser = sub.add_parser("research", help="Run a purged research study on synthetic or exchange data")
     research_parser.add_argument("--config", default=None)
@@ -399,7 +419,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 "total_return": float(result.total_return),
                 "sharpe": result.metrics.get("sharpe"),
                 "max_drawdown": result.metrics.get("max_drawdown"),
-                "trade_count": int(len(result.trades)),
+                "trade_count": len(result.trades),
             },
             sort_keys=True,
         )
@@ -457,6 +477,35 @@ def _synthetic_config(config: Any, bars: int) -> Any:
         min_train_bars=min_train,
     )
     return replace(config, research=research)
+
+
+def cmd_agent_run(args: argparse.Namespace) -> int:
+    """Run the paper-only agent and print a machine-readable report."""
+    try:
+        agent = ResearchAgent(
+            experiment=args.experiment,
+            strategy=args.strategy,
+            symbols=tuple(args.symbols),
+            timeframe=args.timeframe,
+            bars=args.bars,
+            lookback=args.lookback,
+            initial_equity=args.initial_equity,
+            fee_bps=args.fee_bps,
+            spread_bps=args.spread_bps,
+            slippage_bps=args.slippage_bps,
+            max_weight=args.max_weight,
+            max_leverage=args.max_leverage,
+            seed=args.seed,
+            n_bootstraps=args.n_bootstraps,
+            alpha=args.alpha,
+            registry_path=args.db or DEFAULT_REGISTRY_PATH,
+        )
+        report = agent.run()
+        print(json.dumps(report.to_dict(), indent=2, sort_keys=True, default=str))
+        return 0 if report.ok else 1
+    except (AgentError, ValueError, OSError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 2
 
 
 def cmd_research(args: argparse.Namespace) -> int:
@@ -557,7 +606,7 @@ def cmd_data_fetch(args: argparse.Namespace) -> int:
                     "ok": True,
                     "symbol": symbol,
                     "timeframe": timeframe,
-                    "rows": int(len(bars)),
+                    "rows": len(bars),
                     "first_timestamp": int(bars["timestamp"].min()),
                     "last_timestamp": int(bars["timestamp"].max()),
                     "store_path": str(store.path),
@@ -587,6 +636,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args)
     if args.command == "backtest":
         return cmd_backtest(args)
+    if args.command == "agent":
+        if args.agent_command == "run":
+            return cmd_agent_run(args)
     if args.command == "research":
         return cmd_research(args)
     if args.command == "data":
