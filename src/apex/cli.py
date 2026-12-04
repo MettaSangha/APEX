@@ -11,13 +11,22 @@ import argparse
 import json
 import os
 import sys
+from collections.abc import Mapping
+from typing import Any
+from dataclasses import replace
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from .backtest.engine import run_backtest
 from .backtest.panel import build_panel, synthetic_bars
 from .backtest.signals import make_strategy
 from .config import ConfigError, load_config
-from .registry import ExperimentRegistry
+from .data.adapter import PublicMarketDataClient, _timeframe_ms
+from .data.synthetic import SyntheticMarketDataClient
+from .data.pipeline import ensure_bars
+from .data.store import LocalDataStore
+from .registry import ExperimentRegistry, RegistryError
+from .research.engine import ResearchError, run_research, write_research_report
 from .safety import assert_safety
 
 
@@ -25,7 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="apex", description="APEX v2 paper-trading research harness")
     parser.add_argument("--version", action="version", version="apex 0.1.0")
     sub = parser.add_subparsers(dest="command")
-    sub.add_parser("doctor", help="Read-only local health check")
+    sub.add_parser("doctor", help="Read-only local health check").add_argument(
+        "--config", default=None, help="Config path (default: config.toml or config.example.toml)"
+    )
     sub.add_parser("init", help="Create local runtime directories")
     registry = sub.add_parser("registry", help="Experiment registry commands")
     registry_sub = registry.add_subparsers(dest="registry_command", required=True)
@@ -38,6 +49,20 @@ def build_parser() -> argparse.ArgumentParser:
     reg_create.add_argument("--description", default="")
     reg_create.add_argument("--owner", default="")
     reg_create.add_argument("--db", default=None)
+
+    reg_run = registry_sub.add_parser(
+        "run", help="Record a backtest/research JSON report as a run"
+    )
+    reg_run.add_argument("report")
+    reg_run.add_argument("--experiment", default="apex")
+    reg_run.add_argument("--description", default="")
+    reg_run.add_argument("--owner", default="")
+    reg_run.add_argument("--status", default="COMPLETED")
+    reg_run.add_argument("--notes", default="")
+    reg_run.add_argument("--seed", type=int, default=None)
+    reg_run.add_argument("--parent", default=None)
+    reg_run.add_argument("--run-id", default=None)
+    reg_run.add_argument("--db", default=None)
 
     reg_record = registry_sub.add_parser("record", help="Record an immutable run")
     reg_record.add_argument("--experiment", required=True)
@@ -80,51 +105,104 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("--timeframe", default="1h")
     run_parser.add_argument("--symbol", default="BTC/USD")
     run_parser.add_argument("--initial-equity", type=float, default=10000.0)
-    run_parser.add_argument("--config", default=None, help="Safety config to validate first (default: config.toml or config.example.toml)")
+    run_parser.add_argument("--config", default=None, help="Safety config to validate first")
+
+    backtest_parser = sub.add_parser("backtest", help="Run a synthetic paper backtest and write a JSON report")
+    backtest_parser.add_argument("--strategy", choices=["momentum", "equal_weight"], default="momentum")
+    backtest_parser.add_argument("--lookback", type=int, default=20)
+    backtest_parser.add_argument("--bars", type=int, default=300)
+    backtest_parser.add_argument("--timeframe", default="1h")
+    backtest_parser.add_argument("--symbol", default="BTC/USD")
+    backtest_parser.add_argument("--initial-equity", type=float, default=10000.0)
+    backtest_parser.add_argument("--out", default="reports/backtest.json")
+    backtest_parser.add_argument("--config", default=None)
+
+    research_parser = sub.add_parser("research", help="Run a purged research study on synthetic or exchange data")
+    research_parser.add_argument("--config", default=None)
+    research_parser.add_argument("--out", default="reports/research.json")
+    research_parser.add_argument("--synthetic", action="store_true", help="Use the built-in deterministic synthetic data (no network)")
+    research_parser.add_argument("--bars", type=int, default=None, help="With --synthetic, cap the generated history (minimum 1000)")
+    research_parser.add_argument("--model", default=None, help="Model name; defaults to the config value")
+
+    data_parser = sub.add_parser("data", help="Local data commands")
+    data_sub = data_parser.add_subparsers(dest="data_command", required=True)
+    fetch_parser = data_sub.add_parser("fetch", help="Download and verify bars into the local store")
+    fetch_parser.add_argument("--config", default=None)
+    fetch_parser.add_argument("--symbol", default=None)
+    fetch_parser.add_argument("--timeframe", default=None)
+    fetch_parser.add_argument("--start", required=True, help="ISO-8601 UTC start")
+    fetch_parser.add_argument("--end", required=True, help="ISO-8601 UTC end (exclusive)")
+    fetch_parser.add_argument("--store", default=None, help="SQLite store path (default: config.data.store_path)")
+    fetch_parser.add_argument("--download-limit", type=int, default=None)
+
+    api_parser = sub.add_parser("api", help="Run the local read-only paper API and dashboard")
+    api_parser.add_argument("--host", default="127.0.0.1")
+    api_parser.add_argument("--port", type=int, default=8000)
+    api_parser.add_argument("--db", default=None, help="Registry database path")
 
     return parser
 
 
-def cmd_doctor(args: argparse.Namespace) -> int:
-    try:
-        config = load_config(args.config)
-        assert_safety(config)
-    except (ConfigError, OSError) as exc:
-        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
-        return 2
-    report = {
-        "ok": True,
-        "mode": "paper",
-        "exchange": config.exchange.id,
-        "market_type": config.exchange.market_type,
-        "public_only": config.exchange.public_only,
-        "live_enabled": config.paper.live_enabled,
-        "version": "0.1.0",
-        "config": str(Path(args.config).resolve()),
-    }
-    print(json.dumps(report, indent=2, sort_keys=True))
-    return 0
+
+def _resolve_config_path(args: argparse.Namespace) -> str:
+    path = getattr(args, "config", None)
+    if path:
+        return path
+    for candidate in ("config.toml", "config.example.toml"):
+        if Path(candidate).exists():
+            return candidate
+    raise ConfigError("No configuration file found")
 
 
 def _read_json(path: str) -> dict:
-    import json as _json
-
     with open(path, "r", encoding="utf-8") as handle:
-        return _json.load(handle)
+        return json.load(handle)
 
 
 def _write_json(path: str | None, payload: object) -> None:
-    text = json.dumps(payload, indent=2, sort_keys=True)
+    text = json.dumps(payload, indent=2, sort_keys=True, default=_json_default)
     if path:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(text + "\n", encoding="utf-8")
     else:
         print(text)
+
+
+def _json_default(value):
+    if hasattr(value, "item"):
+        try:
+            return value.item()
+        except (ValueError, AttributeError):
+            pass
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, (set, tuple)):
+        return list(value)
+    return str(value)
 
 
 def _registry_path(args: argparse.Namespace) -> str:
     return getattr(args, "db", None) or os.environ.get(
         "APEX_REGISTRY_PATH", "data/apex_registry.sqlite3"
     )
+
+
+def _dataset_from_report(report: dict, *, source: str) -> dict:
+    data = report.get("data") or {}
+    if not isinstance(data, dict):
+        data = {}
+    return {
+        "source": source,
+        "symbol": data.get("symbol"),
+        "timeframe": data.get("timeframe"),
+        "start_ms": data.get("start_ms"),
+        "end_ms": data.get("end_ms"),
+        "rows": data.get("rows"),
+        "first_timestamp": data.get("first_timestamp"),
+        "last_timestamp": data.get("last_timestamp"),
+        "store_path": data.get("store_path"),
+        "fingerprint": data.get("fingerprint"),
+    }
 
 
 def _cmd_registry(args: argparse.Namespace) -> int:
@@ -159,13 +237,52 @@ def _cmd_registry(args: argparse.Namespace) -> int:
         print(json.dumps({"ok": True, "run_id": run_id}, sort_keys=True))
         return 0
 
-    if command == "list":
+    if command == "run":
         with ExperimentRegistry(_registry_path(args)) as registry:
-            runs = registry.list_runs(
-                args.experiment, status=args.status, limit=args.limit
+            report = _read_json(args.report)
+            if not isinstance(report, dict):
+                raise ValueError("report must be a JSON object")
+            config = report.get("config")
+            metrics = report.get("metrics")
+            dataset = report.get("dataset")
+            if not isinstance(config, dict):
+                config = {"run_id": report.get("run_id"), "strategy": report.get("strategy")}
+            if not isinstance(metrics, dict):
+                metrics = report.get("summary") or {}
+            if not isinstance(dataset, dict):
+                raise ValueError("report is missing a dataset provenance mapping")
+            experiment_id = registry.ensure_experiment(
+                args.experiment, description=args.description, owner=args.owner
             )
-        _write_json(None, [run.to_dict() for run in runs])
+            run_id = registry.record_run(
+                experiment_id,
+                config=config,
+                metrics=metrics,
+                dataset=dataset,
+                status=args.status,
+                notes=args.notes,
+                seed=args.seed,
+                parent_run_id=args.parent,
+                run_id=args.run_id,
+            )
+        print(json.dumps({"ok": True, "run_id": run_id}, sort_keys=True))
         return 0
+
+    if command == "list":
+            with ExperimentRegistry(_registry_path(args)) as registry:
+                if args.experiment:
+                    try:
+                        experiment_id = registry.get_experiment(args.experiment)["id"]
+                    except RegistryError as exc:
+                        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+                        return 1
+                    runs = registry.list_runs(
+                        experiment_id=experiment_id, status=args.status, limit=args.limit
+                    )
+                else:
+                    runs = registry.list_runs(status=args.status, limit=args.limit)
+            _write_json(None, [run.to_dict() for run in runs])
+            return 0
 
     if command == "show":
         with ExperimentRegistry(_registry_path(args)) as registry:
@@ -190,7 +307,7 @@ def _cmd_registry(args: argparse.Namespace) -> int:
         print(json.dumps(promotion.__dict__, indent=2, sort_keys=True))
         return 0
 
-    print_error(f"Unknown registry command: {command}")
+    print(f"error: unknown registry command: {command}", file=sys.stderr)
     return 2
 
 
@@ -201,46 +318,68 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_run(args: argparse.Namespace) -> int:
-    """Run a clearly labeled synthetic paper backtest.
-
-    This is a local, deterministic smoke path. It never touches network
-    endpoints and does not use a live account or order path.
-    """
-    config_path = args.config
-    if config_path is None:
-        for candidate in ("config.toml", "config.example.toml"):
-            if Path(candidate).exists():
-                config_path = candidate
-                break
-    if config_path is None:
-        print(json.dumps({"ok": False, "error": "No configuration file found"}, sort_keys=True))
-        return 2
+def cmd_doctor(args: argparse.Namespace) -> int:
     try:
+        config_path = _resolve_config_path(args)
         config = load_config(config_path)
         assert_safety(config)
     except (ConfigError, OSError) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
         return 2
+    report = {
+        "ok": True,
+        "mode": "paper",
+        "exchange": config.exchange.id,
+        "market_type": config.exchange.market_type,
+        "public_only": config.exchange.public_only,
+        "live_enabled": config.paper.live_enabled,
+        "version": "0.1.0",
+        "config": str(Path(config_path).resolve()),
+    }
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
 
+
+def _load_for_backtest(args: argparse.Namespace):
+    config_path = _resolve_config_path(args)
+    config = load_config(config_path)
+    assert_safety(config)
+    return config
+
+
+def _synthetic_panel(args: argparse.Namespace):
+    bars = synthetic_bars(bars=args.bars, symbol=args.symbol, timeframe=args.timeframe)
+    panel = build_panel(bars)
+    if args.strategy == "momentum":
+        fn = make_strategy("momentum", lookback=args.lookback)
+        min_bars = args.lookback
+    else:
+        fn = make_strategy("equal_weight")
+        min_bars = 0
+    return panel, fn, min_bars
+
+
+def _backtest_result(args: argparse.Namespace):
+    panel, fn, min_bars = _synthetic_panel(args)
+    return run_backtest(
+        panel,
+        fn,
+        initial_equity=args.initial_equity,
+        strategy_name=args.strategy,
+        strategy_version="1.0.0",
+        min_bars=min_bars,
+    )
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    """Run a clearly labeled synthetic paper backtest."""
     try:
-        bars = synthetic_bars(bars=args.bars, symbol=args.symbol, timeframe=args.timeframe)
-        panel = build_panel(bars)
-        if args.strategy == "momentum":
-            fn = make_strategy("momentum", lookback=args.lookback)
-            min_bars = args.lookback
-        else:
-            fn = make_strategy("equal_weight")
-            min_bars = 0
-        result = run_backtest(
-            panel,
-            fn,
-            initial_equity=args.initial_equity,
-            strategy_name=args.strategy,
-            strategy_version="1.0.0",
-            min_bars=min_bars,
-        )
-    except Exception as exc:  # Keep CLI failures machine-readable.
+        _load_for_backtest(args)
+        result = _backtest_result(args)
+    except (ConfigError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 2 if isinstance(exc, ConfigError) else 1
+    except Exception as exc:
         print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
         return 1
 
@@ -267,10 +406,173 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backtest(args: argparse.Namespace) -> int:
+    try:
+        _load_for_backtest(args)
+        result = _backtest_result(args)
+    except (ConfigError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 2 if isinstance(exc, ConfigError) else 1
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 1
+
+    try:
+        panel = build_panel(
+            synthetic_bars(bars=args.bars, symbol=args.symbol, timeframe=args.timeframe)
+        )
+        payload = {
+            "status": "COMPLETED",
+            "synthetic": True,
+            "mode": "paper",
+            "run_id": result.run_id,
+            "strategy": args.strategy,
+            "config": result.config,
+            "metrics": result.metrics,
+            "summary": result.summary(),
+            "data_quality": result.data_quality,
+            "dataset": panel.provenance,
+            "artifacts": {"report": str(Path(args.out))},
+        }
+        _write_json(args.out, payload)
+        print(json.dumps({"ok": True, "run_id": result.run_id, "out": str(Path(args.out))}, sort_keys=True))
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 1
+    return 0
+
+
+def _synthetic_config(config: Any, bars: int) -> Any:
+    timeframe_ms = _timeframe_ms(config.data.default_timeframe)
+    start = config.research.start
+    end = start + timedelta(seconds=bars * timeframe_ms / 1000.0)
+    n_folds = max(2, min(int(config.research.n_folds), 2))
+    min_train = min(int(config.research.min_train_bars), max(20, bars // 10))
+    research = replace(
+        config.research,
+        start=start,
+        end=end,
+        n_folds=n_folds,
+        min_train_bars=min_train,
+    )
+    return replace(config, research=research)
+
+
+def cmd_research(args: argparse.Namespace) -> int:
+    try:
+        config_path = _resolve_config_path(args)
+        config = load_config(config_path)
+        assert_safety(config)
+    except (ConfigError, OSError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 2
+
+    try:
+        if args.synthetic:
+            bars = int(args.bars or 2000)
+            if bars < 1000:
+                raise ValueError("--bars with --synthetic must be at least 1000")
+            config = _synthetic_config(config, bars)
+            out_dir = Path(args.out).parent / (Path(args.out).stem + "_artifacts")
+            report = run_research(
+                config,
+                client=SyntheticMarketDataClient(
+                    symbol=config.data.default_symbol,
+                    timeframe=config.data.default_timeframe,
+                ),
+                store=LocalDataStore(":memory:"),
+                out_dir=out_dir,
+                model_name=args.model,
+                config_path=config_path,
+            )
+            report["data"]["source"] = "synthetic"
+            report["data"]["store_path"] = ":memory:"
+        else:
+            out_dir = Path(args.out).parent / (Path(args.out).stem + "_artifacts")
+            report = run_research(
+                config,
+                out_dir=out_dir,
+                model_name=args.model,
+                config_path=config_path,
+            )
+        report["dataset"] = _dataset_from_report(
+            report, source="synthetic" if args.synthetic else "exchange"
+        )
+        write_research_report(report, args.out)
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "synthetic": bool(args.synthetic),
+                    "out": str(Path(args.out)),
+                    "run_id": report.get("run_id"),
+                    "rows": report.get("data", {}).get("rows"),
+                    "metrics": report.get("metrics"),
+                },
+                sort_keys=True,
+                default=_json_default,
+            )
+        )
+    except (ResearchError, ValueError, OSError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 1
+    return 0
+
+
+def _parse_iso_ms(value: str) -> int:
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(text)
+    if parsed.tzinfo is None:
+        raise ValueError("timestamp must include a timezone (use Z or +00:00)")
+    return int(parsed.timestamp() * 1000)
+
+
+def cmd_data_fetch(args: argparse.Namespace) -> int:
+    try:
+        config_path = _resolve_config_path(args)
+        config = load_config(config_path)
+        assert_safety(config)
+        start_ms = _parse_iso_ms(args.start)
+        end_ms = _parse_iso_ms(args.end)
+        symbol = args.symbol or config.data.default_symbol
+        timeframe = args.timeframe or config.data.default_timeframe
+        store = LocalDataStore(args.store or config.data.store_path)
+        client = PublicMarketDataClient()
+        bars = ensure_bars(
+            client,
+            store,
+            symbol,
+            timeframe,
+            start_ms,
+            end_ms,
+            download_limit=args.download_limit or config.data.download_limit,
+            max_pages=100,
+        )
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "rows": int(len(bars)),
+                    "first_timestamp": int(bars["timestamp"].min()),
+                    "last_timestamp": int(bars["timestamp"].max()),
+                    "store_path": str(store.path),
+                },
+                sort_keys=True,
+            )
+        )
+    except (ConfigError, OSError, ValueError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    parser.add_argument("--config", default="config.toml")
-    args, _unknown = parser.parse_known_args(argv)
+    args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
         return 0
@@ -278,9 +580,20 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_doctor(args)
     if args.command == "registry":
         return _cmd_registry(args)
+    if args.command == "init":
+        return cmd_init(args)
     if args.command == "run":
         return cmd_run(args)
-    parser.print_error(f"Unknown command: {args.command}")
+    if args.command == "backtest":
+        return cmd_backtest(args)
+    if args.command == "research":
+        return cmd_research(args)
+    if args.command == "data":
+        if args.data_command == "fetch":
+            return cmd_data_fetch(args)
+        print(f"error: unknown data command: {args.data_command}", file=sys.stderr)
+        return 2
+    print(f"error: unknown command: {args.command}", file=sys.stderr)
     return 2
 
 

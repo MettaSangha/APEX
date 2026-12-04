@@ -100,15 +100,16 @@ def detect_code_version() -> str:
         version = "unknown"
     repo = Path(__file__).resolve().parent.parent.parent
     try:
-        commit = subprocess.run(
+        proc = subprocess.run(
             ["git", "-C", str(repo), "rev-parse", "--short=8", "HEAD"],
-            check=True,
             capture_output=True,
             text=True,
             timeout=2,
-        ).stdout.strip()
-        if commit:
-            return f"{version}+{commit}"
+        )
+        if proc.returncode == 0:
+            commit = proc.stdout.strip()
+            if commit:
+                return f"{version}+{commit}"
     except (OSError, subprocess.SubprocessError):
         pass
     return version
