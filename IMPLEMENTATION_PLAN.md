@@ -22,13 +22,13 @@ suites green; evidence recorded; no unverified claim.
 Dependencies: Phase 0.
 
 - Reproduce the reported `assess_quality` window-blindness with a focused test.
-- Investigate the valid Monday-opened 1w rejection in `ensure_bars`/
-  `ensure_complete`; distinguish a grid-timezone issue from a real data gap.
+- **Monday-opened 1w (done):** `b420636` added the Monday anchor and four
+  regressions; keep them as coverage.
 - Add fail-closed coverage for partial/gapped ranges on both the read and fetch
-  paths.
-- Acceptance: a gapped 9-of-10 range raises; a valid 1w Monday series either
-  passes with an explicit explanation or is rejected with a precise reason;
-  no silent partial frames.
+  path.
+- Acceptance: a gapped 9-of-10 range raises; a valid 1w Monday series passes
+  with an explicit explanation or is rejected with a precise reason; no silent
+  partial frames.
 
 ## Phase 2 — Research lifecycle and registry
 

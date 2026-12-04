@@ -18,6 +18,7 @@ safety constraints.
 | Keep existing architecture unless a defect is demonstrated | Avoid premature abstraction and redundant rewrites. | Active |
 | Evidence over performance claims | A profitable backtest is not proof; negative results are assets. | Active |
 | The 1996 19.96 is a short-window baseline statistic, not a candidate edge | The committed evidence shows the baseline fold 2, candidate rejection, and fold-grid dependence. | Recorded (`bc74a0f`) |
+| Weekly grid uses Monday 00:00 UTC for 1w | Binance 1w candles open Monday; the epoch grid is Thursday. | Implemented (`b420636`) |
 
 ## Rejected / deferred
 

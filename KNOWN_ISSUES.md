@@ -18,6 +18,11 @@ suspected but not demonstrated; **Process** = governance/operational gap.
 - **Data-quality gates and fold-window evidence (implemented).** Fail-closed
   quality checks and effective-window evidence are in place; see
   `tests/test_backtest_regressions.py` and commit `9a91c2e`.
+- **Monday-opened 1w grid (fixed).** The weekly grid used an epoch
+  Thursday-aligned anchor. `first_grid_bar` now uses Monday 00:00 UTC for
+  1w, and `grid_bar_count`, `ensure_complete`, and `_count_for_range` use
+  it. Commit `b420636`; regressions include positive, non-Monday negative,
+  `load_range`, and `_count_for_range` cases.
 
 ## Leads and open risks
 
@@ -27,31 +32,33 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    this cycle. Next: add a focused test with an explicit expected row count and
    decide the API (expected_rows/window) before changing behavior.
 
-2. **Valid Monday-opened 1w series rejected (Lead, medium).** The audit reports
-   `ensure_bars`/`ensure_complete` rejects a correct Monday-opened 1w series
-   while `fetch_range` accepts it. Not independently reproduced. Next:
-   reproduce with a Monday-opened 1w frame, inspect the grid alignment, and add
-   a regression or a precise rejection reason.
-
-3. **2-fold/600-bar tournament stall (Unconfirmed, medium).** An earlier
+2. **2-fold/600-bar tournament stall (Unconfirmed, medium).** An earlier
    long-running 2-fold/600-bar cycle was killed without a stack. The 900-bar
    1996 reproduction completed with all candidates rejected. Next: run a
    bounded 600-bar/2-fold cycle with a hard timeout and faulthandler stack
    capture; record runtime and stack if it hangs.
 
-4. **Rejected paper orders persist without fills (Lead, low/medium).** A price
+3. **Rejected paper orders persist without fills (Lead, low/medium).** A price
    resolution failure leaves an order row in the ledger with no fill. The ledger
    is append-only, so this may be intentional audit history. Next: decide the
    contract (tombstone/status/purge) and add a test before changing it.
 
-5. **Architecture/risk/API audit incomplete (Process, high).** The interrupted
-   audit produced a confirmed paper-order-ID defect and evidence of a
-   rejection-time order row, but no final report. Complete with a read-only
-   sandbox and hard timeout.
+4. **Architecture/risk/API audit in progress (Process, high).** Two read-only
+   agents were dispatched under `deleg_aeffb5ee` (`sa-0-c6c7f9b1`,
+   `sa-1-11e0024d`); results are pending. The prior interrupted audit found
+   the paper-order-ID defect, now fixed by `b6ac3a1`. Acceptance: final
+   file/line findings, severity, reproduction; no modifications.
 
-6. **Tournament/strategy audit incomplete (Process, high).** The audit was
-   interrupted during exploration. No final findings. Complete with a bounded
-   static review and a small reproduction set.
+5. **Tournament/strategy-evaluation audit in progress (Process, high).** One
+   read-only agent was dispatched under the same delegation; results are
+   pending. Acceptance: final findings and the 2-fold/600-bar repro result.
+
+6. **Active 5000-bar 6-fold determinism harness (Process, medium).**
+   `reports/run_larger_experiment.py` (committed at `7a38aab`) is running as
+   PID 23064; run1 is COMPLETED at 21:19:49Z, run2 is RUNNING, and no
+   comparison exists. It consumes CPU/memory and is slowing full-suite runs.
+   Preserve the partial evidence while it runs; decide whether to let it
+   finish or stop/restart it. It is not a correctness blocker.
 
 7. **Large 1996 evidence commit (Process, low).** `bc74a0f` adds manifests,
    candidates, SQLite files, and a summary; the summary is the primary artifact.
@@ -59,11 +66,14 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    concern, move raw artifacts out of tracked history or use an evidence
    store.
 
-8. **Untracked diagnostics (Process, low; quarantined).** `reports/apex_larger_evidence/` and `reports/run_larger_experiment.py` were diagnostic artifacts; they were moved to the scratch quarantine on 2026-12-04 after the diagnostic process stopped. Do not mix new diagnostics into source commits.
+8. **Untracked IDE/evidence artifacts (Process, low).** `.idea/workspace.xml`
+   and the harness evidence directory are untracked. Preserve the locked
+   evidence while the harness runs; do not mix diagnostics into source
+   commits.
 
 9. **CRLF warnings (Process, low).** Some test/source files show CRLF/LF
-   conversion warnings. Normalize in a dedicated line-ending commit if the
-   project policy is LF.
+   conversion warnings; `b420636` touched `store.py` and `test_data.py`.
+   Normalize in a dedicated line-ending commit if the project policy is LF.
 
 ## Known scope gaps
 

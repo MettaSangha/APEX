@@ -25,7 +25,8 @@ and API stages, with operations and monitoring still maturing.
 - `src/apex/data/adapter.py` — public Binance.US client, normalization,
   pagination, duplicate/conflict rejection, retry classification.
 - `src/apex/data/store.py` — `LocalDataStore` (SQLite), UTC integer
-  millisecond timestamps, half-open ranges, completeness checks, persistence.
+  millisecond timestamps, half-open ranges, completeness checks, and a
+  Monday-opened anchor for 1w weekly grids.
 - `src/apex/data/pipeline.py` — `ensure_bars` (fetch/write/verify) and
   `load_range` (fail-closed local read). `load_range` now rejects gaps or
   partial grids instead of returning them silently.

@@ -3,8 +3,10 @@
 Last updated: 2026-12-04 (Haiti Standard Time, UTC-05:00)
 Repository: `C:/Users/metta/Desktop/APEX`
 Branch: `main`
-Last code commit: `f5c7f26` — “Fail closed on incomplete local data ranges”
+Last code commit: `b420636` — “Align weekly grid with Monday-opened Binance candles”
+Prior code commits: `7a38aab` (harness), `3d89cbf` (docs), `bc74a0f` (1996 evidence), `f5c7f26` (load_range)
 Last evidence commit: `bc74a0f` — “Add verified 1996 anomaly evidence and reproduction harness”
+Last documentation commit: `3d89cbf`
 
 ## Full-suite results
 
@@ -14,10 +16,10 @@ Command:
 PYTHONPATH=src pytest -q -o addopts=
 ```
 
-Last full run at `f5c7f26`: **132 passed, 2 skipped** (25.08s, rc 0).
-The `bc74a0f` commit adds evidence files only and does not modify source;
-no new test is expected, but the evidence-only commit has not been re-run in
-this cycle.
+Last full run at `b420636`: **136 passed, 2 skipped** (38.87s, rc 0);
+focused `tests/test_data.py`: **20 passed** (4.78s).
+Earlier runs: `f5c7f26` — 132/2 (25.08s); `bc74a0f` — 132/2 (28.71s,
+evidence-only commit). The `b420636` run includes the 1w grid work.
 
 ## Verified fixes and regressions
 
@@ -72,6 +74,22 @@ The raw manifests are retained for replay. The commit is evidence-heavy
 (54k insertions) and should be split or archived if repository size becomes a
 concern.
 
+### 5. Monday-opened 1w grid
+
+- Before: `grid_bar_count`, `ensure_complete`, and `_count_for_range` used an
+  epoch Thursday-aligned weekly grid; the audit reported that a valid
+  Monday-opened 1w series was rejected.
+- After: `first_grid_bar` adds a four-day Monday anchor for
+  `timeframe_ms == 604_800_000`, and all three consumers use it.
+- Regression: `test_monday_opened_1w_grid_is_complete`,
+  `test_load_range_accepts_monday_opened_1w`,
+  `test_1w_grid_rejects_non_monday_timestamp`, and
+  `test_count_for_range_uses_monday_1w_grid`.
+- Commit: `b420636`.
+- Verification: focused data tests 20/20; full suite 136/2. Direct check:
+  `first_grid_bar(START, 1w) == 1704067200000`, grid count 1,
+  `ensure_complete` True, and `load_range` returns one bar.
+
 ## Worktree isolation evidence
 
 A linked worktree proof was run at `054ce6e`: `apex_wt_verify` on
@@ -83,13 +101,15 @@ not in main.
 
 ## Unverified / not claimed
 
-- The architecture/risk/API and tournament/strategy audits were interrupted;
-  no final reports exist. The paper-order-ID finding was confirmed from the
-  audit transcript and independently reproduced.
+- The architecture/risk/API and tournament/strategy audits are in progress
+  (two read-only agents dispatched); results are pending. The paper-order-ID
+  finding was confirmed and fixed.
 - The 2-fold/600-bar tournament stall is unconfirmed; the 900-bar 1996
   reproduction completed with all candidates rejected.
-- The `assess_quality` window-blindness and Monday-opened 1w rejection are
-  audit-reported leads, not independently reproduced.
+- The `assess_quality` window-blindness remains an open lead. The
+  Monday-opened 1w rejection is fixed by `b420636`.
+- The 5000-bar 6-fold determinism harness is still RUNNING: run1 COMPLETED at
+  21:19:49Z, run2 RUNNING, no comparison. Its result is not available.
 - No full-cycle performance claim, no live-trading claim, and no SoloEmpire
   commercial/financial action is made.
 - The §182 HARD HOLD remains active for SoloEmpire.
@@ -102,6 +122,9 @@ PYTHONPATH=src pytest -q -o addopts=
 
 # Data gap regression
 PYTHONPATH=src pytest -q -o addopts= tests/test_data.py::test_load_range_rejects_gapped_local_range
+
+# Monday-opened 1w grid regressions
+PYTHONPATH=src pytest -q -o addopts= tests/test_data.py -k "1w or monday or count_for_range"
 
 # Paper order-ID idempotency
 PYTHONPATH=src pytest -q -o addopts= tests/test_paper_accounting.py::test_duplicate_order_id_is_idempotent
