@@ -52,7 +52,9 @@ def as_returns(values: Any, *, is_returns: bool = True) -> np.ndarray:
     if is_returns is False:
         if np.any(arr <= 0):
             raise RiskError("equity must be positive")
-        return np.diff(np.concatenate(([1.0], arr / arr[0])))
+        if arr.size < 2:
+            return np.empty(0, dtype="float64")
+        return np.diff(arr) / arr[:-1]
     return arr
 
 
@@ -67,6 +69,8 @@ def annualized_return(returns: Any, periods_per_year: int = 252, *, geometric: b
     rets = _as_1d(returns, "returns")
     if periods_per_year <= 0:
         raise RiskError("periods_per_year must be positive")
+    if np.any(1.0 + rets <= 0.0):
+        raise RiskError("returns must be greater than -1 for geometric compounding")
     if geometric:
         growth = float(np.prod(1.0 + rets)) ** (periods_per_year / rets.size) - 1.0
     else:
@@ -78,6 +82,8 @@ def annualized_return(returns: Any, periods_per_year: int = 252, *, geometric: b
 
 def annualized_volatility(returns: Any, periods_per_year: int = 252) -> float:
     rets = _as_1d(returns, "returns")
+    if rets.size < 2:
+        raise RiskError("at least two return observations are required")
     if periods_per_year <= 0:
         raise RiskError("periods_per_year must be positive")
     return float(np.std(rets, ddof=1) * math.sqrt(periods_per_year))
@@ -163,8 +169,14 @@ def drawdown_duration(values: Any, *, is_returns: bool | None = None) -> dict[st
         equity = np.maximum(equity, np.finfo(float).tiny)
     peak = np.maximum.accumulate(equity)
     under = equity < peak
-    current = int(np.max(np.where(under)[0], initial=-1) + 1) if np.any(under) else 0
-    best_start = 0
+    if under[-1]:
+        current = 1
+        index = len(under) - 2
+        while index >= 0 and under[index]:
+            current += 1
+            index -= 1
+    else:
+        current = 0
     best = 0
     start = None
     for index, flag in enumerate(under):
@@ -403,11 +415,10 @@ def enforce_exposure_limits(
             # Scale down the entire portfolio, preserving relative weights and
             # leaving the remainder in cash. This is an allocation, not a short.
             arr = arr * max_gross
+    if not (0.0 <= float(cash_buffer) < 1.0):
+        raise RiskError("cash_buffer must be in [0, 1)")
     if cash_buffer:
-        arr = arr * max(0.0, 1.0 - float(cash_buffer))
-        total = float(np.sum(arr))
-        if total > 0:
-            arr = arr / total
+        arr = arr * (1.0 - float(cash_buffer))
     return arr
 
 
@@ -467,6 +478,8 @@ def correlation_stress(returns: Any, *, scenarios: Mapping[str, float] | None = 
     which preserves the asset ordering and makes the extreme case explicit.
     """
     frame = _as_returns_matrix(returns)
+    if frame.shape[1] < 2:
+        raise RiskError("at least two asset return columns are required")
     baseline = frame.corr().fillna(0.0).astype(float)
     eigenvalues = np.linalg.eigvalsh(baseline.to_numpy(dtype="float64"))
     min_corr = float(np.min(np.where(~np.eye(baseline.shape[0], dtype=bool), baseline.to_numpy(), np.inf)))
@@ -626,19 +639,23 @@ def scenario_stress(returns: Any, shocks: Mapping[str, float] | Sequence[float])
 def drawdown_stop(equity: Any, drawdown_stop_level: float, *, is_returns: bool | None = None) -> dict[str, Any]:
     """Return whether an equity curve has breached a drawdown threshold."""
     arr = _as_1d(equity, "equity")
+    if not (0.0 <= float(drawdown_stop_level) < 1.0):
+        raise RiskError("drawdown_stop_level must be in [0, 1)")
     if is_returns is True:
         path = np.concatenate(([1.0], np.cumprod(1.0 + arr)))
     else:
         path = arr
     if np.any(path <= 0):
         return {"breached": True, "max_drawdown": 1.0, "peak": 0.0, "trough": 0.0}
-    peak = float(np.max(path))
-    drawdown = 1.0 - float(np.min(path) / peak)
+    running_peak = np.maximum.accumulate(path)
+    drawdowns = 1.0 - path / running_peak
+    index = int(np.argmax(drawdowns))
+    drawdown = float(drawdowns[index])
     return {
         "breached": drawdown >= float(drawdown_stop_level),
         "max_drawdown": drawdown,
-        "peak": peak,
-        "trough": float(np.min(path)),
+        "peak": float(running_peak[index]),
+        "trough": float(path[index]),
         "drawdown_stop_level": float(drawdown_stop_level),
     }
 
