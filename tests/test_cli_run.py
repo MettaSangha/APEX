@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from apex.cli import build_parser, main
+from apex.cli import DEFAULT_REGISTRY_PATH, build_parser, main
 
 
 def _run_json(capsys, argv: list[str]) -> dict[str, Any]:
@@ -36,6 +36,42 @@ def test_cli_equal_weight_run_is_synthetic_paper_only(capsys) -> None:
 def test_backtest_parser_keeps_output_option() -> None:
     args = build_parser().parse_args(["backtest", "--out", "reports/custom.json"])
     assert args.out == "reports/custom.json"
+
+
+def test_cli_api_dispatches_to_server(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run_api(host: str, port: int, registry_path: str) -> int:
+        captured["host"] = host
+        captured["port"] = port
+        captured["registry_path"] = registry_path
+        return 0
+
+    monkeypatch.setattr("apex.cli.run_api", fake_run_api)
+
+    assert main(["api", "--host", "127.0.0.1", "--port", "8123", "--db", "r.sqlite3"]) == 0
+    assert captured == {
+        "host": "127.0.0.1",
+        "port": 8123,
+        "registry_path": "r.sqlite3",
+    }
+
+
+def test_cli_api_defaults_to_registry_path(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run_api(host: str, port: int, registry_path: str) -> int:
+        captured["host"] = host
+        captured["port"] = port
+        captured["registry_path"] = registry_path
+        return 0
+
+    monkeypatch.setattr("apex.cli.run_api", fake_run_api)
+
+    assert main(["api"]) == 0
+    assert captured["host"] == "127.0.0.1"
+    assert captured["port"] == 8000
+    assert captured["registry_path"] == DEFAULT_REGISTRY_PATH
 
 def test_backtest_writes_report(tmp_path, capsys) -> None:
     out = tmp_path / "report.json"

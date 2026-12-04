@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import DEFAULT_REGISTRY_PATH, AgentError, ResearchAgent
+from .api import run_api
 from .backtest.engine import run_backtest
 from .backtest.panel import build_panel, synthetic_bars
 from .backtest.signals import make_strategy
@@ -508,6 +509,14 @@ def cmd_agent_run(args: argparse.Namespace) -> int:
         return 2
 
 
+def cmd_api(args: argparse.Namespace) -> int:
+    return run_api(
+        host=args.host,
+        port=args.port,
+        registry_path=args.db or DEFAULT_REGISTRY_PATH,
+    )
+
+
 def cmd_research(args: argparse.Namespace) -> int:
     try:
         config_path = _resolve_config_path(args)
@@ -639,6 +648,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "agent":
         if args.agent_command == "run":
             return cmd_agent_run(args)
+    if args.command == "api":
+        return cmd_api(args)
     if args.command == "research":
         return cmd_research(args)
     if args.command == "data":
