@@ -140,11 +140,29 @@ class DataQuality:
     incomplete_candles: int
     nonpositive_prices: int
     zero_volume_bars: int
+    errors: tuple[str, ...] = ()
+
+    @property
+    def passed(self) -> bool:
+        """True only when every check that can be evaluated passed."""
+        return bool(
+            self.bars > 0
+            and not self.errors
+            and self.duplicate_keys == 0
+            and self.gap_bars == 0
+            and self.nonpositive_prices == 0
+            and self.incomplete_candles == 0
+        )
 
     def as_dict(self) -> dict[str, object]:
+        symbol_count = len(self.symbols)
+        bars_per_symbol = self.bars // symbol_count if symbol_count else 0
         return {
             "bars": self.bars,
+            "symbol_count": symbol_count,
             "symbols": list(self.symbols),
+            "bars_per_symbol": bars_per_symbol,
+            "total_rows": self.bars,
             "timeframe": self.timeframe,
             "start_ms": self.start,
             "end_ms": self.end,
@@ -153,42 +171,146 @@ class DataQuality:
             "incomplete_candles": self.incomplete_candles,
             "nonpositive_prices": self.nonpositive_prices,
             "zero_volume_bars": self.zero_volume_bars,
+            "errors": list(self.errors),
+            "passed": self.passed,
         }
 
 
 def assess_quality(bars: pd.DataFrame, expected_timeframe: str | None = None) -> DataQuality:
-    """Return a data-quality report without dropping or altering rows."""
-    normalized = normalize_bars(bars)
-    if expected_timeframe:
-        if "timeframe" not in normalized or not normalized["timeframe"].nunique():
-            raise BacktestDataError("timeframe column is required when expected_timeframe is set")
-        if normalized["timeframe"].nunique() != 1:
-            raise BacktestDataError("bar frame contains multiple timeframes")
-        if str(normalized["timeframe"].iloc[0]) != expected_timeframe:
-            raise BacktestDataError(
-                f"bar timeframe {normalized['timeframe'].iloc[0]!r} != expected {expected_timeframe!r}"
+    """Return a data-quality report without dropping or altering rows.
+
+    The report is auditable: counts are derived from the input, not asserted.
+    Invalid rows are reported through ``errors`` and fail ``passed``; callers
+    that need a panel should still use :func:`build_panel`, which refuses to
+    silently discard overlapping coverage.
+    """
+    if not isinstance(bars, pd.DataFrame):
+        return DataQuality(0, (), None, 0, 0, 0, 0, 0, 0, 0, ("bars must be a pandas DataFrame",))
+
+    raw = bars.copy()
+    errors: list[str] = []
+    duplicate_keys = 0
+    nonpositive_prices = 0
+    incomplete_candles = 0
+    zero_volume_bars = 0
+    symbols: tuple[str, ...] = ()
+    timeframe: str | None = None
+    start = 0
+    end = 0
+
+    if raw.empty:
+        errors.append("bar frame is empty")
+    required = {"symbol", "timestamp", "open", "high", "low", "close", "volume"}
+    missing = required.difference(raw.columns)
+    if missing:
+        errors.append(f"bar frame is missing columns: {sorted(missing)}")
+
+    if "symbol" in raw.columns:
+        symbols = tuple(sorted(raw["symbol"].dropna().astype(str).str.strip().unique()))
+        if (raw["symbol"].isna()).any():
+            errors.append("bar symbol column contains missing values")
+        if (raw["symbol"].astype(str).str.strip() == "").any():
+            errors.append("bar symbol values must be non-empty strings")
+
+    if "timestamp" in raw.columns:
+        try:
+            coerced = _coerce_timestamp(raw["timestamp"])
+            timestamps = (
+                coerced
+                if isinstance(coerced, pd.Series)
+                else pd.Series(coerced, index=raw.index, dtype="int64")
             )
-    timeframe = str(normalized["timeframe"].iloc[0]) or None
+            start = int(timestamps.min())
+            end = int(timestamps.max())
+        except (BacktestDataError, TypeError, ValueError) as exc:
+            errors.append(f"timestamp column is invalid: {exc}")
+            timestamps = None
+        else:
+            # Duplicate keys are per symbol: the same timestamp is normal and
+            # required in multi-symbol OHLCV data.  Counting timestamps alone
+            # would reject every valid multi-symbol panel.
+            key_columns = ["symbol", "timestamp"] if "symbol" in raw.columns else ["timestamp"]
+            duplicate_keys = int(raw.duplicated(subset=key_columns, keep="first").sum())
+    else:
+        timestamps = None
+
+    numeric: dict[str, pd.Series] = {}
+    for column in ("open", "high", "low", "close", "volume"):
+        if column not in raw.columns:
+            continue
+        try:
+            values = pd.to_numeric(raw[column], errors="coerce")
+        except (TypeError, ValueError) as exc:
+            errors.append(f"bar column {column!r} is not numeric: {exc}")
+            continue
+        numeric[column] = values
+        if values.isna().any():
+            errors.append(f"bar column {column!r} contains missing/non-numeric values")
+        if not np.isfinite(values.to_numpy(dtype=float)).all():
+            errors.append(f"bar column {column!r} contains non-finite values")
+
+    if {"open", "high", "low", "close"}.issubset(numeric):
+        ohlc = pd.DataFrame(numeric)[["open", "high", "low", "close"]]
+        nonpositive_prices = int((ohlc <= 0).to_numpy().sum())
+        incomplete_candles = int(
+            (
+                (ohlc["high"] < ohlc["low"] - 1e-12)
+                | (ohlc["high"] < ohlc[["open", "close", "low"]].max(axis=1) - 1e-12)
+                | (ohlc["low"] > ohlc[["open", "close", "high"]].min(axis=1) + 1e-12)
+            ).sum()
+        )
+    if "volume" in numeric:
+        zero_volume_bars = int((numeric["volume"] == 0).sum())
+
+    if "timeframe" in raw.columns:
+        frames = raw["timeframe"].dropna().astype(str).str.strip()
+        unique_frames = sorted({value for value in frames if value})
+        if len(unique_frames) > 1:
+            errors.append(f"bar frame contains multiple timeframes: {unique_frames[:10]}")
+        elif unique_frames:
+            timeframe = unique_frames[0]
+    if expected_timeframe and timeframe and timeframe != expected_timeframe:
+        errors.append(f"bar timeframe {timeframe!r} != expected {expected_timeframe!r}")
+
     gap_bars = 0
-    for _, group in normalized.groupby("symbol", sort=False):
-        diffs = np.diff(group["timestamp"].to_numpy(dtype="int64"))
-        if diffs.size == 0:
-            continue
-        step = _infer_step(group["timestamp"].to_numpy(dtype="int64"), timeframe)
-        if step is None:
-            continue
-        gap_bars += int(np.sum(diffs > step * 3 // 2))
+    if not errors and timestamps is not None:
+        # Rebuild with the same validation used by panel construction, so the
+        # gap count is computed on rows that will actually be used.
+        try:
+            normalized = normalize_bars(raw)
+        except BacktestDataError as exc:
+            errors.append(str(exc))
+        else:
+            for _, group in normalized.groupby("symbol", sort=False):
+                values = group["timestamp"].to_numpy(dtype="int64")
+                if values.size < 2:
+                    continue
+                step = _infer_step(values, timeframe)
+                if step is None:
+                    continue
+                diffs = np.diff(values)
+                gap_bars += int(np.sum(np.maximum(0, diffs // step - 1)))
+            if "timeframe" in normalized.columns:
+                unique_frames = sorted(
+                    {str(value) for value in normalized["timeframe"].dropna().unique() if str(value)}
+                )
+                if len(unique_frames) == 1:
+                    timeframe = unique_frames[0]
+                elif unique_frames:
+                    errors.append("bar frame contains multiple timeframes after normalization")
+
     return DataQuality(
-        bars=len(normalized),
-        symbols=tuple(sorted(normalized["symbol"].unique())),
+        bars=int(len(raw)),
+        symbols=symbols,
         timeframe=timeframe,
-        start=int(normalized["timestamp"].min()),
-        end=int(normalized["timestamp"].max()),
-        duplicate_keys=0,
+        start=start,
+        end=end,
+        duplicate_keys=duplicate_keys,
         gap_bars=gap_bars,
-        incomplete_candles=0,
-        nonpositive_prices=0,
-        zero_volume_bars=int((normalized["volume"] == 0).sum()),
+        incomplete_candles=incomplete_candles,
+        nonpositive_prices=nonpositive_prices,
+        zero_volume_bars=zero_volume_bars,
+        errors=tuple(errors),
     )
 
 
@@ -250,8 +372,25 @@ def build_panel(
     if len(timestamps) == 0:
         raise BacktestDataError("no common timestamps for the selected symbols")
 
+    # Never let a wider source frame become a narrower panel: the caller would
+    # silently lose bars and the provenance would no longer describe the input.
+    source_rows = {
+        symbol: int((normalized["symbol"] == symbol).sum()) for symbol in selected
+    }
+    mismatched = {
+        symbol: (count, len(timestamps))
+        for symbol, count in source_rows.items()
+        if count != len(timestamps)
+    }
+    if mismatched:
+        detail = ", ".join(f"{symbol}={count}/{aligned}" for symbol, (count, aligned) in sorted(mismatched.items()))
+        raise BacktestDataError(
+            f"symbol source bar counts differ from aligned panel length: {detail}; "
+            "refusing to silently drop bars (use a common-data subset explicitly)"
+        )
+
     frames: dict[str, pd.DataFrame] = {}
-    dropped: dict[str, int] = {}
+    dropped: dict[str, int] = {symbol: 0 for symbol in selected}
     for symbol in selected:
         group = normalized[normalized["symbol"] == symbol].set_index("timestamp")
         if align == "intersection":
@@ -290,6 +429,7 @@ def build_panel(
         "source": source,
         "symbols": list(selected),
         "rows": int(len(normalized)),
+        "rows_by_symbol": {symbol: int(count) for symbol, count in source_rows.items()},
         "aligned_rows": int(len(timestamps)),
         "timeframe": timeframe,
         "start_ms": int(timestamps[0]),

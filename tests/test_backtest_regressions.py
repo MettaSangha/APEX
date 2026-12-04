@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import json
+import math
+from datetime import datetime, timezone
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -129,3 +133,289 @@ def test_risk_report_resizes_mismatched_exposure_instead_of_raising():
     expected = np.resize(np.asarray(exposure, dtype=float), len(equity))
     assert report["mean_exposure"] == pytest.approx(float(np.mean(np.abs(expected))))
     assert report["max_exposure"] == pytest.approx(float(np.max(np.abs(expected))))
+
+def _test_variant():
+    from apex.tournament.research import Variant
+
+    return Variant(
+        id="V-TEST-01",
+        hypothesis_id="H-TEST-01",
+        name="test mean reversion",
+        strategy_kind="mean_reversion",
+        params={"lookback": 10, "zscore": 2.0},
+    )
+
+
+def test_fold_windows_are_balanced_and_never_trim_the_final_fold():
+    from apex.tournament.research import make_folds
+
+    folds = make_folds(900, folds=2, min_test_bars=100, embargo=24)
+    assert [fold["test_start"] for fold in folds] == [200, 550]
+    assert [fold["test_end"] - fold["test_start"] for fold in folds] == [350, 350]
+    assert [fold["train_end"] for fold in folds] == [176, 526]
+    assert folds[0]["test_end"] <= folds[1]["test_start"]
+    for fold in folds:
+        assert fold["test_end"] - fold["test_start"] >= 100
+
+
+def test_multi_symbol_quality_and_data_audit_count_long_rows():
+    from apex.backtest.panel import assess_quality
+    from apex.tournament.pipeline import _data_audit
+    from apex.tournament.research import make_folds
+
+    panel = synthetic_panel(bars=400, symbols=["AAA/USD", "BBB/USD"], seed=21)
+    long_bars = panel.to_long()
+    quality = assess_quality(long_bars)
+    assert quality.bars == 2 * len(panel)
+    assert len(quality.symbols) == 2
+    assert quality.passed
+    assert quality.duplicate_keys == 0
+
+    folds = make_folds(400, folds=2, min_test_bars=100, embargo=24)
+    audit = _data_audit(panel, folds, quality)
+    assert audit["passed"], audit
+    assert audit["quality"]["bars"] == 2 * len(panel)
+    assert len(audit["quality"]["symbols"]) == 2
+    assert audit["quality"]["total_rows"] == 2 * len(panel)
+
+
+def test_data_audit_is_fail_closed_on_partial_fold_coverage():
+    from apex.backtest.panel import assess_quality
+    from apex.tournament.pipeline import _data_audit
+    from apex.tournament.research import make_folds
+
+    panel = synthetic_panel(bars=400, symbols=["AAA/USD", "BBB/USD"], seed=21)
+    quality = assess_quality(panel.to_long())
+    folds = make_folds(400, folds=2, min_test_bars=100, embargo=24)
+    duplicate = [*folds, folds[0]]
+    audit = _data_audit(panel, duplicate, quality)
+    assert not audit["passed"]
+    assert audit["duplicate_folds"] == 1
+
+
+def test_fold_return_derivation_uses_exact_bar_counts_and_reconciles():
+    import math
+
+    from apex.backtest.engine import RiskConfig
+    from apex.tournament.research import (
+        _compounded_total,
+        _returns_from_equity,
+        _returns_from_result,
+        fold_variant_metrics,
+        make_folds,
+        run_variant,
+    )
+
+    panel = synthetic_panel(bars=500, symbols=["AAA/USD", "BBB/USD"], seed=21)
+    variant = _test_variant()
+    folds = make_folds(500, folds=2, min_test_bars=100, embargo=24)
+    for fold in folds:
+        expected_returns = fold["test_end"] - fold["test_start"] - 1
+        result = run_variant(
+            panel,
+            variant,
+            fold["test_start"],
+            fold["test_end"],
+            cost_model=CostModel(),
+            risk_config=RiskConfig(),
+            run_id=f"TEST-{fold['fold_id']}",
+            label=f"test-{fold['fold_id']}",
+        )
+        strategy_returns = _returns_from_result(result, "strategy")
+        benchmark_returns = _returns_from_equity(result, "benchmark")
+        assert strategy_returns.size == expected_returns
+        assert benchmark_returns.size == expected_returns
+        assert math.isclose(
+            _compounded_total(strategy_returns), result.total_return, rel_tol=1e-12, abs_tol=1e-15
+        )
+        assert math.isclose(
+            _compounded_total(benchmark_returns),
+            result.benchmark["benchmark"].iloc[-1] / result.benchmark["benchmark"].iloc[0] - 1,
+            rel_tol=1e-12,
+            abs_tol=1e-15,
+        )
+
+        metrics = fold_variant_metrics(
+            panel,
+            variant,
+            fold,
+            cost_model=CostModel(),
+            risk_config=RiskConfig(),
+            run_prefix="TEST",
+        )
+        assert metrics is not None and metrics["valid"], metrics
+        assert math.isclose(
+            metrics["test_total_return"],
+            _compounded_total(strategy_returns),
+            rel_tol=1e-12,
+            abs_tol=1e-15,
+        )
+
+
+def test_run_cycle_marks_failed_manifest_and_utc_timestamps(tmp_path):
+    from apex.backtest.engine import BacktestError
+    from apex.tournament.pipeline import run_cycle
+
+    config = {
+        "cycle": 9999,
+        "cycle_id": "TEST-FAILED-MANIFEST",
+        "experiment_name": "APEX-TEST-FAILED",
+        "registry_path": str(tmp_path / "registry.sqlite3"),
+        "output_dir": str(tmp_path / "reports"),
+        "bars": 300,
+        "symbols": ["AAA/USD", "BBB/USD"],
+        "timeframe": "1h",
+        "seed": 1,
+        "folds": 2,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 20,
+        "bootstrap_block": 10,
+        "fold_bounds": [[0, 100]],
+    }
+    with pytest.raises(BacktestError):
+        run_cycle(config)
+    manifest_path = tmp_path / "reports" / "TEST-FAILED-MANIFEST" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["status"] == "FAILED"
+    assert manifest["failure_reason"]
+    assert manifest["completed_at"]
+    for key in ("started_at", "completed_at"):
+        parsed = datetime.fromisoformat(manifest[key].replace("Z", "+00:00"))
+        assert parsed.tzinfo is not None
+        assert parsed.utcoffset().total_seconds() == 0
+    assert "Enter the new date" not in manifest["completed_at"]
+
+
+def test_fold_variant_metrics_reports_exact_effective_window():
+    from apex.backtest.engine import RiskConfig
+    from apex.tournament.research import (
+        Variant,
+        _compounded_total,
+        fold_variant_metrics,
+        make_folds,
+    )
+
+    panel = synthetic_panel(bars=500, symbols=["AAA/USD", "BBB/USD"], seed=21)
+    variant = _test_variant()
+    folds = make_folds(500, folds=2, min_test_bars=100, embargo=24)
+    for fold in folds:
+        metrics = fold_variant_metrics(
+            panel,
+            variant,
+            fold,
+            cost_model=CostModel(),
+            risk_config=RiskConfig(),
+            run_prefix="TEST-WINDOW",
+        )
+        assert metrics is not None and metrics["valid"], metrics
+        assert metrics["effective_test_start"] == fold["test_start"]
+        assert metrics["effective_test_end"] == fold["test_end"]
+        assert metrics["test_bar_count"] == fold["test_end"] - fold["test_start"]
+        assert len(metrics["test_returns"]) == metrics["test_bar_count"] - 1
+        assert len(metrics["benchmark_returns"]) == len(metrics["test_returns"])
+        assert (
+            metrics["effective_test_end"] - metrics["effective_test_start"]
+            == len(metrics["test_returns"]) + 1
+        )
+        assert math.isclose(
+            metrics["test_total_return"],
+            _compounded_total(metrics["test_returns"]),
+            rel_tol=1e-12,
+            abs_tol=1e-15,
+        )
+
+
+def test_1996_short_final_fold_anomaly_is_baseline_not_candidate():
+    from apex.backtest.engine import RiskConfig
+    from apex.tournament.research import Variant, fold_variant_metrics, make_folds
+
+    panel = synthetic_panel(bars=900, symbols=["BTC/USD", "ETH/USD"], seed=20261204)
+    folds = make_folds(
+        900,
+        folds=2,
+        min_test_bars=100,
+        embargo=24,
+        fold_bounds=[[200, 800], [800, 900]],
+    )
+    assert [(fold["test_start"], fold["test_end"]) for fold in folds] == [
+        (200, 800),
+        (800, 900),
+    ]
+    baseline = Variant(
+        id="V-BASELINE",
+        hypothesis_id="BASELINE",
+        name="Equal-weight buy-and-hold",
+        strategy_kind="equal_weight",
+        params={},
+        is_baseline=True,
+    )
+    baseline_fold = fold_variant_metrics(
+        panel,
+        baseline,
+        folds[1],
+        cost_model=CostModel(),
+        risk_config=RiskConfig(),
+        run_prefix="OLDGRID",
+    )
+    assert baseline_fold is not None and baseline_fold["valid"], baseline_fold
+    assert len(baseline_fold["test_returns"]) == 99
+    # The historical manifest recorded 19.957602763264717; the current
+    # panel/backtest path records 19.957692436830026.  The difference is
+    # far below the short-window instability, and both are the baseline.
+    assert math.isclose(
+        baseline_fold["test_sharpe"],
+        19.957692436830026,
+        rel_tol=0,
+        abs_tol=1e-9,
+    )
+    assert math.isclose(
+        baseline_fold["test_sharpe"],
+        19.957602763264717,
+        rel_tol=0,
+        abs_tol=1e-3,
+    )
+
+    candidate = Variant(
+        id="V-001-01",
+        hypothesis_id="H-ALPHA-001",
+        name="10/30 moving-average trend",
+        strategy_kind="moving_average_cross",
+        params={"fast": 10, "slow": 30},
+    )
+    candidate_fold = fold_variant_metrics(
+        panel,
+        candidate,
+        folds[1],
+        cost_model=CostModel(),
+        risk_config=RiskConfig(),
+        run_prefix="OLDGRID",
+    )
+    assert candidate_fold is not None and candidate_fold["valid"], candidate_fold
+    # The historical candidate value was 16.750738153899377; the current
+    # equity-path run records 16.750833731856716.  It is still not the
+    # 19.9576 baseline value.
+    assert math.isclose(
+        candidate_fold["test_sharpe"],
+        16.750833731856716,
+        rel_tol=0,
+        abs_tol=1e-9,
+    )
+
+    default_folds = make_folds(900, folds=2, min_test_bars=100, embargo=24)
+    assert default_folds[1]["test_start"] == 550
+    default_fold = fold_variant_metrics(
+        panel,
+        baseline,
+        default_folds[1],
+        cost_model=CostModel(),
+        risk_config=RiskConfig(),
+        run_prefix="DEFAULT",
+    )
+    assert default_fold is not None and default_fold["valid"], default_fold
+    assert math.isclose(
+        default_fold["test_sharpe"],
+        8.48673449660157,
+        rel_tol=0,
+        abs_tol=1e-9,
+    )

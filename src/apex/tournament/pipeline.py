@@ -1,0 +1,1200 @@
+"""End-to-end autonomous research cycle for APEX.
+
+The cycle is intentionally explicit about evidence and failure.  It does not
+invent promotion decisions: a candidate can only become conditionally accepted
+when independent statistical, adversarial, data, and risk checks pass; live
+trading is never enabled by this module.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+import numpy as np
+import pandas as pd
+
+from ..backtest.costs import CostModel
+from ..backtest.engine import BacktestError, RiskConfig
+from ..backtest.panel import DataQuality, Panel
+from ..registry import ExperimentNotFound, ExperimentRegistry, RegistryError
+from . import stats as stats_lib
+from .research import (
+    Hypothesis,
+    Variant,
+    build_hypotheses,
+    build_variants,
+    fold_variant_metrics,
+    load_panel,
+    make_folds,
+    run_variant,
+    PERIODS_PER_YEAR,
+    _strategy_warmup_bars,
+    _returns_from_result,
+)
+
+
+def _default_config(config: Mapping[str, Any] | None) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "cycle": 1,
+        "cycle_id": None,
+        "experiment_name": "APEX-Autonomous-Research",
+        "registry_path": "data/apex_registry.sqlite3",
+        "output_dir": "reports/tournaments",
+        "bars": 5000,
+        "symbols": ["BTC/USD", "ETH/USD", "SOL/USD"],
+        "timeframe": "1h",
+        "seed": 20261204,
+        "folds": 6,
+        "min_test_bars": 400,
+        "embargo": 24,
+        "bootstrap_n": 500,
+        "bootstrap_block": 24,
+        "cost_stress_multiplier": 2.0,
+        "min_validation_dsr": 0.95,
+        "max_pbo": 0.50,
+        "max_drawdown": -0.20,
+        "max_cvar_95": -0.05,
+        "min_worst_bar": -0.25,
+        "min_stress_sharpe": 0.0,
+        "min_fold_sharpe": -0.50,
+        "max_parameter_sensitivity": 0.75,
+        "min_folds": 3,
+        "fold_bounds": None,
+        "allow_paper_trading": False,
+        "approve_for_review": False,
+        "approved_by": "",
+        "approval_ref": "",
+        "data_path": None,
+    }
+    merged = {**base, **dict(config or {})}
+    merged["symbols"] = list(merged.get("symbols") or base["symbols"])
+    merged["folds"] = int(merged["folds"])
+    merged["min_test_bars"] = int(merged["min_test_bars"])
+    merged["embargo"] = int(merged["embargo"])
+    merged["bootstrap_n"] = int(merged["bootstrap_n"])
+    merged["bootstrap_block"] = int(merged["bootstrap_block"])
+    merged["seed"] = int(merged["seed"])
+    merged["cycle"] = int(merged["cycle"])
+    return merged
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return _jsonable(value.tolist())
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (np.floating,)):
+        return float(value)
+    if isinstance(value, (np.bool_,)):
+        return bool(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, (pd.Timestamp,)):
+        return value.isoformat()
+    return value
+
+
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(_jsonable(payload), indent=2, sort_keys=True), encoding="utf-8")
+    temporary.replace(path)
+
+
+def _cycle_id(config: Mapping[str, Any]) -> str:
+    if config.get("cycle_id"):
+        return str(config["cycle_id"])
+    stable = {
+        "cycle": config["cycle"],
+        "bars": config["bars"],
+        "symbols": config["symbols"],
+        "timeframe": config["timeframe"],
+        "seed": config["seed"],
+        "folds": config["folds"],
+        "min_test_bars": config["min_test_bars"],
+        "embargo": config["embargo"],
+        "bootstrap_n": config["bootstrap_n"],
+        "bootstrap_block": config["bootstrap_block"],
+        "min_fold_sharpe": config["min_fold_sharpe"],
+        "max_parameter_sensitivity": config["max_parameter_sensitivity"],
+        "fold_bounds": config.get("fold_bounds"),
+        "data_path": config.get("data_path"),
+    }
+    digest = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:16]
+    return f"APEX-{config['cycle']:03d}-{digest}"
+
+
+def _utc_now() -> str:
+    """Return a timezone-aware UTC timestamp without shelling out."""
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return default
+    return result if math.isfinite(result) else default
+
+
+def _summarize(
+    returns: Iterable[float],
+    *,
+    seed: int,
+    periods_per_year: int = PERIODS_PER_YEAR,
+    n_boot: int = 500,
+    block: int = 24,
+) -> dict[str, Any]:
+    values = np.asarray(list(returns), dtype=float)
+    if values.size == 0:
+        raise ValueError("cannot summarize an empty return series")
+    if not np.isfinite(values).all():
+        raise ValueError("return series contains non-finite values")
+    summary = stats_lib.summarize(values, periods_per_year=periods_per_year)
+    bootstrap = stats_lib.bootstrap_sharpe_ci(
+        values,
+        periods_per_year=periods_per_year,
+        n_boot=n_boot,
+        block=block,
+        seed=seed,
+    )
+    return {
+        "summary": summary,
+        "bootstrap": bootstrap,
+        "bars": int(values.size),
+    }
+
+
+def _fold_result(
+    panel: Panel,
+    variant: Variant,
+    fold: Mapping[str, Any],
+    *,
+    cost_model: CostModel,
+    risk_config: RiskConfig,
+    run_prefix: str,
+) -> dict[str, Any]:
+    result = fold_variant_metrics(
+        panel,
+        variant,
+        fold,
+        cost_model=cost_model,
+        risk_config=risk_config,
+        run_prefix=run_prefix,
+    )
+    if not isinstance(result, dict) or not result.get("valid"):
+        return {"valid": False, "error": "variant did not produce valid fold metrics"}
+    return result
+
+
+def _stress_metrics(
+    panel: Panel,
+    variant: Variant,
+    fold: Mapping[str, Any],
+    *,
+    cost_model: CostModel,
+    risk_config: RiskConfig,
+    multiplier: float,
+    seed: int,
+) -> dict[str, Any]:
+    stress = replace(
+        cost_model,
+        fee_bps=cost_model.fee_bps * multiplier,
+        spread_bps=cost_model.spread_bps * multiplier,
+        slippage_bps=cost_model.slippage_bps * multiplier,
+        impact_coef_bps=cost_model.impact_coef_bps * multiplier,
+    )
+    try:
+        warmup = _strategy_warmup_bars(variant)
+        effective_test_start = max(int(fold["test_start"]), warmup)
+        effective_test_end = int(fold["test_end"])
+        if effective_test_start >= effective_test_end:
+            return {"valid": False, "error": "warmup leaves an empty test window"}
+        result = run_variant(
+            panel,
+            variant,
+            effective_test_start,
+            effective_test_end,
+            cost_model=stress,
+            risk_config=risk_config,
+            run_id=f"stress-{seed}-{fold['fold_id']}-{variant.id}",
+            label=f"stress-{variant.id}",
+        )
+    except (BacktestError, ValueError) as exc:
+        return {"valid": False, "error": f"{type(exc).__name__}: {exc}"}
+    expected_returns = max(0, effective_test_end - effective_test_start - 1)
+    try:
+        # Portfolio equity is the return source; result.returns is per-symbol.
+        # A fold of N bars produces N-1 returns.
+        values = _returns_from_result(result, "strategy")
+        if values.size != expected_returns:
+            raise ValueError(
+                f"stress return length {values.size} != fold return length "
+                f"{expected_returns} ({expected_returns + 1} test bars - 1)"
+            )
+        summary = stats_lib.summarize(values, periods_per_year=PERIODS_PER_YEAR)
+    except (ValueError, BacktestError) as exc:
+        return {"valid": False, "error": f"{type(exc).__name__}: {exc}"}
+    return {
+        "valid": True,
+        "summary": summary,
+        "returns": values,
+        "total_return": float(summary["total_return"]),
+        "sharpe": float(summary["sharpe"]),
+        "max_drawdown": float(summary["max_drawdown"]),
+    }
+
+
+def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality) -> dict[str, Any]:
+    fold_checks = []
+    for fold in folds:
+        fold_checks.append(
+            {
+                "fold_id": fold["fold_id"],
+                "train_end": fold["train_end"],
+                "test_start": fold["test_start"],
+                "embargo_bars": fold["embargo_bars"],
+                "purged_gap_bars": int(fold["test_start"] - fold["train_end"]),
+                "no_overlap": bool(fold["train_end"] < fold["test_start"]),
+            }
+        )
+    timestamps = np.asarray(panel.timestamps, dtype="int64")
+    per_symbol_counts = panel.to_long().groupby("symbol").size().to_dict()
+    provenance_rows = panel.provenance.get("rows_by_symbol")
+    if provenance_rows is None:
+        provenance_rows = per_symbol_counts
+    else:
+        provenance_rows = {str(key): int(value) for key, value in dict(provenance_rows).items()}
+
+    fold_bounds_ok = all(
+        0 <= int(fold["test_start"]) < int(fold["test_end"]) <= len(panel)
+        for fold in folds
+    )
+    fold_ids = [int(fold["fold_id"]) for fold in folds]
+    ordered_fold_ids = sorted(fold_ids)
+    contiguous_ids = bool(ordered_fold_ids) and all(
+        ordered_fold_ids[index] + 1 == ordered_fold_ids[index + 1]
+        for index in range(len(ordered_fold_ids) - 1)
+    )
+    unique_timestamps = bool(len(np.unique(timestamps)) == len(timestamps)) if timestamps.size else False
+    monotonic_timestamps = bool(np.all(np.diff(timestamps) > 0)) if timestamps.size > 1 else True
+
+    checks = {
+        "bars": int(len(panel)),
+        "symbols": list(panel.symbols),
+        "timeframe": panel.timeframe,
+        "fingerprint": panel.provenance.get("fingerprint"),
+        "quality": quality.as_dict(),
+        "folds": fold_checks,
+        "fold_bounds_ok": fold_bounds_ok,
+        "fold_ids_contiguous": contiguous_ids,
+        "fold_train_nonempty": all(int(fold["train_end"]) > 0 for fold in folds),
+        "fold_length_ok": all(
+            int(fold["test_end"]) - int(fold["test_start"]) >= 1 for fold in folds
+        ),
+        "unique_timestamps": unique_timestamps,
+        "monotonic_timestamps": monotonic_timestamps,
+        "per_symbol_counts": {
+            str(symbol): int(count) for symbol, count in sorted(per_symbol_counts.items())
+        },
+        "provenance_rows_by_symbol": provenance_rows,
+        "duplicate_folds": len(fold_ids) - len(set(fold_ids)),
+        "ordered_folds": all(
+            folds[index]["test_end"] <= folds[index + 1]["test_start"]
+            for index in range(len(folds) - 1)
+        ),
+    }
+    failures: list[str] = []
+    for key in (
+        "fold_train_nonempty",
+        "fold_length_ok",
+        "fold_bounds_ok",
+        "fold_ids_contiguous",
+        "unique_timestamps",
+        "monotonic_timestamps",
+        "ordered_folds",
+    ):
+        if not checks[key]:
+            failures.append(key)
+    if checks["duplicate_folds"] != 0:
+        failures.append("duplicate_folds")
+    if not len(folds):
+        failures.append("no_folds")
+    if not quality.passed:
+        failures.append("quality")
+    if set(quality.symbols) != set(str(symbol) for symbol in panel.symbols):
+        failures.append("quality_symbols")
+    # DataQuality.bars counts long-format rows (symbol x bar); the panel is
+    # wide.  Compare total rows, not per-symbol bars.
+    if quality.bars != int(len(panel) * len(panel.symbols)):
+        failures.append("quality_bar_total")
+    if quality.duplicate_keys:
+        failures.append("quality_duplicate_keys")
+    if quality.gap_bars:
+        failures.append("quality_gap_bars")
+    if quality.nonpositive_prices:
+        failures.append("quality_nonpositive_prices")
+    if quality.incomplete_candles:
+        failures.append("quality_incomplete_candles")
+    if set(str(symbol) for symbol in per_symbol_counts) != set(
+        str(symbol) for symbol in panel.symbols
+    ):
+        failures.append("symbol_coverage")
+    for symbol, count in per_symbol_counts.items():
+        if int(count) != len(panel):
+            failures.append(f"symbol_bar_count:{symbol}")
+    if set(str(symbol) for symbol in provenance_rows) != set(
+        str(symbol) for symbol in panel.symbols
+    ):
+        failures.append("provenance_symbols")
+    for symbol, count in per_symbol_counts.items():
+        if int(provenance_rows.get(str(symbol), -1)) != int(count):
+            failures.append(f"provenance_row_count:{symbol}")
+    if not all(item["no_overlap"] for item in fold_checks):
+        failures.append("fold_overlap")
+    checks["failures"] = failures
+    checks["passed"] = not failures
+    return checks
+
+
+def _risk_audit(
+    summary: Mapping[str, Any],
+    stress: Mapping[str, Any],
+    regime: Mapping[str, Any],
+    limits: Mapping[str, Any],
+) -> dict[str, Any]:
+    drawdown = _safe_float(summary.get("max_drawdown"))
+    cvar = _safe_float(summary.get("cvar_95"))
+    worst = _safe_float(summary.get("worst_bar"))
+    stress_sharpe = _safe_float(stress.get("sharpe")) if stress.get("valid") else -math.inf
+    max_drawdown = float(limits["max_drawdown"])
+    max_cvar_95 = float(limits["max_cvar_95"])
+    min_worst_bar = float(limits["min_worst_bar"])
+    min_stress_sharpe = float(limits["min_stress_sharpe"])
+    return {
+        "max_drawdown": drawdown,
+        "cvar_95": cvar,
+        "worst_bar": worst,
+        "stress_sharpe": stress_sharpe,
+        "regime_evaluated": bool(regime.get("evaluated")),
+        "spread_sharpe": _safe_float(regime.get("spread_sharpe")),
+        "limits": {
+            "max_drawdown": max_drawdown,
+            "max_cvar_95": max_cvar_95,
+            "min_worst_bar": min_worst_bar,
+            "min_stress_sharpe": min_stress_sharpe,
+        },
+        "passed": bool(
+            drawdown > max_drawdown
+            and cvar > max_cvar_95
+            and worst > min_worst_bar
+            and stress_sharpe > min_stress_sharpe
+        ),
+    }
+
+
+def _adversarial_audit(
+    summary: Mapping[str, Any],
+    stress: Mapping[str, Any],
+    fold_sharpes: Mapping[str, float],
+    parameter_sensitivity: Mapping[str, Any],
+    limits: Mapping[str, Any],
+) -> dict[str, Any]:
+    fold_values = np.asarray(list(fold_sharpes.values()), dtype=float)
+    fold_values = fold_values[np.isfinite(fold_values)]
+    min_fold = float(np.min(fold_values)) if fold_values.size else 0.0
+    stress_sharpe = _safe_float(stress.get("sharpe")) if stress.get("valid") else -math.inf
+    sensitivity = parameter_sensitivity.get("test_sharpe_std", math.inf)
+    min_fold_limit = float(limits["min_fold_sharpe"])
+    max_sensitivity = float(limits["max_parameter_sensitivity"])
+    survived = bool(
+        stress_sharpe > 0
+        and min_fold > min_fold_limit
+        and math.isfinite(float(sensitivity))
+        and float(sensitivity) < max_sensitivity
+    )
+    return {
+        "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+        "min_fold_sharpe": min_fold,
+        "stress_sharpe": stress_sharpe,
+        "parameter_sensitivity": float(sensitivity) if math.isfinite(float(sensitivity)) else None,
+        "limits": {
+            "min_fold_sharpe": min_fold_limit,
+            "max_parameter_sensitivity": max_sensitivity,
+        },
+        "survived": survived,
+        "passed": survived,
+    }
+
+
+def _statistical_audit(
+    summary: Mapping[str, Any],
+    bootstrap: Mapping[str, Any],
+    dsr: Mapping[str, Any],
+    pbo: Mapping[str, Any],
+    multiple_testing: Mapping[str, Any],
+    candidate_id: str,
+    limits: Mapping[str, Any],
+) -> dict[str, Any]:
+    min_dsr = float(limits["min_validation_dsr"])
+    max_pbo = float(limits["max_pbo"])
+    return {
+        "sharpe": _safe_float(summary.get("sharpe")),
+        "total_return": _safe_float(summary.get("total_return")),
+        "bootstrap_ci_low": _safe_float(bootstrap.get("ci_low")),
+        "bootstrap_ci_high": _safe_float(bootstrap.get("ci_high")),
+        "deflated_sharpe": _safe_float(dsr.get("dsr")),
+        "pbo": _safe_float(pbo.get("pbo")),
+        "multiple_testing_rejected": candidate_id in multiple_testing.get("rejected_holm_bh", []),
+        "multiple_testing_n_tests": multiple_testing.get("n_tests"),
+        "limits": {"min_validation_dsr": min_dsr, "max_pbo": max_pbo},
+        "pass": bool(
+            _safe_float(summary.get("sharpe")) > 0
+            and _safe_float(summary.get("total_return")) > 0
+            and _safe_float(bootstrap.get("ci_low")) > 0
+            and _safe_float(dsr.get("dsr")) >= min_dsr
+            and _safe_float(pbo.get("pbo")) <= max_pbo
+        ),
+    }
+
+
+def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Run a full APEX research cycle and return a compact, serializable result.
+
+    The returned mapping includes the full evidence bundle path and the final
+    lifecycle decision.  No live-trading path is exposed by this module.
+    """
+    config = _default_config(config)
+    cycle_id = _cycle_id(config)
+    output_root = Path(str(config["output_dir"])) / cycle_id
+    manifest_path = output_root / "manifest.json"
+    if manifest_path.exists() and config.get("resume") and not config.get("force"):
+        try:
+            existing = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if existing.get("status") == "completed":
+                return {**existing, "resumed": True}
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    manifest: dict[str, Any] = {
+        "cycle_id": cycle_id,
+        "status": "RUNNING",
+        "started_at": _utc_now(),
+        "config": _jsonable(config),
+        "cycle": config["cycle"],
+        "completed_at": None,
+    }
+    output_root.mkdir(parents=True, exist_ok=True)
+    _atomic_write_json(manifest_path, manifest)
+
+    registry = ExperimentRegistry(config["registry_path"])
+    try:
+        try:
+            experiment = registry.get_experiment(config["experiment_name"])
+            experiment_id = str(experiment["id"])
+        except ExperimentNotFound:
+            experiment_id = registry.create_experiment(
+                config["experiment_name"],
+                description="Autonomous APEX evidence-driven research tournament",
+                owner="APEX",
+            )
+
+        panel = load_panel(config)
+        quality = panel.quality()
+        folds = make_folds(
+            len(panel),
+            folds=config["folds"],
+            min_test_bars=config["min_test_bars"],
+            embargo=config["embargo"],
+            fold_bounds=config.get("fold_bounds"),
+        )
+        data_audit = _data_audit(panel, folds, quality)
+        manifest["folds"] = folds
+        manifest["data_audit"] = data_audit
+        if not data_audit["passed"]:
+            manifest["status"] = "FAILED"
+            manifest["failure_reason"] = "data audit failed"
+            _atomic_write_json(manifest_path, manifest)
+            raise BacktestError(
+                "data audit failed: " + "; ".join(data_audit.get("failures", []))
+            )
+
+        hypotheses = build_hypotheses()
+        variants = build_variants(hypotheses)
+        baseline = Variant(
+            id="V-BASELINE",
+            hypothesis_id="BASELINE",
+            name="Equal-weight buy-and-hold",
+            strategy_kind="equal_weight",
+            params={},
+            is_baseline=True,
+        )
+        all_variants = [baseline, *variants]
+        hypotheses_by_id = {hypothesis.id: hypothesis for hypothesis in hypotheses}
+        variants_by_id = {variant.id: variant for variant in variants}
+
+        cost_model = CostModel()
+        risk_config = RiskConfig()
+        fold_results: list[dict[str, Any]] = []
+        candidate_fold_records: dict[str, list[dict[str, Any]]] = {
+            hypothesis.id: [] for hypothesis in hypotheses
+        }
+        baseline_fold_records: list[dict[str, Any]] = []
+        hypothesis_by_variant = {
+            variant.id: variant.hypothesis_id for variant in variants
+        }
+        chosen_by_hypothesis: dict[str, str] = {}
+
+        # Standardized fold execution: every variant is run on train and test,
+        # the train objective selects the variant, and only the test fold is
+        # used for evidence.  This avoids selecting parameters on OOS data.
+        for fold in folds:
+            fold_metrics: dict[str, dict[str, Any]] = {}
+            for variant in all_variants:
+                if variant.id == baseline.id:
+                    continue
+                metrics = _fold_result(
+                    panel,
+                    variant,
+                    fold,
+                    cost_model=cost_model,
+                    risk_config=risk_config,
+                    run_prefix=f"{cycle_id}-{fold['fold_id']}",
+                )
+                fold_metrics[variant.id] = metrics
+            baseline_metrics = _fold_result(
+                panel,
+                baseline,
+                fold,
+                cost_model=cost_model,
+                risk_config=risk_config,
+                run_prefix=f"{cycle_id}-{fold['fold_id']}",
+            )
+            if baseline_metrics.get("valid"):
+                baseline_fold_records.append(baseline_metrics)
+
+            valid = {
+                variant_id: metrics
+                for variant_id, metrics in fold_metrics.items()
+                if metrics.get("valid")
+            }
+            if not valid:
+                fold_results.append(
+                    {
+                        "fold_id": fold["fold_id"],
+                        "selection": None,
+                        "reason": "no valid variant",
+                    }
+                )
+                continue
+            selected_id = max(
+                valid,
+                key=lambda variant_id: _safe_float(valid[variant_id].get("train_sharpe")),
+            )
+            selected = valid[selected_id]
+            fold_results.append(
+                {
+                    "fold_id": fold["fold_id"],
+                    "selection": selected_id,
+                    "train_sharpe": _safe_float(selected.get("train_sharpe")),
+                    "test_sharpe": _safe_float(selected.get("test_sharpe")),
+                    "test_total_return": _safe_float(selected.get("test_total_return")),
+                    "test_trades": int(selected.get("test_trades", 0)),
+                    "baseline_test_sharpe": _safe_float(baseline_metrics.get("test_sharpe"))
+                    if baseline_metrics.get("valid")
+                    else None,
+                }
+            )
+            chosen_by_hypothesis.clear()
+            for hypothesis in hypotheses:
+                valid_variant_ids = [
+                    variant_id
+                    for variant_id in valid
+                    if hypothesis_by_variant.get(variant_id) == hypothesis.id
+                ]
+                if valid_variant_ids:
+                    chosen_by_hypothesis[hypothesis.id] = max(
+                        valid_variant_ids,
+                        key=lambda variant_id: _safe_float(
+                            valid[variant_id].get("train_sharpe")
+                        ),
+                    )
+            for variant_id, metrics in valid.items():
+                hypothesis_id = hypothesis_by_variant.get(variant_id)
+                if hypothesis_id is None:
+                    raise RuntimeError(
+                        f"variant {variant_id} has no hypothesis mapping during fold evidence"
+                    )
+                is_chosen = chosen_by_hypothesis.get(hypothesis_id) == variant_id
+                candidate_fold_records[hypothesis_id].append(
+                    {
+                        "fold_id": fold["fold_id"],
+                        "variant_id": variant_id,
+                        "effective_test_start": int(metrics.get("effective_test_start", fold["test_start"])),
+                        "effective_test_end": int(metrics["effective_test_end"]),
+                        "effective_train_start": int(metrics.get("effective_train_start", fold["train_start"])),
+                        "test_sharpe": _safe_float(metrics.get("test_sharpe")),
+                        "test_total_return": _safe_float(metrics.get("test_total_return")),
+                        "test_max_drawdown": _safe_float(metrics.get("test_max_drawdown")),
+                        "test_trades": int(metrics.get("test_trades", 0)),
+                        "test_returns": [float(value) for value in metrics.get("test_returns", [])]
+                        if is_chosen
+                        else [],
+                        "selected": is_chosen,
+                        "global_selected": variant_id == selected_id,
+                    }
+                )
+
+        # Candidate evidence is built per hypothesis from that
+        # hypothesis's own walk-forward-selected variant on every fold, so
+        # each hypothesis has complete fold evidence instead of only the
+        # globally winning variant.  ``candidate_fold_records`` also keeps
+        # every valid variant-fold observation for parameter sensitivity.
+        candidates: list[dict[str, Any]] = []
+        coverage_rejections: dict[str, str] = {}
+        fold_sharpes_for_testing: dict[str, list[float]] = {}
+        fold_sharpes_for_pbo: dict[str, list[float]] = {}
+        all_fold_ids = {int(fold["fold_id"]) for fold in folds}
+        folds_by_id = {int(fold["fold_id"]): fold for fold in folds}
+        for hypothesis in hypotheses:
+            records = candidate_fold_records.get(hypothesis.id, [])
+            selected_records = [record for record in records if record.get("selected")]
+            if not selected_records:
+                coverage_rejections[hypothesis.id] = "no valid fold selection"
+                continue
+            selected_records = sorted(selected_records, key=lambda record: int(record["fold_id"]))
+            selected_fold_ids = {int(record["fold_id"]) for record in selected_records}
+            missing_folds = sorted(all_fold_ids - selected_fold_ids)
+            if missing_folds or len(selected_records) != len(all_fold_ids):
+                coverage_rejections[hypothesis.id] = (
+                    "incomplete fold coverage: missing folds "
+                    + ", ".join(str(fold_id) for fold_id in missing_folds)
+                    + f"; selected {len(selected_records)}/{len(all_fold_ids)}"
+                )
+                continue
+            oos_returns: list[float] = []
+            fold_sharpes: list[float] = []
+            oos_timestamps: list[int] = []
+            coverage_error: str | None = None
+            for record in selected_records:
+                fold_id = int(record["fold_id"])
+                fold = folds_by_id[fold_id]
+                values = [float(value) for value in record.get("test_returns", [])]
+                if "effective_test_end" not in record:
+                    coverage_error = f"fold {fold_id} selected evidence has no effective_test_end"
+                    break
+                effective_start = int(record.get("effective_test_start", fold["test_start"]))
+                effective_end = int(record["effective_test_end"])
+                if (
+                    not values
+                    or effective_end - effective_start != len(values) + 1
+                    or effective_start < int(fold["test_start"])
+                    or effective_end > int(fold["test_end"])
+                ):
+                    coverage_error = (
+                        f"fold {fold_id} selected evidence window is "
+                        f"[{effective_start}, {effective_end}) for {len(values)} returns; "
+                        f"expected [{int(fold['test_start'])}, {int(fold['test_end'])}]"
+                    )
+                    break
+                fold_timestamps = panel.timestamps[effective_start + 1 : effective_end]
+                if len(fold_timestamps) != len(values):
+                    coverage_error = (
+                        f"fold {fold_id} selected evidence has {len(values)} returns "
+                        f"over {len(fold_timestamps)} timestamps; expected {len(values)}"
+                    )
+                    break
+                if not all(math.isfinite(value) for value in values):
+                    coverage_error = f"fold {fold_id} selected evidence contains non-finite returns"
+                    break
+                fold_sharpe = _safe_float(record.get("test_sharpe"))
+                if not math.isfinite(fold_sharpe):
+                    coverage_error = f"fold {fold_id} selected Sharpe is non-finite"
+                    break
+                oos_returns.extend(values)
+                oos_timestamps.extend(int(value) for value in fold_timestamps)
+                fold_sharpes.append(fold_sharpe)
+            if coverage_error is not None:
+                coverage_rejections[hypothesis.id] = coverage_error
+                continue
+            if not oos_returns:
+                coverage_rejections[hypothesis.id] = "no out-of-sample returns"
+                continue
+            fold_sharpes_for_testing[hypothesis.id] = fold_sharpes
+            fold_sharpes_for_pbo[hypothesis.id] = fold_sharpes
+
+            stable_seed = int(
+                hashlib.sha256(hypothesis.id.encode("utf-8")).hexdigest()[:8], 16
+            )
+            summary_bundle = _summarize(
+                oos_returns, seed=config["seed"] + stable_seed % 100000
+            )
+            summary = summary_bundle["summary"]
+            bootstrap = summary_bundle["bootstrap"]
+            dsr = stats_lib.deflated_sharpe_ratio(
+                _safe_float(summary.get("sharpe")) / math.sqrt(PERIODS_PER_YEAR),
+                n_observations=int(len(oos_returns)),
+                n_trials=len(variants),
+                skew=_safe_float(summary.get("skewness")),
+                kurtosis=_safe_float(summary.get("kurtosis")),
+            )
+            pbo = stats_lib.probability_of_backtest_overfitting(
+                fold_sharpes_for_pbo, n_groups=4
+            )
+
+            # Cost stress uses the same walk-forward selection, re-run at
+            # doubled explicit costs for each selected fold.
+            stress_returns: list[float] = []
+            stress_ok = True
+            stress_error: str | None = None
+            for record in selected_records:
+                fold_id = int(record["fold_id"])
+                fold = folds_by_id[fold_id]
+                variant = variants_by_id[str(record["variant_id"])]
+                stress = _stress_metrics(
+                    panel,
+                    variant,
+                    fold,
+                    cost_model=cost_model,
+                    risk_config=risk_config,
+                    multiplier=config["cost_stress_multiplier"],
+                    seed=config["seed"],
+                )
+                if not stress.get("valid"):
+                    stress_ok = False
+                    stress_error = str(stress.get("error", "invalid stress run"))
+                    break
+                stress_returns.extend(float(value) for value in stress.get("returns", []))
+            if stress_ok and len(stress_returns) == len(oos_returns):
+                stress_summary = stats_lib.summarize(
+                    stress_returns, periods_per_year=PERIODS_PER_YEAR
+                )
+                stress = {
+                    "valid": True,
+                    "summary": stress_summary,
+                    "total_return": float(stress_summary["total_return"]),
+                    "sharpe": float(stress_summary["sharpe"]),
+                    "max_drawdown": float(stress_summary["max_drawdown"]),
+                }
+            else:
+                stress_returns = []
+                stress = {
+                    "valid": False,
+                    "summary": {
+                        "total_return": 0.0,
+                        "sharpe": 0.0,
+                        "max_drawdown": 0.0,
+                    },
+                    "total_return": 0.0,
+                    "sharpe": 0.0,
+                    "max_drawdown": 0.0,
+                    "error": stress_error or "stress evidence is incomplete",
+                }
+
+            # Parameter sensitivity: all variants of this hypothesis across
+            # their own folds, reported separately from the walk-forward winner.
+            hypothesis_variants = [variant for variant in variants if variant.hypothesis_id == hypothesis.id]
+            if not hypothesis_variants:
+                coverage_rejections[hypothesis.id] = "no parameter variants for hypothesis"
+                continue
+            variant_folds: dict[str, list[float]] = {}
+            variant_fold_ids: dict[str, set[int]] = {variant.id: set() for variant in hypothesis_variants}
+            for variant in hypothesis_variants:
+                values: list[float] = []
+                for record in records:
+                    if record.get("variant_id") != variant.id:
+                        continue
+                    fold_id = int(record.get("fold_id", -1))
+                    if fold_id not in all_fold_ids:
+                        continue
+                    variant_fold_ids[variant.id].add(fold_id)
+                    value = record.get("test_sharpe")
+                    if value is None:
+                        coverage_error = (
+                            f"variant {variant.id} fold {fold_id} has no test Sharpe"
+                        )
+                        break
+                    value = float(value)
+                    if not math.isfinite(value):
+                        coverage_error = (
+                            f"variant {variant.id} fold {fold_id} has non-finite test Sharpe"
+                        )
+                        break
+                    values.append(value)
+                variant_folds[variant.id] = values
+            if coverage_error is not None:
+                coverage_rejections[hypothesis.id] = coverage_error
+                continue
+            incomplete_variants = {
+                variant.id: sorted(all_fold_ids - variant_fold_ids[variant.id])
+                for variant in hypothesis_variants
+                if variant_fold_ids[variant.id] != all_fold_ids
+            }
+            if incomplete_variants:
+                missing_detail = ", ".join(
+                    f"{variant_id}=[{', '.join(str(fold_id) for fold_id in fold_ids)}]"
+                    for variant_id, fold_ids in sorted(incomplete_variants.items())
+                )
+                coverage_rejections[hypothesis.id] = (
+                    "incomplete parameter-sensitivity fold coverage: " + missing_detail
+                )
+                continue
+            all_values = [
+                value
+                for values in variant_folds.values()
+                for value in values
+                if math.isfinite(value)
+            ]
+            sensitivity = {
+                "variant_count": len(hypothesis_variants),
+                "test_sharpe_mean": float(np.mean(all_values)) if all_values else 0.0,
+                "test_sharpe_std": float(np.std(all_values, ddof=1)) if len(all_values) > 1 else 0.0,
+                "test_sharpe_min": float(np.min(all_values)) if all_values else 0.0,
+                "test_sharpe_max": float(np.max(all_values)) if all_values else 0.0,
+                "selection_frequency": {
+                    variant.id: sum(
+                        1 for selected in selected_records if selected["variant_id"] == variant.id
+                    )
+                    for variant in hypothesis_variants
+                },
+            }
+
+            regime = stats_lib.regime_metrics(
+                oos_returns,
+                timestamps=oos_timestamps,
+                close=np.cumprod(1.0 + np.asarray(oos_returns, dtype=float)),
+                window=24,
+                min_bars=100,
+            )
+            limits = {
+                "min_fold_sharpe": float(config["min_fold_sharpe"]),
+                "max_parameter_sensitivity": float(config["max_parameter_sensitivity"]),
+                "min_validation_dsr": float(config["min_validation_dsr"]),
+                "max_pbo": float(config["max_pbo"]),
+                "max_drawdown": float(config["max_drawdown"]),
+                "max_cvar_95": float(config["max_cvar_95"]),
+                "min_worst_bar": float(config["min_worst_bar"]),
+                "min_stress_sharpe": float(config["min_stress_sharpe"]),
+            }
+            risk = _risk_audit(summary, stress, regime, limits)
+            adversarial = _adversarial_audit(
+                summary, stress, {str(i): value for i, value in enumerate(fold_sharpes)}, sensitivity, limits
+            )
+            statistical = _statistical_audit(
+                summary,
+                bootstrap,
+                dsr,
+                pbo,
+                {"rejected_holm_bh": []},
+                hypothesis.id,
+                limits,
+            )
+            # Multiple testing is cross-candidate and needs all summaries, so
+            # it is filled after all candidates have fold evidence.
+            candidate = {
+                "candidate_id": hypothesis.candidate_id,
+                "hypothesis_id": hypothesis.id,
+                "title": hypothesis.title,
+                "family": hypothesis.family,
+                "statement": hypothesis.statement,
+                "math": hypothesis.math,
+                "rationale": hypothesis.rationale,
+                "falsification": hypothesis.falsification,
+                "selected_variants": [str(record["variant_id"]) for record in selected_records],
+                "selection_frequency": sensitivity["selection_frequency"],
+                "fold_sharpes": fold_sharpes,
+                "oos_returns": [float(value) for value in oos_returns],
+                "summary": summary,
+                "bootstrap": bootstrap,
+                "dsr": dsr,
+                "pbo": pbo,
+                "stress": stress,
+                "regime": regime,
+                "risk": risk,
+                "adversarial": adversarial,
+                "statistical": statistical,
+                "parameter_sensitivity": sensitivity,
+                "lifecycle": "IN_VALIDATION",
+                "rejection_reason": None,
+                "limitations": [
+                    "Synthetic/public 1-hour data; no intraday order book or depth.",
+                    "Backtest execution assumes the configured cost and liquidity model.",
+                    "Statistical intervals describe sampling variability, not future performance.",
+                ],
+                "registry_run_id": None,
+            }
+            candidates.append(candidate)
+
+        # Multiple testing across the candidate set, using each candidate's
+        # per-fold walk-forward selected Sharpe.
+        if candidates:
+            mt = stats_lib.multiple_testing(
+                {candidate["hypothesis_id"]: candidate["fold_sharpes"] for candidate in candidates},
+                alpha=0.05,
+                min_folds=int(config["min_folds"]),
+            )
+        else:
+            mt = {
+                "method": "no candidates",
+                "alpha": 0.05,
+                "p_values": {},
+                "holm_p": {},
+                "bh_q": {},
+                "rejected_holm_bh": [],
+                "n_tests": 0.0,
+                "evaluated": False,
+            }
+        for candidate in candidates:
+            candidate["multiple_testing"] = mt
+            candidate["statistical"]["multiple_testing_rejected"] = candidate["hypothesis_id"] in mt.get(
+                "rejected_holm_bh", []
+            )
+            candidate["statistical"]["multiple_testing_n_tests"] = mt.get("n_tests")
+            candidate["statistical"]["pass"] = bool(
+                candidate["statistical"]["pass"]
+                and not candidate["statistical"]["multiple_testing_rejected"]
+            )
+            validation = bool(
+                candidate["statistical"]["pass"]
+                and candidate["risk"]["passed"]
+                and candidate["adversarial"]["survived"]
+                and candidate["dsr"].get("evaluated", False)
+            )
+            if not validation:
+                candidate["lifecycle"] = "REJECTED"
+                candidate["rejection_reason"] = (
+                    "Independent validation failed: "
+                    + "; ".join(
+                        label
+                        for label, condition in (
+                            ("statistical significance/DSR/PBO", candidate["statistical"]["pass"]),
+                            ("risk limits", candidate["risk"]["passed"]),
+                            ("adversarial challenge", candidate["adversarial"]["survived"]),
+                            ("DSR evaluated", bool(candidate["dsr"].get("evaluated"))),
+                        )
+                        if not condition
+                    )
+                )
+            elif config["allow_paper_trading"]:
+                candidate["lifecycle"] = "PAPER_TRADING"
+                candidate["rejection_reason"] = None
+            elif config["approve_for_review"] and config.get("approved_by") and config.get("approval_ref"):
+                candidate["lifecycle"] = "APPROVED_FOR_REVIEW"
+                candidate["rejection_reason"] = None
+            else:
+                candidate["lifecycle"] = "CONDITIONALLY_ACCEPTED"
+                candidate["rejection_reason"] = None
+
+        # Rank by a transparent, pre-declared composite: DSR first, then
+        # net OOS Sharpe, then drawdown quality.  Rejection is not a rank.
+        eligible = [candidate for candidate in candidates if candidate["lifecycle"] != "REJECTED"]
+        eligible.sort(
+            key=lambda candidate: (
+                _safe_float(candidate["dsr"].get("dsr")),
+                _safe_float(candidate["summary"].get("sharpe")),
+                _safe_float(candidate["summary"].get("total_return")),
+            ),
+            reverse=True,
+        )
+        for rank, candidate in enumerate(eligible, start=1):
+            candidate["rank"] = rank
+        for candidate in candidates:
+            candidate.setdefault("rank", None)
+
+        # Persist one immutable registry run per candidate with its evidence.
+        for candidate in candidates:
+            metrics = _jsonable(
+                {
+                    "candidate_id": candidate["candidate_id"],
+                    "hypothesis_id": candidate["hypothesis_id"],
+                    "summary": candidate["summary"],
+                    "bootstrap": candidate["bootstrap"],
+                    "dsr": candidate["dsr"],
+                    "pbo": candidate["pbo"],
+                    "stress": candidate["stress"],
+                    "risk": candidate["risk"],
+                    "adversarial": candidate["adversarial"],
+                    "statistical": candidate["statistical"],
+                    "parameter_sensitivity": candidate["parameter_sensitivity"],
+                    "lifecycle": candidate["lifecycle"],
+                    "rejection_reason": candidate["rejection_reason"],
+                    "fold_sharpes": candidate["fold_sharpes"],
+                    "selected_variants": candidate["selected_variants"],
+                }
+            )
+            try:
+                candidate["registry_run_id"] = registry.record_run(
+                    experiment_id,
+                    config={
+                        "cycle_id": cycle_id,
+                        "candidate_id": candidate["candidate_id"],
+                        "hypothesis_id": candidate["hypothesis_id"],
+                        "selection": "walk-forward per-fold train-Sharpe selection",
+                        "folds": folds,
+                        "cost_model": cost_model.__dict__,
+                        "risk_config": risk_config.__dict__,
+                        "data_path": config.get("data_path"),
+                    },
+                    metrics=metrics,
+                    dataset=panel,
+                    status="COMPLETED",
+                    notes=candidate["rejection_reason"] or candidate["lifecycle"],
+                    seed=config["seed"],
+                )
+            except (RegistryError, ValueError) as exc:
+                candidate["registry_error"] = f"{type(exc).__name__}: {exc}"
+
+        ranking = [
+            {
+                "rank": candidate["rank"],
+                "candidate_id": candidate["candidate_id"],
+                "hypothesis_id": candidate["hypothesis_id"],
+                "title": candidate["title"],
+                "lifecycle": candidate["lifecycle"],
+                "dsr": _safe_float(candidate["dsr"].get("dsr")),
+                "sharpe": _safe_float(candidate["summary"].get("sharpe")),
+                "total_return": _safe_float(candidate["summary"].get("total_return")),
+                "max_drawdown": _safe_float(candidate["summary"].get("max_drawdown")),
+                "pbo": _safe_float(candidate["pbo"].get("pbo")),
+                "stress_sharpe": _safe_float(candidate["stress"].get("sharpe")),
+            }
+            for candidate in sorted(
+                eligible, key=lambda item: int(item.get("rank") or 0)
+            )
+        ]
+
+        manifest.update(
+            {
+                "status": "COMPLETED",
+                "completed_at": _utc_now(),
+                "data": {
+                    "source_type": panel.provenance.get("source_type"),
+                    "source": panel.provenance.get("source"),
+                    "fingerprint": panel.provenance.get("fingerprint"),
+                    "quality": quality.as_dict(),
+                    "data_audit": data_audit,
+                },
+                "folds": folds,
+                "fold_results": fold_results,
+                "coverage_rejections": coverage_rejections,
+                "baseline_fold_records": baseline_fold_records,
+                "candidates": candidates,
+                "ranking": ranking,
+                "multiple_testing": mt,
+                "agent_activity": [
+                    {
+                        "role": "Researcher",
+                        "output": f"{len(hypotheses)} hypotheses generated",
+                        "approval": False,
+                    },
+                    {
+                        "role": "QuantEngineer",
+                        "output": f"{len(variants)} variants implemented",
+                        "approval": False,
+                    },
+                    {
+                        "role": "DataAuditor",
+                        "output": "panel, fold purging, and ordering checks",
+                        "passed": data_audit["passed"],
+                        "approval": False,
+                    },
+                    {
+                        "role": "StatisticalAuditor",
+                        "output": "DSR, PBO, block bootstrap, multiple testing",
+                        "approval": False,
+                    },
+                    {
+                        "role": "AdversarialReviewer",
+                        "output": "2x cost stress, per-fold minimum, parameter dispersion",
+                        "approval": False,
+                    },
+                    {
+                        "role": "RiskOfficer",
+                        "output": "drawdown, CVaR, stress, regime split",
+                        "approval": False,
+                    },
+                ],
+                "limitations": [
+                    "No live trading path; promotion requires explicit owner approval.",
+                    "Synthetic data is not evidence of tradable economic edges.",
+                    "The cycle is a research demonstration, not a capital allocation.",
+                ],
+                "next_objective": "The highest-leverage next step is a purged walk-forward study on a frozen, versioned public dataset with a pre-registered out-of-sample window and a second independent cost/liquidity model.",
+            }
+        )
+        _atomic_write_json(output_root / "manifest.json", manifest)
+        _atomic_write_json(
+            output_root / "candidates.json",
+            {
+                "cycle_id": cycle_id,
+                "candidates": candidates,
+                "ranking": ranking,
+                "multiple_testing": mt,
+            },
+        )
+        evidence_dir = output_root / "evidence"
+        evidence_dir.mkdir(parents=True, exist_ok=True)
+        with (evidence_dir / "fold_results.jsonl").open("w", encoding="utf-8") as handle:
+            for row in fold_results:
+                handle.write(json.dumps(_jsonable(row), sort_keys=True) + "\n")
+        _atomic_write_json(evidence_dir / "coverage_rejections.json", coverage_rejections)
+        with (evidence_dir / "candidate_metrics.jsonl").open("w", encoding="utf-8") as handle:
+            for candidate in candidates:
+                handle.write(json.dumps(_jsonable(candidate), sort_keys=True) + "\n")
+        with (evidence_dir / "events.jsonl").open("w", encoding="utf-8") as handle:
+            for event in manifest["agent_activity"]:
+                handle.write(json.dumps(_jsonable({"event": "agent_activity", **event}), sort_keys=True) + "\n")
+            handle.write(json.dumps(_jsonable({"event": "cycle_completed", "cycle_id": cycle_id}), sort_keys=True) + "\n")
+
+        return {
+            "cycle_id": cycle_id,
+            "status": "COMPLETED",
+            "experiment_id": experiment_id,
+            "experiment_name": config["experiment_name"],
+            "panel_fingerprint": panel.provenance.get("fingerprint"),
+            "data_audit_passed": data_audit["passed"],
+            "candidates": [
+                {
+                    "candidate_id": candidate["candidate_id"],
+                    "hypothesis_id": candidate["hypothesis_id"],
+                    "title": candidate["title"],
+                    "lifecycle": candidate["lifecycle"],
+                    "rank": candidate.get("rank"),
+                    "dsr": _safe_float(candidate["dsr"].get("dsr")),
+                    "sharpe": _safe_float(candidate["summary"].get("sharpe")),
+                    "total_return": _safe_float(candidate["summary"].get("total_return")),
+                    "max_drawdown": _safe_float(candidate["summary"].get("max_drawdown")),
+                    "pbo": _safe_float(candidate["pbo"].get("pbo")),
+                    "stress_sharpe": _safe_float(candidate["stress"].get("sharpe")),
+                    "rejection_reason": candidate["rejection_reason"],
+                    "registry_run_id": candidate.get("registry_run_id"),
+                }
+                for candidate in sorted(
+                    candidates, key=lambda item: (item.get("rank") is None, item.get("rank") or 0)
+                )
+            ],
+            "ranking": ranking,
+            "output_dir": str(output_root),
+            "manifest_path": str(manifest_path),
+        }
+    except Exception as exc:
+        manifest["status"] = "FAILED"
+        manifest["failure_reason"] = f"{type(exc).__name__}: {exc}"
+        manifest["completed_at"] = _utc_now()
+        try:
+            _atomic_write_json(manifest_path, manifest)
+        except OSError:
+            pass
+        raise
+    finally:
+        registry.close()
