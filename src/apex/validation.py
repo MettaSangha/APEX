@@ -337,14 +337,14 @@ def probability_of_backtest_overfitting(
     embargo: int = 0,
     method: str = "cs_cv",
 ) -> float:
-    """Probability of Backtest Overfitting via Combinatorial Purged CV.
+    """Probability of Backtest Overfitting via Purged Walk-Forward CV.
 
     ``returns`` may be a 2-D matrix with one row per strategy and one column
     per period, or a 1-D series for a single strategy (returns 0.0 because a
     single strategy has no cross-sectional overfit probability).  The
-    implementation uses purged, non-overlapping train/test splits and reports
-    the average fraction of times the in-sample-best strategy is in the
-    out-of-sample bottom half.  Values near 0 indicate little overfitting;
+    implementation uses purged, non-overlapping walk-forward folds and reports
+    the fraction of folds in which the in-sample-best strategy finishes below
+    the out-of-sample median.  Values near 0 indicate little overfitting;
     values near 1 indicate that selection is unstable.
     """
     if method.lower() not in {"cs_cv", "cscv", "combinatorial"}:
@@ -364,17 +364,20 @@ def probability_of_backtest_overfitting(
     if embargo < 0:
         raise ValueError("embargo must be >= 0")
 
-    # Non-overlapping contiguous blocks; the embargo is appended to the
-    # training block so the test block is never adjacent to training labels
-    # that could share overlapping information.
-    boundaries = np.linspace(0, n_obs, n_splits + 1, dtype=int)
+    # Expanding-window walk-forward folds.  Reserve one block of periods so
+    # the first fold always has a non-empty training set, and leave the final
+    # block unused as a holdout.  The embargo truncates the end of the
+    # training window so test observations cannot share a label window with
+    # the most recent training observations.
+    test_size = max(1, n_obs // (n_splits + 1))
     folds: list[tuple[np.ndarray, np.ndarray]] = []
-    for index in range(n_splits):
-        start = int(boundaries[index])
-        end = int(boundaries[index + 1])
-        test = np.arange(start, end, dtype=int)
-        train = np.arange(0, max(0, start - int(embargo)), dtype=int)
-        if len(train) >= 4 and len(test) >= 2:
+    for fold in range(n_splits):
+        test_start = (fold + 1) * test_size
+        test_end = min(n_obs, test_start + test_size)
+        train_end = max(0, test_start - int(embargo))
+        train = np.arange(0, train_end, dtype=int)
+        test = np.arange(test_start, test_end, dtype=int)
+        if len(train) >= 2 and len(test) >= 2:
             folds.append((train, test))
     if not folds:
         return 0.0
@@ -384,11 +387,16 @@ def probability_of_backtest_overfitting(
         train_perf = np.mean(array[:, train], axis=1)
         test_perf = np.mean(array[:, test], axis=1)
         best = int(np.argmax(train_perf))
-        # Rank of the selected strategy in the OOS distribution: 0 = best,
-        # 1 = worst.  The PBO lambda is the fraction of trials below it.
-        below = float(np.mean(test_perf < test_perf[best]))
-        equal = float(np.mean(test_perf == test_perf[best]))
-        lambdas.append(below + 0.5 * equal)
+        # PBO counts a fold as overfit when the selected strategy is below
+        # the OOS median; ties count as half-overfit.
+        median = float(np.median(test_perf))
+        selected = float(test_perf[best])
+        if selected < median:
+            lambdas.append(1.0)
+        elif selected == median:
+            lambdas.append(0.5)
+        else:
+            lambdas.append(0.0)
     return float(np.mean(lambdas))
 
 
@@ -480,7 +488,7 @@ def multiple_testing_correction(
         "alpha": float(alpha),
         "p_values": array.tolist(),
         "adjusted_p_values": adjusted.tolist(),
-        "rejected": adjusted <= float(alpha),
+        "rejected": np.asarray(adjusted <= float(alpha)).tolist(),
         "n_tests": int(array.size),
         "n_rejected": int(np.sum(adjusted <= float(alpha))),
     }
