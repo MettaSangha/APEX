@@ -385,6 +385,7 @@ def check_exposure_limits(
 # Common singular names.
 check_limits = check_exposure_limits
 exposure_limit_check = check_exposure_limits
+limit_check = check_exposure_limits
 
 
 def enforce_exposure_limits(

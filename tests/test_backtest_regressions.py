@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -14,6 +15,7 @@ from apex.backtest import (
     run_backtest,
     synthetic_bars,
     synthetic_panel,
+    risk_report,
 )
 
 
@@ -112,3 +114,18 @@ def test_zero_cost_flat_equity_benchmark_uses_notional_once():
     )
     assert result.final_equity == pytest.approx(1_000.0)
     assert result.benchmark["benchmark"].iloc[-1] == pytest.approx(1_000.0)
+
+
+def test_risk_report_resizes_mismatched_exposure_instead_of_raising():
+    equity = pd.Series([10_000.0, 10_100.0, 9_900.0, 10_200.0, 10_300.0])
+    exposure = [0.2, 0.4]
+    report = risk_report(
+        equity=equity,
+        trades=pd.DataFrame(),
+        periods_per_year=252,
+        initial_equity=10_000.0,
+        exposure=exposure,
+    )
+    expected = np.resize(np.asarray(exposure, dtype=float), len(equity))
+    assert report["mean_exposure"] == pytest.approx(float(np.mean(np.abs(expected))))
+    assert report["max_exposure"] == pytest.approx(float(np.max(np.abs(expected))))

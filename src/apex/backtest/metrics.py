@@ -7,7 +7,7 @@ backtests remain auditable without pulling in a heavier statistics stack.
 from __future__ import annotations
 
 import math
-from typing import Sequence
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
@@ -82,12 +82,11 @@ def _trade_metrics(trades: pd.DataFrame) -> dict[str, float | int | None]:
     fees = pd.to_numeric(trades.get("fee", pd.Series(dtype=float)), errors="coerce").fillna(0.0)
     cost_bps = pd.to_numeric(trades.get("cost_bps", pd.Series(dtype=float)), errors="coerce").dropna()
     wins = float((pnl > 0).sum()) if len(pnl) else 0.0
-    losses = float((pnl < 0).sum()) if len(pnl) else 0.0
     gross_profit = float(pnl[pnl > 0].sum()) if len(pnl) else 0.0
     gross_loss = float(-pnl[pnl < 0].sum()) if len(pnl) else 0.0
     return {
-        "trade_count": int(len(trades)),
-        "closed_trade_count": int(len(pnl)),
+        "trade_count": len(trades),
+        "closed_trade_count": len(pnl),
         "open_trade_count": int(len(trades) - len(pnl)),
         "win_rate": wins / len(pnl) if len(pnl) else None,
         "avg_trade_pnl": float(pnl.mean()) if len(pnl) else None,
@@ -150,7 +149,7 @@ def risk_report(
 
     expo = np.asarray(exposure, dtype=float) if exposure is not None else np.zeros(len(eq))
     if expo.size != len(eq):
-        expo = np.resize(exo, len(eq))
+        expo = np.resize(expo, len(eq))
     exposure_values = expo[np.isfinite(expo)]
 
     result: dict[str, object] = {
@@ -159,7 +158,7 @@ def risk_report(
         "total_return": total_return,
         "annualized_return": float(compounded),
         "years": float(years),
-        "bars": int(len(eq)),
+        "bars": len(eq),
         "periods_per_year": float(periods_per_year),
         "volatility_annualized": float(annualized_vol),
         "sharpe": float(sharpe),
@@ -237,7 +236,7 @@ def drawdown_duration(equity: pd.Series) -> int:
     return _drawdown_duration(pd.Series(equity).astype(float))
 
 
-def _as_returns(returns: pd.Series | Sequence[float] | pd.Series | pd.DataFrame) -> pd.Series:
+def _as_returns(returns: pd.Series | Sequence[float] | pd.DataFrame) -> pd.Series:
     if isinstance(returns, pd.DataFrame):
         returns = returns.iloc[:, 0]
     return pd.Series(returns).astype(float).dropna()
@@ -338,7 +337,7 @@ def turnover_and_exposure(
     turnover = total_notional / (2.0 * avg_equity) if avg_equity > 0 else 0.0
     years = max(len(eq) / 252.0, 1e-12) if eq is not None and len(eq) else 0.0
     return {
-        "trade_count": int(len(trades)),
+        "trade_count": len(trades),
         "turnover": float(turnover),
         "annualized_turnover": float(turnover / years) if years > 0 else float(turnover),
         "mean_exposure": 0.0,
@@ -406,7 +405,6 @@ def _norm_ppf(probability: float) -> float:
         q = math.sqrt(-2 * math.log(1 - probability))
         return -_ppf_rational(q, c, d)
     q = probability - 0.5
-    r = q * q
     return _ppf_rational(q, a, b)
 
 

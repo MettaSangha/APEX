@@ -78,6 +78,14 @@ def test_max_drawdown_and_underwater_duration() -> None:
     assert drawdown_duration(returns, is_returns=True)["max_duration"] == 2
 
 
+def test_exposure_limit_compat_exports_and_star_import() -> None:
+    namespace: dict[str, object] = {}
+    exec("from apex.risk_engine import *", namespace)
+    assert namespace["limit_check"] is check_exposure_limits
+    for name in __import__("apex.risk_engine", fromlist=["__all__"]).__all__:
+        assert name in namespace
+
+
 def test_exposure_limits_report_every_violation() -> None:
     result = check_exposure_limits(
         [0.6, -0.1, 0.3],
