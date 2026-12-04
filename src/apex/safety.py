@@ -58,12 +58,24 @@ class PublicExchangeView:
 def _public_url_candidates(urls: Any) -> list[str]:
     if not isinstance(urls, dict):
         return []
-    public = urls.get("public")
-    if isinstance(public, str):
-        return [public]
-    if isinstance(public, dict):
-        return [str(value) for value in public.values() if isinstance(value, str)]
-    return []
+
+    def flatten(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            return [item for nested in value.values() for item in flatten(nested)]
+        if isinstance(value, list):
+            return [item for nested in value for item in flatten(nested)]
+        return []
+
+    # ccxt has used both a top-level "public" URL map and a nested
+    # "api" -> "public" URL map depending on version. Prefer the nested api
+    # public map when present so a stale or foreign top-level URL cannot
+    # satisfy the check; otherwise fall back to the top-level map.
+    api = urls.get("api")
+    if isinstance(api, dict) and "public" in api:
+        return flatten(api["public"])
+    return flatten(urls.get("public"))
 
 
 def enforce_public_only(exchange: Any) -> PublicExchangeView:

@@ -60,6 +60,26 @@ def test_enforce_rejects_futures() -> None:
         enforce_public_only(Futures())
 
 
+def test_enforce_accepts_nested_ccxt_api_public_url() -> None:
+    class Nested:
+        id = "binanceus"
+        options = {"defaultType": "spot"}
+        urls = {"api": {"public": "https://api.binance.us/api/v3"}}
+
+    view = enforce_public_only(Nested())
+    assert isinstance(view, PublicExchangeView)
+
+
+def test_enforce_rejects_nested_foreign_public_url() -> None:
+    class Nested:
+        id = "binanceus"
+        options = {"defaultType": "spot"}
+        urls = {"api": {"public": "https://api.binance.com/api/v3"}}
+
+    with pytest.raises(SafetyViolation, match="api.binance.us"):
+        enforce_public_only(Nested())
+
+
 def test_scan_for_credentials() -> None:
     assert scan_for_credentials({"exchange": {"id": "binanceus"}}) == []
     assert scan_for_credentials({"api_key": "x"})
