@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import pandas as pd
 
 from ..backtest.panel import synthetic_bars
-from .adapter import _timeframe_ms
+from .timeframes import _timeframe_ms
 
 
 class SyntheticMarketDataClient:

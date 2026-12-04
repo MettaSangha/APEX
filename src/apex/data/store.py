@@ -16,7 +16,8 @@ from typing import Any, Iterable, Iterator
 import numpy as np
 import pandas as pd
 
-from .adapter import COLUMNS, DataValidationError, _timeframe_ms
+from .adapter import COLUMNS, DataValidationError
+from .timeframes import _timeframe_ms
 
 SCHEMA_VERSION = "1"
 

@@ -22,10 +22,16 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Sequence
 
-import ccxt
 import pandas as pd
 
 from ..safety import enforce_public_only
+from .timeframes import (
+    SUPPORTED_TIMEFRAMES,
+    DataError,
+    DataValidationError,
+    _to_utc_ms,
+    _timeframe_ms,
+)
 
 
 ALLOWED_METHODS = frozenset(
@@ -40,8 +46,6 @@ ALLOWED_METHODS = frozenset(
     }
 )
 
-SUPPORTED_TIMEFRAMES = ("1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w")
-
 COLUMNS = [
     "timestamp",
     "symbol",
@@ -55,45 +59,11 @@ COLUMNS = [
     "fetched_at",
 ]
 
-_SYMBOL_RE = re.compile(r"^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}$")
-
-
-class DataError(RuntimeError):
-    """Base class for data-layer failures."""
-
-
-class DataValidationError(DataError):
-    """Raised when market data fails a structural or OHLCV validation rule."""
-
-
 class DataFetchError(DataError):
     """Raised when a transient exchange error is not recovered before the retry limit."""
 
 
-def _to_utc_ms(value: Any) -> int:
-    """Normalize a CCXT timestamp (ms int, datetime, or ISO string) to UTC ms."""
-    if isinstance(value, datetime):
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        return int(value.timestamp() * 1000)
-    if isinstance(value, bool):
-        raise TypeError("Boolean is not a valid timestamp")
-    if isinstance(value, (int, float)):
-        return int(value)
-    if isinstance(value, str):
-        return _to_utc_ms(datetime.fromisoformat(value.replace("Z", "+00:00")))
-    raise TypeError(f"Unsupported timestamp: {type(value)!r}")
-
-
-def _timeframe_ms(timeframe: str) -> int:
-    """Return milliseconds for a supported CCXT timeframe string."""
-    if not isinstance(timeframe, str) or timeframe not in SUPPORTED_TIMEFRAMES:
-        raise DataValidationError(
-            f"Unsupported timeframe {timeframe!r}; supported: {SUPPORTED_TIMEFRAMES}"
-        )
-    units = {"m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
-    number = int(timeframe[:-1])
-    return number * units[timeframe[-1]]
+_SYMBOL_RE = re.compile(r"^[A-Z0-9]{1,20}/[A-Z0-9]{1,20}$")
 
 
 def _empty_frame(symbol: str, timeframe: str) -> pd.DataFrame:
@@ -193,6 +163,8 @@ def _normalize_rows(
 
 
 def _is_retryable(exc: BaseException) -> bool:
+    import ccxt
+
     return isinstance(
         exc,
         (
@@ -267,6 +239,8 @@ class PublicMarketDataClient:
         options: dict[str, Any] | None = None,
     ) -> None:
         if exchange is None:
+            import ccxt
+
             exchange = ccxt.binanceus(
                 {
                     "enableRateLimit": enable_rate_limit,

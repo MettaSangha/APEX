@@ -21,7 +21,8 @@ from .backtest.engine import run_backtest
 from .backtest.panel import build_panel, synthetic_bars
 from .backtest.signals import make_strategy
 from .config import ConfigError, load_config
-from .data.adapter import PublicMarketDataClient, _timeframe_ms
+from .data.adapter import PublicMarketDataClient
+from .data.timeframes import _timeframe_ms
 from .data.synthetic import SyntheticMarketDataClient
 from .data.pipeline import ensure_bars
 from .data.store import LocalDataStore

@@ -11,7 +11,7 @@ from typing import Iterable, Sequence
 import numpy as np
 import pandas as pd
 
-from ..data.adapter import _timeframe_ms
+from ..data.timeframes import _timeframe_ms
 from .errors import BacktestDataError
 
 CANONICAL_BAR_COLUMNS = [
