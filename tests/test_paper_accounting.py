@@ -31,6 +31,22 @@ def test_broker_buy_records_cash_and_position():
     assert position.average_cost == pytest.approx(100.0)
 
 
+def test_duplicate_order_id_is_idempotent():
+    broker = PaperBroker(initial_cash=10_000.0, fee_bps=0.0, slippage_bps=0.0)
+    order = Order("BTC/USD", "buy", 10.0, order_id="dup-1")
+
+    first = broker.submit_order(order, price=100.0)
+    second = broker.submit_order(order, price=100.0)
+
+    assert isinstance(first, Fill)
+    assert isinstance(second, Fill)
+    assert second.order_id == "dup-1"
+    assert broker.get_cash() == pytest.approx(9_000.0)
+    assert broker.get_position("BTC/USD").quantity == pytest.approx(10.0)
+    assert len(broker.get_fills()) == 1
+    assert len(broker.get_orders()) == 1
+
+
 def test_partial_long_close_keeps_original_average_cost():
     broker = PaperBroker(initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0)
     broker.submit_order(Order("BTC/USD", "buy", 10.0), price=100.0)

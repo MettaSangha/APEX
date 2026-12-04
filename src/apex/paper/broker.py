@@ -147,6 +147,11 @@ class PaperBroker:
             return Rejection(parsed.order_id, parsed.symbol, parsed.side, "hold order has no target")
         if timestamp is not None:
             parsed = _replace_timestamp(parsed, timestamp)
+        # Order IDs are idempotent: a re-submission of an already-filled order
+        # returns the original fill instead of trading the position twice.
+        existing_fills = self.ledger.get_fills(parsed.order_id)
+        if existing_fills:
+            return existing_fills[0]
         try:
             self.ledger.record_order(parsed)
         except PaperOrderError as exc:
