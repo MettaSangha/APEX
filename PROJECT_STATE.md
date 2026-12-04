@@ -3,8 +3,11 @@
 Last updated: 2026-12-04 (Haiti Standard Time, UTC-05:00)
 Repository: `C:/Users/metta/Desktop/APEX`
 Branch: `main`
-Last verified commit: `b420636` — “Align weekly grid with Monday-opened Binance candles”
-Prior verified: `7a38aab` (harness), `3d89cbf` (docs), `bc74a0f` (1996 evidence), `f5c7f26` (load_range)
+Last verified commit: `721c3bd` — “Deduplicate paper engine result rows”
+Prior verified: `d92c92d` (order-ID fingerprint), `29b247d` (tournament
+  validation gaps), `809ca10` (paper sell-fee sign), `793dd00` (larger 6-fold
+  reproducibility), `b420636` (1w grid), `7a38aab` (harness), `bc74a0f`
+  (1996 evidence), `f5c7f26` (load_range)
 
 ## Current phase
 
@@ -32,36 +35,38 @@ capital allocation, and no verified performance claims.
   read-only API/dashboard surface.
 - **Tournament** — `run_cycle`, `make_folds`, candidate lifecycle/rejection
   reasons, fold coverage, and a committed 1996 evidence bundle.
-- **Verification** — full suite: **136 passed, 2 skipped** (38.87s) at
-  `b420636`; focused `tests/test_data.py`: **20 passed** (4.78s). Earlier
-  `f5c7f26` (132/2) and `bc74a0f` (132/2) runs remain valid for their commits.
+- **Verification** — full suite: **146 passed, 2 skipped** (26.50s) at
+  `721c3bd`; focused `tests/test_data.py`: **20 passed** (4.78s). Earlier
+  `b420636` (136/2), `f5c7f26` (132/2), and `bc74a0f` (132/2) remain valid
+  for their commits.
 
 ## Active tasks
 
-1. Review the two dispatched read-only architecture/risk/API and
-   tournament/strategy audits (results pending) and verify any findings.
+1. Review the completed audit findings (`AUDIT_FINDINGS.md`); A1/A2/A4 and
+   T1/T2/T3 are fixed. Track the open items, starting with A3 and T4.
 2. Close the `assess_quality` window-completeness lead.
-3. Bounded 600-bar/2-fold tournament repro — DONE (27.31s, `COMPLETED`, all
-   candidates `REJECTED`; evidence `c0056d1`); the earlier 90s kill was not
-   reproduced.
-4. Monitor the 5000-bar 6-fold determinism harness (PID 23064): run1 is
-   COMPLETED at 21:19:49Z; run2 is RUNNING and no comparison exists. It is
-   slowing full-suite runs; decide whether to let it finish or stop/restart.
-5. Keep diagnostics clean and preserve locked evidence while the harness runs.
+3. Rejected paper-order status (A3) — decide tombstone/status/purge semantics
+   and add a reconciliation test.
+4. PBO not-evaluable governance (T4) — add the explicit config warning and
+   rejection reason; 2/3-fold cycles must fail closed with a clear reason.
+5. Traceability/governance gaps T5-T9 and the low/process items A5-A11.
+6. The 5000-bar 6-fold harness is DONE: run1/run2 COMPLETED, substantive
+   comparison equal, raw differences only volatile metadata; evidence
+   committed at `793dd00`. The 600-bar repro remains at `c0056d1`.
 
 ## Blockers and open risks
 
-- The architecture/risk/API and tournament/strategy audits are in progress
-  (two read-only agents dispatched); their results are pending, so no final
-  audit reports exist yet.
+- The audits are complete; findings are in `AUDIT_FINDINGS.md`. Fixed: A1,
+  A2, A4, T1, T2, T3. Open: A3 (rejected order status), T4 (PBO
+  not-evaluable governance), T5-T9, and A5-A11.
 - The 2-fold/600-bar stall is not reproduced in a bounded 27.31s run; the
   900-bar 1996 reproduction also completed with all candidates rejected. The
   earlier 90s kill may have been a different config or resource contention.
 - The `assess_quality` window-blindness is an open lead. The 1w Monday-open
   rejection is fixed and covered by `b420636`.
-- The 5000-bar 6-fold determinism harness is still RUNNING: run1 COMPLETED at
-  21:19:49Z, run2 RUNNING, no comparison. It consumes CPU/memory and is
-  slowing test runs. It is a background diagnostic, not a correctness blocker.
+- The 5000-bar 6-fold determinism harness is DONE: run1/run2 COMPLETED,
+  substantive comparison equal, raw differences only volatile metadata;
+  evidence committed at `793dd00`. It is no longer consuming CPU.
 - The 1996 evidence commit is intentionally evidence-heavy (manifests,
   candidates, SQLite, and a `SUMMARY.md`); raw artifacts are retained for
   reproducibility. If repository size becomes a concern, split raw evidence
@@ -71,7 +76,7 @@ capital allocation, and no verified performance claims.
 
 ## Next highest-priority action
 
-Review the dispatched read-only audit results, verify any findings, and close
-the `assess_quality` window-completeness lead. The 1w Monday-grid fix and the
-bounded 600-bar/2-fold tournament repro are complete; the harness decision
-and the audit findings remain.
+Close the rejected-paper-order contract (A3) and add the PBO-not-evaluable
+warning/reason (T4), then track T5-T9 and A5-A11. The
+`assess_quality` window-completeness lead remains. The 1w grid, audit fixes,
+600-bar repro, and 5000-bar harness verification are complete.

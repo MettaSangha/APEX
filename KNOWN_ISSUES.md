@@ -23,6 +23,18 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   1w, and `grid_bar_count`, `ensure_complete`, and `_count_for_range` use
   it. Commit `b420636`; regressions include positive, non-Monday negative,
   `load_range`, and `_count_for_range` cases.
+- **Paper sell-fee sign (fixed).** `Fill.cash_flow` added fees to sells, so
+  each sell overstates cash by `2*fees`. It now subtracts fees for buys and
+  sells; a 100bp buy/sell pair leaves cash 2.0 lower. Commit `809ca10`.
+- **Order-ID payload fingerprint (fixed).** A resubmission with a different
+  symbol/side/quantity/limit price returned the original fill or executed the
+  modified order. It now returns a rejection. Commit `d92c92d`.
+- **Paper engine result dedupe (fixed).** Resubmitting the same order ID
+  inflated `result.fills`/`result.orders` while the ledger stayed correct.
+  Result lists are now deduplicated by order ID. Commit `721c3bd`.
+- **Tournament validation gates (fixed).** `multiple_testing` fails closed
+  when a family is unevaluable; `_cycle_id` includes risk/stress/DSR knobs;
+  hourly volatility uses 8760 periods. Commit `29b247d`.
 
 ## Leads and open risks
 
@@ -46,22 +58,18 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    is append-only, so this may be intentional audit history. Next: decide the
    contract (tombstone/status/purge) and add a test before changing it.
 
-4. **Architecture/risk/API audit in progress (Process, high).** Two read-only
-   agents were dispatched under `deleg_aeffb5ee` (`sa-0-c6c7f9b1`,
-   `sa-1-11e0024d`); results are pending. The prior interrupted audit found
-   the paper-order-ID defect, now fixed by `b6ac3a1`. Acceptance: final
-   file/line findings, severity, reproduction; no modifications.
+4. **Architecture/risk/API audit — COMPLETED.** Findings are in
+   `AUDIT_FINDINGS.md`. A1/A2/A4 are fixed; A3 (rejected order status) and
+   A5-A11 remain open. The audit was read-only and did not modify files.
 
-5. **Tournament/strategy-evaluation audit in progress (Process, high).** One
-   read-only agent was dispatched under the same delegation; results are
-   pending. Acceptance: final findings and the 2-fold/600-bar repro result.
+5. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
+   T4-T9 remain open (`AUDIT_FINDINGS.md`). The 2-fold/600-bar repro was
+   completed at 27.31s with all candidates rejected.
 
-6. **Active 5000-bar 6-fold determinism harness (Process, medium).**
-   `reports/run_larger_experiment.py` (committed at `7a38aab`) is running as
-   PID 23064; run1 is COMPLETED at 21:19:49Z, run2 is RUNNING, and no
-   comparison exists. It consumes CPU/memory and is slowing full-suite runs.
-   Preserve the partial evidence while it runs; decide whether to let it
-   finish or stop/restart it. It is not a correctness blocker.
+6. **5000-bar 6-fold determinism harness — DONE.** run1/run2 COMPLETED, the
+   substantive comparison is equal, and raw differences are only volatile
+   metadata. Evidence is committed at `793dd00`; the harness is no longer
+   consuming CPU/memory.
 
 7. **Large 1996 evidence commit (Process, low).** `bc74a0f` adds manifests,
    candidates, SQLite files, and a summary; the summary is the primary artifact.
@@ -69,9 +77,9 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    concern, move raw artifacts out of tracked history or use an evidence
    store.
 
-8. **Untracked IDE/evidence artifacts (Process, low).** `.idea/workspace.xml`
-   and the harness evidence directory are untracked. Preserve the locked
-   evidence while the harness runs; do not mix diagnostics into source
+8. **Untracked `.idea/` (Process, low).** Only the IDE workspace remains
+   untracked; harness and 600-bar evidence are committed (`793dd00`,
+   `c0056d1`). Preserve user files; do not mix diagnostics into source
    commits.
 
 9. **CRLF warnings (Process, low).** Some test/source files show CRLF/LF

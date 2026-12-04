@@ -3,10 +3,14 @@
 Last updated: 2026-12-04 (Haiti Standard Time, UTC-05:00)
 Repository: `C:/Users/metta/Desktop/APEX`
 Branch: `main`
-Last code commit: `b420636` — “Align weekly grid with Monday-opened Binance candles”
-Prior code commits: `7a38aab` (harness), `3d89cbf` (docs), `bc74a0f` (1996 evidence), `f5c7f26` (load_range)
-Last evidence commit: `bc74a0f` — “Add verified 1996 anomaly evidence and reproduction harness”
-Last documentation commit: `3d89cbf`
+Last code commit: `721c3bd` — “Deduplicate paper engine result rows”
+Prior code commits: `d92c92d` (order-ID fingerprint), `29b247d` (tournament
+  validation gaps), `809ca10` (paper sell-fee sign), `793dd00` (larger 6-fold
+  reproducibility), `b420636` (1w grid), `7a38aab` (harness), `bc74a0f`
+  (1996 evidence), `f5c7f26` (load_range)
+Last evidence commit: `c0056d1` — “Add bounded 600-bar/2-fold tournament
+  repro evidence”
+Last documentation commit: `9e9d2c1`
 
 ## Full-suite results
 
@@ -16,10 +20,11 @@ Command:
 PYTHONPATH=src pytest -q -o addopts=
 ```
 
-Last full run at `b420636`: **136 passed, 2 skipped** (38.87s, rc 0);
+Last full run at `721c3bd`: **146 passed, 2 skipped** (26.50s, rc 0);
 focused `tests/test_data.py`: **20 passed** (4.78s).
 Earlier runs: `f5c7f26` — 132/2 (25.08s); `bc74a0f` — 132/2 (28.71s,
-evidence-only commit). The `b420636` run includes the 1w grid work.
+evidence-only commit); `b420636` — 136/2 (38.87s, 1w grid). The `721c3bd`
+run includes the audit fixes.
 
 ## Verified fixes and regressions
 
@@ -110,6 +115,50 @@ concern.
   The manifest records `min_folds=3` while the run used 2 folds; this is a
   reproducibility check, not a min-folds-3 promotion.
 
+### 7. Paper sell-fee sign
+
+- Before: `Fill.cash_flow` returned `sign*(notional+fees)`, so a sell added
+  the fee. A 100bp buy/sell round trip left cash `100000.0` instead of
+  `99998.0`.
+- After: `sign*notional - fees`; the same round trip leaves `99998.0`.
+- Regression: `tests/test_paper_accounting.py::test_buy_and_sell_fees_are_both_debited`.
+- Commit: `809ca10`. Paper suite 16/16 at that point; full suite 146/2.
+
+### 8. Order-ID payload fingerprint and engine result dedupe
+
+- Before: a same-ID order for a different symbol/quantity returned the first
+  fill (`BTC 1.0`) or executed the modified order. `PaperEngine` result lists
+  duplicated fills/orders on resubmission while the ledger stayed correct.
+- After: `_same_paper_order` compares symbol, side, quantity, order type,
+  limit price, and reduce-only; a mismatch returns a rejection. `PaperEngine`
+  deduplicates result fills/orders by order ID.
+- Regressions: `test_order_id_reuse_with_different_symbol_is_rejected`,
+  `test_paper_engine_deduplicates_idempotent_resubmissions`, and the existing
+  idempotency test.
+- Commits: `d92c92d`, `721c3bd`.
+
+### 9. Tournament validation gates
+
+- `multiple_testing` returns `evaluated=False` and `not_evaluated` when a
+  candidate has fewer than `min_folds` or zero variance; the pipeline rejects
+  all candidates instead of letting the gate pass.
+- `_cycle_id` now includes `min_folds`, cost stress, DSR/PBO/risk limits, so
+  `resume=True` cannot replay a manifest under different gates.
+- `volatility_target`/`regime_trend` use `PERIODS_PER_YEAR=8760` for hourly
+  bars, correcting the ~4.9x oversized weights from `sqrt(365)`.
+- Regressions: `tests/test_audit_fixes.py` (4 tests); full suite 146/2.
+- Commit: `29b247d`.
+
+### 10. 5000-bar 6-fold determinism harness
+
+- run1 `COMPLETED` at 2026-12-04T21:19:49Z; run2 `COMPLETED` at
+  2026-12-04T21:30:43Z.
+- Substantive comparison: equal; normalised differences: none.
+- Raw differences: 18 volatile metadata paths (run IDs, registry IDs, cycle
+  IDs, timestamps, output/registry paths).
+- Evidence: `reports/apex_larger_evidence/`; commit `793dd00`.
+- The harness is no longer running or consuming CPU.
+
 ## Worktree isolation evidence
 
 A linked worktree proof was run at `054ce6e`: `apex_wt_verify` on
@@ -121,16 +170,18 @@ not in main.
 
 ## Unverified / not claimed
 
-- The architecture/risk/API and tournament/strategy audits are in progress
-  (two read-only agents dispatched); results are pending. The paper-order-ID
-  finding was confirmed and fixed.
+- The audits are complete; findings are in `AUDIT_FINDINGS.md`. T5 end-to-end,
+  the real `_cycle_id` resume branch, T9 DSR sensitivity, HTTP behavior,
+  concurrent registry inserts, and direct `Config` construction remain
+  unverified.
 - The 2-fold/600-bar stall is not reproduced in a bounded 27.31s run; the
   900-bar 1996 reproduction also completed with all candidates rejected. The
   earlier 90s kill may have been a different config or resource contention.
 - The `assess_quality` window-blindness remains an open lead. The
   Monday-opened 1w rejection is fixed by `b420636`.
-- The 5000-bar 6-fold determinism harness is still RUNNING: run1 COMPLETED at
-  21:19:49Z, run2 RUNNING, no comparison. Its result is not available.
+- The 5000-bar 6-fold harness is DONE: run1/run2 COMPLETED, substantive
+  comparison equal, raw differences only volatile metadata; see section 10.
+  Its evidence is committed at `793dd00`.
 - No full-cycle performance claim, no live-trading claim, and no SoloEmpire
   commercial/financial action is made.
 - The §182 HARD HOLD remains active for SoloEmpire.
@@ -147,8 +198,11 @@ PYTHONPATH=src pytest -q -o addopts= tests/test_data.py::test_load_range_rejects
 # Monday-opened 1w grid regressions
 PYTHONPATH=src pytest -q -o addopts= tests/test_data.py -k "1w or monday or count_for_range"
 
-# Paper order-ID idempotency
-PYTHONPATH=src pytest -q -o addopts= tests/test_paper_accounting.py::test_duplicate_order_id_is_idempotent
+# Paper order-ID idempotency and payload fingerprint
+PYTHONPATH=src pytest -q -o addopts= tests/test_paper_accounting.py
+
+# Tournament validation gates
+PYTHONPATH=src pytest -q -o addopts= tests/test_audit_fixes.py
 
 # 1996 evidence bundle (regenerates reports/apex_1996_evidence)
 python3 run_repro_1996.py

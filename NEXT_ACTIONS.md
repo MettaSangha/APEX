@@ -3,21 +3,14 @@
 Priority order depends on the next verified gate. Each action needs a
 reproduction/acceptance criterion and a commit only after evidence.
 
-## P0 — Audit evidence
+## P0 — Audit evidence (completed; findings tracked)
 
-1. **Architecture/risk/execution/API audit — IN PROGRESS** (read-only agent
-   `sa-0-c6c7f9b1`; results pending).
-   - Scope: `src/apex/api.py`, `paper/*`, `risk_engine.py`, `config.py`,
-     `safety.py`, `registry.py`, config/README/baseline audit.
-   - Acceptance: final file/line findings, severity, reproduction; no
-     modifications; full suite green.
-   - Known lead: rejected paper orders remain in the ledger without fills.
+1. **Architecture/risk/execution/API audit — COMPLETED.** Findings are in
+   `AUDIT_FINDINGS.md`. A1/A2/A4 are fixed; A3 (rejected order status) and
+   A5-A11 remain open. Read-only; no file modifications.
 
-2. **Tournament/strategy-evaluation audit — IN PROGRESS** (read-only agent
-   `sa-1-11e0024d`; results pending).
-   - Scope: `pipeline.py`, `research.py`, `stats.py`, fold coverage,
-     candidate lifecycle, DSR/PBO/multiple-testing inputs.
-   - Acceptance: final findings and the 2-fold/600-bar repro result.
+2. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
+   T4-T9 remain open. Read-only; no file modifications.
 
 3. **Bounded tournament reproduction — DONE.**
    - 600 bars, 2 symbols, 1h, seed 20261204, folds 2, `min_test_bars=100`,
@@ -46,12 +39,10 @@ reproduction/acceptance criterion and a commit only after evidence.
    - Acceptance: duplicate IDs, rejections, partial fills, and restarts
      reconcile; no silent cash/position changes.
 
-7. **Harness/evidence decision.**
-   - PID 23064 is still RUNNING: run1 COMPLETED at 21:19:49Z, run2 RUNNING,
-     no comparison. Preserve the locked evidence and decide whether to let it
-     finish or stop/restart it.
-   - Acceptance: recorded comparison/result or a clean stop with the partial
-     evidence preserved; no deletion of locked files.
+7. **5000-bar 6-fold harness — DONE.**
+   - run1/run2 COMPLETED; substantive comparison equal; raw differences only
+     volatile metadata; evidence committed at `793dd00`.
+   - Acceptance met. No running harness and no ongoing CPU/memory load.
 
 ## P3 — Research institution
 
@@ -61,6 +52,14 @@ reproduction/acceptance criterion and a commit only after evidence.
    only performance charts.
 10. **Independent risk approval workflow** — separate from generation and
     backtesting; no self-approval.
+11. **PBO not-evaluable governance (T4).** Add an explicit config warning when
+    `folds < 4` or `folds < min_folds`, and a rejection reason that says PBO
+    is not evaluable. Acceptance: 2/3-fold cycles fail closed with the
+    specific reason; no false promotion.
+12. **Traceability/governance gaps T5-T9 and process/low items A5-A11.**
+    Work from `AUDIT_FINDINGS.md`; prioritize T5 (parameter sensitivity),
+    T6/T7 (per-hypothesis fold evidence and rejected hypotheses), and T8
+    (atomic manifest completion). Acceptance: focused tests, full suite, docs.
 
 ## Update rule
 
