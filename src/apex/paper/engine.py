@@ -303,12 +303,28 @@ class PaperEngine:
             ],
             columns=["symbol", "quantity", "average_cost", "realized_pnl", "market_value"],
         )
+        # The broker is idempotent, but the engine may be called with a
+        # strategy that resubmits the same order ID.  The ledger is the source
+        # of truth; keep the result lists aligned with unique fills/orders.
+        unique_fills = []
+        seen_fill_orders = set()
+        for fill in fills:
+            if fill.order_id not in seen_fill_orders:
+                seen_fill_orders.add(fill.order_id)
+                unique_fills.append(fill)
+        unique_orders = []
+        seen_order_ids = set()
+        for order in submitted:
+            if order.order_id not in seen_order_ids:
+                seen_order_ids.add(order.order_id)
+                unique_orders.append(order)
+
         return PaperRunResult(
             equity=equity,
             returns=returns,
-            fills=fills,
+            fills=unique_fills,
             rejections=rejections,
-            orders=submitted,
+            orders=unique_orders,
             positions=positions,
             timestamps=pd.Index(timestamps_out, name="timestamp"),
             initial_equity=metrics["initial_equity"],

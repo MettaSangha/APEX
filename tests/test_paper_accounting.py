@@ -197,3 +197,22 @@ def test_order_id_reuse_with_different_symbol_is_rejected():
     assert len(broker.get_orders()) == 1
     assert len(broker.get_fills()) == 1
     assert broker.get_position("BTC/USD").quantity == 1.0
+
+
+def test_paper_engine_deduplicates_idempotent_resubmissions():
+    import pandas as pd
+
+    index = pd.date_range("2026-01-01", periods=6, freq="h")
+    bars = pd.DataFrame({"A": [100.0] * 6, "B": [50.0] * 6}, index=index)
+
+    def strategy(prices, context):
+        return Order("A", "buy", 1.0, order_id="fixed-1")
+
+    result = PaperEngine(
+        initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0
+    ).run(bars, strategy=strategy)
+
+    assert len(result.fills) == 1
+    assert len(result.orders) == 1
+    assert result.fills[0].order_id == "fixed-1"
+    assert result.orders[0].order_id == "fixed-1"
