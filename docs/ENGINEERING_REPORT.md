@@ -1,7 +1,7 @@
 # APEX Engineering Report
 
 - **Status:** implemented and test-green for the paper-only local research scope
-- **Implementation baseline:** `fc03996` on `main` (the quick-start/parser regression commit)
+- **Implementation baseline:** `b33bbb8` on `main` (Binance.US nested-ccxt URL fix; this report is committed after it)
 - **Report artifact:** this file, committed with the final engineering report
 - **Date:** 2026-12-04
 - **Safety mode:** paper only; `paper.live_enabled = false`; no live order path or credentials
@@ -10,16 +10,17 @@
 
 | Check | Result |
 |---|---|
-| Full test suite | **119 passed, 2 skipped** (18.12 s) |
+| Offline full suite | **121 passed, 2 skipped** (18.93 s) |
+| Opt-in network suite (`APEX_ALLOW_NETWORK=1`) | **123 passed** (22.76 s) |
 | Compilation (`compileall src tests scripts`) | OK |
 | `apex doctor --config config.example.toml` | `ok: true`, `mode: paper`, `live_enabled: false`, `market_type: spot` |
-| Working tree | clean at report time |
+| Working tree | clean at delivery |
 | Paper-only enforcement | `safety.assert_paper_only` rejects live mode/credentials; API health returns `live_enabled: false` |
 
-Skipped tests are the two live Binance.US network integration cases in
-`tests/integration/test_data_network.py`; they require `APEX_ALLOW_NETWORK=1` and
-were intentionally not exercised offline. They are not part of the functional
-suite and no result was fabricated in their place.
+The two offline skips are the opt-in Binance.US network integration cases in
+`tests/integration/test_data_network.py`. They are enabled and passing with
+`APEX_ALLOW_NETWORK=1`; they are not part of the default offline gate because
+they require external network access.
 
 ## Completed components
 
@@ -41,6 +42,8 @@ suite and no result was fabricated in their place.
 
 | Commit | Change |
 |---|---|
+| `b33bbb8` | Fix Binance.US public URL detection for nested ccxt `urls.api.public`; add regression tests for valid nested config and a foreign `api.binance.com` URL |
+| `e8d2e14` | Add final engineering report and verification evidence |
 | `fc03996` | Fix stale README quick-start commands (`backtest synthetic` / `research synthetic` -> supported forms) and add parser regression |
 | `26bc2c3` | Fix in-memory data-store schema reuse and research CLI |
 | `03e3f3c` | Fix `apex api` CLI dispatch and add regression coverage |
@@ -58,13 +61,14 @@ suite and no result was fabricated in their place.
 
 ```text
 $ cd C:/Users/metta/Desktop/APEX
-$ /c/Python314/python.exe -m pytest -o addopts='' -q
-ss...................................................................... [ 59%]
-.................................................                        [100%]
-119 passed, 2 skipped in 18.12s
+$ /c/Python314/python.exe -m pytest -q -rs
+121 passed, 2 skipped in 18.93s
+
+$ APEX_ALLOW_NETWORK=1 /c/Python314/python.exe -m pytest -q
+123 passed in 22.76s
 
 $ /c/Python314/python.exe -m compileall -q src tests scripts
-compileall: OK
+COMPILE_OK
 
 $ /c/Python314/python.exe -m apex.cli doctor --config config.example.toml
 {
@@ -78,45 +82,45 @@ $ /c/Python314/python.exe -m apex.cli doctor --config config.example.toml
   "version": "0.1.0"
 }
 
-$ git status --short
-(empty)
+$ /c/Python314/python.exe -m ruff check . --output-format=concise
+... 139 errors (style/import/static findings; informational, not a functional gate)
 ```
 
 Test modules covering the suite include `test_smoke.py`, `test_config.py`,
 `test_data.py`, `test_registry.py`, `test_validation.py`, `test_risk_engine.py`,
 `test_portfolio_constraints.py`, `test_paper_accounting.py`, `test_cli_run.py`,
 `test_cli_registry.py`, `test_backtest_regressions.py`, `test_api.py`,
-`test_agent.py`, and `tests/integration/test_data_network.py` (skipped).
+`test_agent.py`, `test_safety.py`, and `tests/integration/test_data_network.py`
+(opt-in network).
 
 ## Known limitations and exclusions
 
 - **No live trading, by design.** The platform has no credential fields and no
   live order path; paper mode is enforced at configuration and execution layers.
-- **Network data not exercised in this run.** The two public Binance.US
-  integration tests are opt-in (`APEX_ALLOW_NETWORK=1`). The offline suite does
-  not validate a live fetch.
+- **Network coverage is opt-in and narrow.** The two opt-in tests pass against
+  public Binance.US, but they cover one symbol/timeframe smoke and one range
+  query, not exhaustive market coverage. They are not part of the default
+  offline gate.
 - **Synthetic results are plumbing evidence, not market evidence.** They prove
   the pipeline, not trading skill.
 - **Paper fills are simplified.** Queue position, exchange downtime, partial
   liquidity, and real market impact are not modelled.
 - **API/dashboard are local and read-only.** No production authentication,
   TLS, multi-user tenancy, or external hosting is included.
-- **Static lint is informational only.** `ruff check .` reports 135 style/import
-  warnings (21 `F401` unused imports, 4 `F811` redefinitions, 3 `F841` unused
-  variables, plus line-length/style findings). They do not indicate runtime or
-  import failures; the functional gate is the 119-test suite. This cleanup is
-  optional and was not changed to manufacture a pass.
+- **Static lint is informational.** A fresh `ruff check .` reports 139 style,
+  import, and static findings (78 auto-fixable). These do not indicate runtime
+  or import failures; the functional gate is the full suite. They were not
+  cleaned up in this pass to avoid a broad, non-reversible diff.
 
 ## Next recommended actions
 
-1. If Binance.US reachability is required, run the opt-in network integration
-   suite with `APEX_ALLOW_NETWORK=1` and record the result separately; do not
-   enable it as a default gate.
-2. Optionally clean the 135 lint warnings, preserving all tests; no functional
-   change is implied.
+1. Optionally clean the 139 lint findings with targeted fixes, preserving all
+   tests; no functional change is implied.
+2. If Binance.US reachability is required in a deployment, run the opt-in
+   network suite as a scheduled smoke test and record its result separately.
 3. For any production deployment, add explicit operations controls (auth/TLS,
    backups, monitoring) outside this paper-only research platform.
 
 **Conclusion:** all in-scope components are implemented, covered by automated
-tests, and passing. The two skips are deliberate network opt-ins. No live
-trading is enabled or attempted.
+tests, and passing, including the opt-in public Binance.US network smoke tests.
+Live trading is disabled and not attempted.
