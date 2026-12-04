@@ -126,7 +126,7 @@ class Fill:
     def cash_flow(self) -> float:
         """Cash impact: negative for buys, positive for sells, fees included."""
         sign = -1.0 if self.side.lower() == "buy" else 1.0
-        return sign * (self.notional + self.fees)
+        return sign * self.notional - self.fees
 
     def to_dict(self) -> dict[str, Any]:
         return {

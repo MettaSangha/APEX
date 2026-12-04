@@ -59,6 +59,19 @@ def test_partial_long_close_keeps_original_average_cost():
     assert broker.get_cash() == pytest.approx(550.0)
 
 
+def test_buy_and_sell_fees_are_both_debited():
+        broker = PaperBroker(
+            initial_cash=100_000.0, fee_bps=100.0, slippage_bps=0.0
+        )
+        broker.submit_order(Order("BTC/USD", "buy", 1.0), price=100.0)
+        broker.submit_order(Order("BTC/USD", "sell", 1.0), price=100.0)
+
+        # One buy fee and one sell fee; the sell fee must be debited, not credited.
+        assert broker.get_cash() == pytest.approx(99_998.0)
+        assert broker.get_position("BTC/USD").is_flat
+        assert broker.get_position("BTC/USD").realized_pnl == pytest.approx(0.0)
+
+
 def test_partial_short_close_keeps_original_average_cost():
     broker = PaperBroker(
         initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0, allow_short=True
