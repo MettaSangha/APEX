@@ -6,8 +6,8 @@ reproduction/acceptance criterion and a commit only after evidence.
 ## P0 — Audit evidence (completed; findings tracked)
 
 1. **Architecture/risk/execution/API audit — COMPLETED.** Findings are in
-   `AUDIT_FINDINGS.md`. A1/A2/A4 are fixed; A3 (rejected order status) and
-   A5-A11 remain open. Read-only; no file modifications.
+   `AUDIT_FINDINGS.md`. A1/A2/A3/A4 are fixed; A5-A11 remain open. Read-only;
+   no file modifications. A3 is at `617612b` (168/2).
 
 2. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
    T4-T9 remain open. Read-only; no file modifications.
@@ -34,10 +34,15 @@ reproduction/acceptance criterion and a commit only after evidence.
 
 ## P2 — Execution semantics and evidence
 
-6. **Rejected paper orders.**
-   - Decide tombstone/status/purge semantics; add a ledger reconciliation test.
-   - Acceptance: duplicate IDs, rejections, partial fills, and restarts
-     reconcile; no silent cash/position changes.
+6. **Rejected paper orders — DONE (`617612b`).**
+   - Tombstone contract: rejected orders persist with status, reason, and
+     timestamp; duplicate same-ID/same-payload is idempotent; a different
+     payload is a conflict; restarts preserve the terminal outcome.
+   - Ledger hardening: `record_fill` refuses a second or mismatched fill,
+     `record_filled_order` validates before writing, and the legacy backfill
+     runs only when the `status` column is absent.
+   - Acceptance: duplicate IDs, rejections, restart, rollback, and ledger
+     reconciliation pass; full suite 168/2.
 
 7. **5000-bar 6-fold harness — DONE.**
    - run1/run2 COMPLETED; substantive comparison equal; raw differences only

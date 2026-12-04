@@ -2,12 +2,13 @@
 
 Last updated: 2026-12-04 (Haiti Standard Time, UTC-05:00)
 Repository: `C:/Users/metta/Desktop/APEX`
-Branch: `main`
-Last code commit: `721c3bd` — “Deduplicate paper engine result rows”
-Prior code commits: `d92c92d` (order-ID fingerprint), `29b247d` (tournament
-  validation gaps), `809ca10` (paper sell-fee sign), `793dd00` (larger 6-fold
-  reproducibility), `b420636` (1w grid), `7a38aab` (harness), `bc74a0f`
-  (1996 evidence), `f5c7f26` (load_range)
+Branch: `fix/a3-order-lifecycle` (not merged to main)
+Last code commit: `617612b` — "Complete A3 order lifecycle and ledger hardening"
+Prior code commits: `721c3bd` (engine result dedupe), `d92c92d` (order-ID
+  fingerprint), `29b247d` (tournament validation gaps), `809ca10` (paper
+  sell-fee sign), `793dd00` (larger 6-fold reproducibility), `b420636`
+  (1w grid), `7a38aab` (harness), `bc74a0f` (1996 evidence), `f5c7f26`
+  (load_range)
 Last evidence commit: `c0056d1` — “Add bounded 600-bar/2-fold tournament
   repro evidence”
 Last documentation commit: `9e9d2c1`
@@ -20,11 +21,11 @@ Command:
 PYTHONPATH=src pytest -q -o addopts=
 ```
 
-Last full run at `721c3bd`: **146 passed, 2 skipped** (26.50s, rc 0);
-focused `tests/test_data.py`: **20 passed** (4.78s).
-Earlier runs: `f5c7f26` — 132/2 (25.08s); `bc74a0f` — 132/2 (28.71s,
-evidence-only commit); `b420636` — 136/2 (38.87s, 1w grid). The `721c3bd`
-run includes the audit fixes.
+Last full run at `617612b`: **168 passed, 2 skipped** (45.75s, rc 0).
+Earlier runs: `721c3bd` — 146/2 (26.50s, rc 0, pre-A3); `f5c7f26` — 132/2
+(25.08s); `bc74a0f` — 132/2 (28.71s, evidence-only commit); `b420636` —
+136/2 (38.87s, 1w grid). The `617612b` run adds the A3 lifecycle/ledger
+tests; focused `tests/test_data.py`: 20 passed (4.78s).
 
 ## Verified fixes and regressions
 
@@ -159,6 +160,32 @@ concern.
 - Evidence: `reports/apex_larger_evidence/`; commit `793dd00`.
 - The harness is no longer running or consuming CPU.
 
+### 11. A3 order lifecycle and ledger hardening
+
+- Before: rejected orders persisted as statusless accepted orders or lived
+  only in the in-memory broker list; a legacy migration re-classified
+  post-migration accepted orders; `record_fill` could append a second fill;
+  malformed engine candidates collapsed into one rejection.
+- After: rejected orders are terminal tombstones with status, reason, and
+  timestamp; duplicate same-ID/same-payload is idempotent, a different
+  payload is a conflict, and restart preserves the terminal outcome. The
+  migration backfill runs only when the legacy schema lacks the `status`
+  column. `record_fill` refuses a second or mismatched fill,
+  `record_filled_order` validates before writing, and malformed candidates
+  receive unique synthetic rejection IDs.
+- Regressions: `tests/test_paper_order_lifecycle.py` (tombstone persistence,
+  restart, conflict, duplicate, rollback, ledger API) and
+  `tests/test_paper_accounting.py::test_engine_preserves_multiple_malformed_candidates`.
+- Verification: targeted 39 passed; full suite **168 passed, 2 skipped**
+  (45.75s) at `617612b`.
+- Invariants: one terminal outcome per order; rejected IDs never execute;
+  cash/positions reconcile to fills; a failed terminal commit leaves no
+  accepted or fill orphan.
+- Residual/uncertainties: partial fills are not implemented; the
+  intermediate-schema migration edge is not reachable from the documented
+  legacy/new schemas; low-level `record_order` no-ops on a same-payload
+  terminal row (documented, does not resurrect it).
+
 ## Worktree isolation evidence
 
 A linked worktree proof was run at `054ce6e`: `apex_wt_verify` on
@@ -200,6 +227,9 @@ PYTHONPATH=src pytest -q -o addopts= tests/test_data.py -k "1w or monday or coun
 
 # Paper order-ID idempotency and payload fingerprint
 PYTHONPATH=src pytest -q -o addopts= tests/test_paper_accounting.py
+
+# A3 order lifecycle, tombstones, restart, rollback, and ledger guards
+PYTHONPATH=src pytest -q -o addopts= tests/test_paper_order_lifecycle.py tests/test_paper_accounting.py
 
 # Tournament validation gates
 PYTHONPATH=src pytest -q -o addopts= tests/test_audit_fixes.py

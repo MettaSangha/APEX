@@ -35,6 +35,11 @@ suspected but not demonstrated; **Process** = governance/operational gap.
 - **Tournament validation gates (fixed).** `multiple_testing` fails closed
   when a family is unevaluable; `_cycle_id` includes risk/stress/DSR knobs;
   hourly volatility uses 8760 periods. Commit `29b247d`.
+- **Paper order lifecycle (fixed, A3).** Rejected orders persist as terminal
+  tombstones with a reason and timestamp; legacy statusless no-fill orders
+  migrate to `rejected` without re-classifying post-migration accepted rows;
+  `record_fill` refuses duplicate/mismatched fills; malformed engine
+  candidates keep unique rejection IDs. Commit `617612b`. Full suite 168/2.
 
 ## Leads and open risks
 
@@ -53,14 +58,16 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    been a different configuration or resource contention. The repro evidence is
    committed at `c0056d1` in `reports/apex_600_repro/`.
 
-3. **Rejected paper orders persist without fills (Lead, low/medium).** A price
-   resolution failure leaves an order row in the ledger with no fill. The ledger
-   is append-only, so this may be intentional audit history. Next: decide the
-   contract (tombstone/status/purge) and add a test before changing it.
+3. **Rejected paper orders (closed by A3, `617612b`).** The earlier
+   price-resolution lead is handled by the tombstone contract: a
+   price-resolution rejection is persisted with a reason and timestamp;
+   legacy statusless no-fill orders migrate to `rejected`; and a rejected ID
+   cannot later execute. Residual: low-level `record_order` does not
+   resurrect terminal orders; partial fills are not implemented.
 
 4. **Architecture/risk/API audit — COMPLETED.** Findings are in
-   `AUDIT_FINDINGS.md`. A1/A2/A4 are fixed; A3 (rejected order status) and
-   A5-A11 remain open. The audit was read-only and did not modify files.
+   `AUDIT_FINDINGS.md`. A1/A2/A3/A4 are fixed; A5-A11 remain open. The audit
+   was read-only and did not modify files.
 
 5. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
    T4-T9 remain open (`AUDIT_FINDINGS.md`). The 2-fold/600-bar repro was

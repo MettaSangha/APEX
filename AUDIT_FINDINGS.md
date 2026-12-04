@@ -17,12 +17,31 @@
 | T2 | `_cycle_id` omitted risk/stress/DSR knobs; `resume=True` could replay stale evidence | Medium | `29b247d` |
 | T3 | `volatility_target`/`regime_trend` annualized hourly bars with `sqrt(365)` instead of 8760, overstating weights ~4.9x | Medium | `29b247d` |
 | A4 | `PaperEngine` result lists duplicated fills/orders when a strategy resubmitted the same order ID | Medium | `721c3bd` |
+| A3 | Rejected orders persisted as statusless accepted orders; rejections lived only in the in-memory broker list | Medium | `617612b` |
+
+## A3 lifecycle contract (tombstone, not purge)
+
+A3 is implemented as a tombstone contract, not a purge:
+
+- **Order ID is the idempotency key.** The first submission for an ID establishes the order and its terminal outcome. The row is never deleted or overwritten.
+- **Terminal states.** The synchronous broker produces exactly one fill per order. `filled` means the order has a fill row and no rejection; `rejected` means it has no fill and carries a rejection reason and timestamp; `accepted` is a non-terminal/legacy state. A ledger with multiple fills for one order is treated as an inconsistency and refused on duplicate resolution. The broker returns a fill or a rejection and never leaves an accepted order visible after a successful terminal commit.
+- **Rejections are tombstones.** A rejected order keeps its full original payload, status `rejected`, reason, and rejection timestamp. It has no fill and no cash/position effect. Retaining the row is what lets restart and duplicate-ID resolution distinguish a rejected order from an accepted one, and prevents a later conflicting payload from overwriting the original.
+- **Duplicate same ID + same trade payload** (`symbol`, `side`, `quantity`, `order_type`, `limit_price`, `reduce_only`): idempotent. A filled original returns the original fill; a rejected original returns the original rejection; a non-terminal original is refused rather than executed. No new order, fill, cash, or position effect.
+- **Duplicate same ID + different trade payload:** conflict. The original wins. The conflicting submission is rejected with the existing "different payload" reason and is never inserted as a second order or executed.
+- **Engine result reconciliation.** Duplicate rejection events for one order ID are collapsed in `PaperRunResult.rejections`; a durable rejection wins over a transient conflict, so the original terminal outcome is what the run reports.
+- **Restart/recovery.** File-backed ledgers persist terminal status, reason, and rejection timestamp. Reopening must not reset cash, positions, or order outcomes. Legacy statusless orders are migrated to `filled` when they have a fill and to `rejected` with an explicit legacy reason when they do not (fail closed).
+- **Atomicity.** A terminal fill commits the order row, fill row, position update, and cash update together; a rejection commits the order tombstone together. A failed terminal commit rolls back and leaves no accepted orphan.
+- **Ledger-level guards.** `record_fill` refuses a second fill, an already-filled order, and a fill whose symbol, side, or quantity differs from the order. `record_filled_order` validates the fill before writing. `record_order` is idempotent for an identical accepted payload and raises on a conflicting duplicate. The legacy backfill runs only when the legacy schema lacks the `status` column, so post-migration accepted orders are not re-classified on reopen.
+- **Reconciliation.** Every order has exactly one terminal outcome in the synchronous broker. Filled orders have fills; rejected orders have no fills and a reason. Cash equals initial cash plus the sum of fill cash flows; positions equal the sum of signed fill quantities. `get_orders` status agrees with `get_fills`.
+- **No execution after rejection.** A rejected ID stays rejected regardless of later price, cash, or funding changes; duplicate resolution uses the original terminal outcome, not revalidation.
+
+The broker exposes `persisted` on each `Rejection`: `True` when the rejection has a durable order tombstone, `False` for transient requests (malformed/hold, conflict, non-terminal duplicate, or terminal-commit failure). The ledger, not the in-memory list, is the source of truth.
 
 ## Confirmed open (prioritized)
 
 | ID | Finding | Severity | Status | Next |
 |---|---|---|---|---|
-| A3 | Rejected orders persist as statusless accepted orders; rejections live only in the in-memory broker list | Medium | Open | Decide tombstone/status/purge; add reconciliation test |
+| A3 | Rejected orders persist as statusless accepted orders; rejections live only in the in-memory broker list | Medium | Fixed (`617612b`) | Tombstone contract, migration guard, ledger guards, restart/conflict/rollback tests, 168/2 verified; no remaining A3 action. |
 | T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Open | Explicit config warning and PBO-not-evaluable rejection reason |
 | T5 | Parameter-sensitivity gate vetoes a hypothesis if any variant is invalid in any fold, even when selected variants cover every fold | Medium latent | Open | Gate on selected variants/complete coverage |
 | T6 | Manifest `fold_results` shows the global winner, not the per-hypothesis selected variants | Low-medium | Open | Add per-hypothesis fold table |
