@@ -143,26 +143,99 @@ def _normalise_weights(
     max_weight: float | None = None,
     max_gross: float | None = None,
 ) -> pd.Series:
+    """Return constrained weights.
+
+    Weights are normalised to full investment (or to ``max_gross`` when that is
+    the binding constraint).  A per-position cap that cannot be reconciled with
+    a full portfolio leaves the residual in cash rather than silently
+    renormalising past the cap.
+    """
+
     series = _weights_to_series(weights, symbols, allow_short=allow_short)
     if min_weight < 0 and not allow_short:
         min_weight = 0.0
     if max_weight is not None and max_weight < min_weight:
         raise InvalidWeights("max_weight must be >= min_weight")
+    if max_weight is not None and max_weight < 0:
+        raise InvalidWeights("max_weight must be non-negative")
     if max_gross is not None and max_gross < 0:
         raise InvalidWeights("max_gross must be non-negative")
-    series = series.clip(lower=min_weight, upper=max_weight if max_weight is not None else np.inf)
-    if not allow_short:
-        series = series.clip(lower=0.0)
-    gross = float(series.abs().sum())
-    if gross <= 0:
-        raise InvalidWeights("weights must have positive gross exposure")
-    # Normalize to full investment, then apply the gross cap as a constraint.
-    # A cap of 0.5 therefore yields 50% gross exposure instead of being
-    # immediately renormalized back to 100%.
-    series = series / gross
-    if max_gross is not None and 1.0 > max_gross:
-        series = series * max_gross
-    return series.astype("float64")
+
+    if allow_short:
+        raw = series.to_numpy(dtype="float64")
+        if min_weight < 0:
+            raw = np.clip(raw, min_weight, None)
+        if max_weight is not None:
+            raw = np.clip(raw, None, max_weight)
+        gross = float(np.abs(raw).sum())
+        if gross <= 0.0:
+            raise InvalidWeights("weights must have positive gross exposure")
+        target_gross = 1.0 if max_gross is None else min(float(max_gross), 1.0)
+        # Allow a maximum gross above one only when explicitly requested.
+        if max_gross is not None and max_gross > 1.0:
+            target_gross = float(max_gross)
+        raw = raw * (target_gross / gross)
+        if max_weight is not None:
+            cap = float(np.abs(raw).max())
+            if cap > max_weight:
+                raw = raw * (max_weight / cap)
+        return pd.Series(raw, index=series.index, dtype="float64")
+
+    # Long-only.  Work in absolute weight space; all values are non-negative.
+    raw = np.maximum(series.to_numpy(dtype="float64"), 0.0)
+    n = len(raw)
+    target = 1.0 if max_gross is None else min(float(max_gross), 1.0)
+    if target <= 0.0:
+        raise InvalidWeights("max_gross must be positive for long-only weights")
+    if min_weight * n > target + 1e-12:
+        raise InvalidWeights(
+            f"min_weight {min_weight} is infeasible for {n} assets at gross {target}"
+        )
+
+    if max_weight is None:
+        if min_weight == 0.0:
+            if raw.sum() <= 0.0:
+                raw = np.full(n, 1.0 / n)
+            normalised = raw / raw.sum()
+            if max_gross is not None and max_gross < 1.0:
+                normalised = normalised * float(max_gross)
+            return pd.Series(normalised, index=series.index, dtype="float64")
+        base = np.full(n, min_weight, dtype="float64")
+        remaining = target - min_weight * n
+        if raw.sum() > 0.0:
+            base = base + remaining * (raw / raw.sum())
+        else:
+            base = base + remaining / n
+        return pd.Series(base, index=series.index, dtype="float64")
+
+    # Upper bound present: water-fill toward the target while respecting the cap.
+    w = np.maximum(raw, min_weight)
+    w = np.minimum(w, max_weight)
+    for _ in range(1000):
+        total = float(w.sum())
+        if abs(total - target) <= 1e-12:
+            break
+        if total > target:
+            reducible = w - min_weight
+            if float(reducible.sum()) <= 1e-15:
+                raise InvalidWeights("constraints are infeasible at the requested weights")
+            deficit = total - target
+            w = np.maximum(w - deficit * reducible / float(reducible.sum()), min_weight)
+        else:
+            capacity = max_weight - w
+            if float(capacity.sum()) <= 1e-15:
+                # Cap cannot absorb the remaining allocation; leave cash.
+                break
+            deficit = target - total
+            if float(capacity.sum()) + 1e-12 < deficit:
+                # Cap cannot absorb the remaining allocation; leave cash.
+                break
+            w = w + deficit * capacity / float(capacity.sum())
+            w = np.minimum(w, max_weight)
+    w = np.maximum(w, min_weight)
+    if max_weight is not None:
+        w = np.minimum(w, max_weight)
+    return pd.Series(w, index=series.index, dtype="float64")
 
 
 def _default_constraints(constraints: Constraint | None = None) -> dict[str, Any]:
@@ -199,11 +272,23 @@ def apply_constraints(
         max_gross=max_gross,
     )
     if max_position is not None:
-        series = series.clip(upper=float(max_position))
+        if max_position <= 0:
+            raise InvalidWeights("max_position must be positive")
+        limit = float(max_position)
+        if max_weight is not None:
+            limit = min(limit, float(max_weight))
+        series = series.clip(upper=limit)
         if not allow_short:
-            series = series / series.sum()
+            total = float(series.sum())
+            if total > 1.0:
+                series = series / total
+            # total <= 1 leaves cash unreserved rather than renormalising
+            # past the single-position cap.
+    if max_gross is not None:
+        gross = float(series.abs().sum())
+        if gross > float(max_gross):
+            series = series * (float(max_gross) / gross)
     return series
-
 
 def rebalance_portfolio(
     current_weights: Mapping[str, float] | Sequence[float] | pd.Series,
@@ -775,6 +860,12 @@ class PortfolioEngine:
             constraints["max_turnover"] = self.max_turnover
         if self.max_turnover is not None:
             constraints["max_turnover"] = self.max_turnover
+        if self.max_position is not None:
+            if self.max_position <= 0:
+                raise InvalidWeights("max_position must be positive")
+            constraints["max_weight"] = min(
+                float(constraints["max_weight"]), float(self.max_position)
+            )
         return constraints
 
     def _cost_rate(self, notional: float) -> float:
@@ -965,7 +1056,7 @@ class PortfolioEngine:
             weights_rows.append({symbol: float(effective.iloc[idx]) for idx, symbol in enumerate(symbols)})
             exposure_rows.append(float(np.sum(quantities * prices) / equity_after) if equity_after > 0 else 0.0)
             costs.append(cost)
-            turnover.append(buys + sells / equity_before if equity_before > 0 else 0.0)
+            turnover.append((buys + sells) / equity_before if equity_before > 0 else 0.0)
             if buys + sells > 1e-15:
                 for idx, symbol in enumerate(symbols):
                     if abs(delta[idx]) <= 1e-15:
