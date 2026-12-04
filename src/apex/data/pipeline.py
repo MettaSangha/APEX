@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 
 from .adapter import PublicMarketDataClient
-from .store import LocalDataStore, assert_in_range, ensure_complete
+from .store import LocalDataStore, assert_in_range, ensure_complete, grid_bar_count
 
 
 class DataFetchError(RuntimeError):
@@ -130,7 +130,17 @@ def load_range(
     start: int,
     end: int,
 ) -> pd.DataFrame:
-    """Read a range from the local store without network access."""
+    """Read a complete range from the local store without network access.
+
+    Raises :class:`DataFetchError` when the stored bars do not form a complete
+    regular grid for the requested half-open range.
+    """
     frame = store.fetch(symbol, timeframe, start, end)
     assert_in_range(frame, start, end)
+    expected = grid_bar_count(start, end, _timeframe_ms(timeframe))
+    if not ensure_complete(frame, symbol, timeframe, start, end):
+        raise DataFetchError(
+            f"incomplete local data for {symbol} {timeframe}: expected {expected} bars "
+            f"in [{start}, {end}), got {len(frame)}"
+        )
     return frame

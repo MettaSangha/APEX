@@ -8,6 +8,7 @@ import pytest
 
 from apex.data import DataValidationError, PublicMarketDataClient
 from apex.data.adapter import COLUMNS, SUPPORTED_TIMEFRAMES
+from apex.data.pipeline import DataFetchError, load_range
 from apex.data.store import LocalDataStore
 from apex.safety import SafetyViolation
 
@@ -225,6 +226,35 @@ def test_memory_store_reuses_one_database_across_operations() -> None:
         assert len(fetched) == 2
         assert fetched["timestamp"].tolist() == [START, START + HOUR]
         assert store.count("BTC/USD", "1h", START, START + 2 * HOUR) == 2
+    finally:
+        store.close()
+
+
+def test_load_range_rejects_gapped_local_range() -> None:
+    rows = []
+    for index in range(10):
+        if index == 4:
+            continue
+        rows.append(
+            {
+                "timestamp": START + index * HOUR,
+                "symbol": "BTC/USD",
+                "timeframe": "1h",
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.5,
+                "volume": 10.0,
+                "source": "binanceus.public",
+                "fetched_at": "2024-01-01T00:00:00+00:00",
+            }
+        )
+
+    store = LocalDataStore(":memory:")
+    try:
+        assert store.upsert(pd.DataFrame(rows), "BTC/USD", "1h") == 9
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1h", START, START + 10 * HOUR)
     finally:
         store.close()
 
