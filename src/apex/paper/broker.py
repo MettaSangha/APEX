@@ -30,6 +30,7 @@ class Rejection:
     side: str
     reason: str
     status: str = "rejected"
+    persisted: bool = False
 
     @property
     def ok(self) -> bool:
@@ -42,6 +43,7 @@ class Rejection:
             "side": self.side,
             "reason": self.reason,
             "status": self.status,
+            "persisted": self.persisted,
         }
 
 
@@ -100,9 +102,6 @@ class PaperBroker:
         self.market = str(market)
         self.timestamp = timestamp
         self._prices = prices
-        self._rejections: list[Rejection] = []
-        self._orders: list[Order] = []
-        self._fills: list[Fill] = []
         if ledger is not None:
             self.ledger = ledger
         else:
@@ -149,6 +148,27 @@ class PaperBroker:
         return float(value)
 
     # ---- order entry --------------------------------------------------
+    def _reject(self, order: Order, reason: str, *, persisted: bool = True) -> Rejection:
+        """Return a rejection, optionally persisting it as a terminal tombstone."""
+        if persisted:
+            try:
+                self.ledger.record_rejected_order(order, reason)
+            except PaperOrderError as exc:
+                return Rejection(
+                    order.order_id,
+                    order.symbol,
+                    order.normalized_side,
+                    f"{reason}; could not record rejection: {exc}",
+                    persisted=False,
+                )
+        return Rejection(
+            order.order_id,
+            order.symbol,
+            order.normalized_side,
+            reason,
+            persisted=persisted,
+        )
+
     def submit_order(
         self,
         order: Order | Mapping[str, Any] | str,
@@ -158,56 +178,90 @@ class PaperBroker:
     ) -> Fill | Rejection:
         """Submit an order and return a fill or a rejection.
 
-        Valid orders are recorded in the ledger before execution and filled at
-        the current reference price. Insufficient funds, unknown symbols, and
-        over-selling returns a :class:`Rejection` rather than trading.
+        The order ID is the idempotency key. A duplicate with the same trade
+        payload returns the original fill or rejection; a duplicate with a
+        different payload is rejected without modifying the original. A
+        validation rejection is persisted as a terminal tombstone with status
+        ``rejected`` and a reason, so it remains rejected after restart and a
+        retry cannot accidentally execute it. A fill commit is atomic with the
+        order and accounting rows.
         """
         parsed = order_from_any(order)
         if parsed.normalized_side == "hold":
-            return Rejection(parsed.order_id, parsed.symbol, parsed.side, "hold order has no target")
+            return Rejection(
+                parsed.order_id,
+                parsed.symbol,
+                parsed.side,
+                "hold order has no target",
+                persisted=False,
+            )
         if timestamp is not None:
             parsed = _replace_timestamp(parsed, timestamp)
-        # Order IDs are idempotent only for the same payload.  A retry with a
-        # different symbol/side/quantity must not be attributed to the original
-        # fill or silently executed as the original order.
-        existing_orders = [
-            order
-            for order in self.ledger.get_orders()
-            if order.get("order_id") == parsed.order_id
-        ]
-        if existing_orders:
-            original = existing_orders[0]
-            if not _same_paper_order(parsed, original):
+
+        existing = self.ledger.get_order(parsed.order_id)
+        if existing is not None:
+            if not _same_paper_order(parsed, existing):
                 return Rejection(
                     parsed.order_id,
                     parsed.symbol,
                     parsed.side,
                     "order_id reused with different payload",
+                    persisted=False,
                 )
-            existing_fills = self.ledger.get_fills(parsed.order_id)
-            if existing_fills:
-                return existing_fills[0]
-        try:
-            self.ledger.record_order(parsed)
-        except PaperOrderError as exc:
-            return Rejection(parsed.order_id, parsed.symbol, parsed.side, str(exc))
+            fills = self.ledger.get_fills(parsed.order_id)
+            if fills:
+                if str(existing.get("status")) != "filled":
+                    return Rejection(
+                        parsed.order_id,
+                        parsed.symbol,
+                        parsed.side,
+                        "order has fills but is not marked filled; ledger inconsistency",
+                        persisted=False,
+                    )
+                if len(fills) > 1:
+                    return Rejection(
+                        parsed.order_id,
+                        parsed.symbol,
+                        parsed.side,
+                        "order has multiple fills; ledger inconsistency",
+                        persisted=False,
+                    )
+                return fills[0]
+            status = str(existing.get("status"))
+            if status == "rejected":
+                return Rejection(
+                    parsed.order_id,
+                    parsed.symbol,
+                    parsed.side,
+                    str(existing.get("rejection_reason") or "rejected"),
+                    persisted=True,
+                )
+            if status == "filled":
+                return Rejection(
+                    parsed.order_id,
+                    parsed.symbol,
+                    parsed.side,
+                    "order marked filled but has no fill; ledger inconsistency",
+                    persisted=False,
+                )
+            return Rejection(
+                parsed.order_id,
+                parsed.symbol,
+                parsed.side,
+                "duplicate order is not terminal; refusing to execute",
+                persisted=False,
+            )
+
         try:
             reference = self._reference_price(parsed.symbol, price)
         except (PaperOrderError, UnknownSymbol) as exc:
-            self._rejections.append(Rejection(parsed.order_id, parsed.symbol, parsed.side, str(exc)))
-            return Rejection(parsed.order_id, parsed.symbol, parsed.side, str(exc))
+            return self._reject(parsed, str(exc))
 
         if parsed.order_type == "limit":
             if parsed.is_buy and parsed.limit_price is not None and parsed.limit_price < reference:
-                self._rejections.append(
-                    Rejection(parsed.order_id, parsed.symbol, parsed.side, "limit price not crossed")
-                )
-                return Rejection(parsed.order_id, parsed.symbol, parsed.side, "limit price not crossed")
+                return self._reject(parsed, "limit price not crossed")
             if parsed.is_sell and parsed.limit_price is not None and parsed.limit_price > reference:
-                self._rejections.append(
-                    Rejection(parsed.order_id, parsed.symbol, parsed.side, "limit price not crossed")
-                )
-                return Rejection(parsed.order_id, parsed.symbol, parsed.side, "limit price not crossed")
+                return self._reject(parsed, "limit price not crossed")
             execution_price = float(parsed.limit_price)
         else:
             execution_price = reference * (1.0 + self.slippage_bps / 10_000.0) if parsed.is_buy else reference * (1.0 - self.slippage_bps / 10_000.0)
@@ -216,17 +270,11 @@ class PaperBroker:
         signed_quantity = float(parsed.quantity) if parsed.is_buy else -float(parsed.quantity)
         new_quantity = position.quantity + signed_quantity
         if new_quantity < -1e-15 and not self.allow_short:
-            self._rejections.append(
-                Rejection(parsed.order_id, parsed.symbol, parsed.side, "insufficient quantity")
-            )
-            return Rejection(parsed.order_id, parsed.symbol, parsed.side, "insufficient quantity")
+            return self._reject(parsed, "insufficient quantity")
         notional = float(parsed.quantity) * execution_price
         fees = notional * self.fee_bps / 10_000.0 + self.commission
         if parsed.is_buy and notional + fees > self.ledger.get_cash() + 1e-9:
-            self._rejections.append(
-                Rejection(parsed.order_id, parsed.symbol, parsed.side, "insufficient funds")
-            )
-            return Rejection(parsed.order_id, parsed.symbol, parsed.side, "insufficient funds")
+            return self._reject(parsed, "insufficient funds")
 
         fill = Fill(
             order_id=parsed.order_id,
@@ -239,13 +287,16 @@ class PaperBroker:
             timestamp=timestamp if timestamp is not None else parsed.timestamp,
         )
         try:
-            self.ledger.record_fill(fill)
+            self.ledger.record_filled_order(parsed, fill)
         except PaperOrderError as exc:
-            return Rejection(parsed.order_id, parsed.symbol, parsed.side, str(exc))
-        self._orders.append(parsed)
-        self._fills.append(fill)
+            return Rejection(
+                parsed.order_id,
+                parsed.symbol,
+                parsed.side,
+                str(exc),
+                persisted=False,
+            )
         return fill
-
     def buy(
         self,
         symbol: str,
@@ -316,11 +367,23 @@ class PaperBroker:
     def get_fills(self, order_id: str | None = None) -> list[Fill]:
         return self.ledger.get_fills(order_id)
 
+    def get_order(self, order_id: str) -> dict[str, Any] | None:
+        return self.ledger.get_order(order_id)
+
     def get_orders(self) -> list[dict[str, Any]]:
         return self.ledger.get_orders()
 
     def get_rejections(self) -> list[Rejection]:
-        return list(self._rejections)
+        return [
+            Rejection(
+                order_id=str(row["order_id"]),
+                symbol=str(row["symbol"]),
+                side=str(row["side"]),
+                reason=str(row.get("rejection_reason") or "rejected"),
+                persisted=True,
+            )
+            for row in self.ledger.get_rejections()
+        ]
 
     def get_ledger(self) -> PaperLedger:
         return self.ledger

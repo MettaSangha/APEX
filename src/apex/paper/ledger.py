@@ -1,8 +1,11 @@
-"""Append-only paper-trading ledger backed by SQLite.
+"""Paper-trading ledger backed by SQLite.
 
-The ledger is the source of truth for cash and positions. Fills are immutable;
-positions are derived from fills plus a cash balance. An in-memory database is
-the default so a broker can run without touching disk.
+Fills are append-only and immutable; positions are derived from fills plus a
+cash balance. Orders are lifecycle records with a terminal status: ``filled``,
+``rejected``, or a non-terminal ``accepted`` state for legacy/foreign rows.
+Rejected orders are retained as tombstones so order-ID resolution and duplicate
+handling survive restart. An in-memory database is the default so a broker can
+run without touching disk.
 """
 
 from __future__ import annotations
@@ -10,6 +13,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -28,7 +32,11 @@ CREATE TABLE IF NOT EXISTS orders (
     timestamp TEXT,
     strategy TEXT,
     metadata TEXT,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'accepted',
+    rejection_reason TEXT,
+    rejection_timestamp TEXT,
+    updated_at TEXT
 );
 CREATE TABLE IF NOT EXISTS fills (
     fill_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -57,6 +65,47 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
+def _order_matches_fill(order: Any, fill: Fill) -> bool:
+    """Return whether *fill* can be applied to *order* or an order row."""
+    from .models import Order
+
+    if isinstance(order, Order):
+        symbol, side, quantity = order.symbol, order.normalized_side, float(order.quantity)
+    else:
+        symbol = str(order["symbol"])
+        side = str(order["side"]).lower()
+        quantity = float(order["quantity"])
+    return (
+        symbol == fill.symbol
+        and side == fill.side.lower()
+        and quantity == float(fill.quantity)
+    )
+
+
+def _order_payload_matches(stored: Mapping[str, Any], order: Any) -> bool:
+    """Return whether an order row matches an accepted order payload."""
+    from .models import Order
+
+    if not isinstance(order, Order):
+        return False
+    limit_price = stored.get("limit_price")
+    return (
+        str(stored.get("symbol")) == order.symbol
+        and str(stored.get("side", "")).lower() == order.normalized_side
+        and float(stored.get("quantity", 0.0)) == float(order.quantity)
+        and str(stored.get("order_type")) == order.order_type
+        and (
+            (limit_price is None and order.limit_price is None)
+            or (
+                limit_price is not None
+                and order.limit_price is not None
+                and float(limit_price) == float(order.limit_price)
+            )
+        )
+        and bool(stored.get("reduce_only")) == bool(order.reduce_only)
+    )
+
+
 class PaperLedger:
     """SQLite-backed paper ledger.
 
@@ -77,6 +126,7 @@ class PaperLedger:
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
+        self._migrate_orders()
         with self._lock:
             row = self._conn.execute("SELECT amount FROM cash WHERE id = 1").fetchone()
             if row is None:
@@ -87,6 +137,76 @@ class PaperLedger:
                     "INSERT INTO meta (key, value) VALUES ('initial_cash', ?)", (str(float(initial_cash)),)
                 )
                 self._conn.commit()
+
+    def _migrate_orders(self) -> None:
+        """Add order lifecycle columns and backfill legacy statusless orders.
+
+        New databases already have the columns. Existing databases get them
+        added once. A legacy order with a fill is ``filled``; a legacy order
+        without a fill is ``rejected`` with an explicit reason, because the
+        synchronous broker never persisted a terminal accepted order and we
+        must not silently allow one to execute after migration.
+
+        The backfill runs only when the legacy schema lacks the ``status``
+        column. If that column already exists it is authoritative: orders
+        inserted after the migration (including terminal-accepted rows) must
+        not be re-classified on every open.
+        """
+        with self._lock:
+            try:
+                columns = {
+                    str(row["name"])
+                    for row in self._conn.execute("PRAGMA table_info(orders)")
+                }
+                status_existed = "status" in columns
+                additions = {
+                    "status": "TEXT NOT NULL DEFAULT 'accepted'",
+                    "rejection_reason": "TEXT",
+                    "rejection_timestamp": "TEXT",
+                    "updated_at": "TEXT",
+                }
+                for name, ddl in additions.items():
+                    if name not in columns:
+                        self._conn.execute(f"ALTER TABLE orders ADD COLUMN {name} {ddl}")
+                if not status_existed:
+                    self._conn.execute(
+                        """
+                        UPDATE orders
+                           SET status = CASE
+                                 WHEN EXISTS (
+                                     SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
+                                 ) THEN 'filled' ELSE 'rejected' END,
+                               rejection_reason = CASE
+                                 WHEN EXISTS (
+                                     SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
+                                 ) THEN NULL
+                                 ELSE COALESCE(
+                                     rejection_reason,
+                                     'legacy statusless order; no fill recorded'
+                                 )
+                               END,
+                               rejection_timestamp = CASE
+                                 WHEN EXISTS (
+                                     SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
+                                 ) THEN NULL
+                                 ELSE COALESCE(rejection_timestamp, datetime('now'))
+                               END,
+                               updated_at = COALESCE(updated_at, datetime('now'))
+                         WHERE status = 'accepted'
+                           AND (
+                               rejection_reason IS NULL
+                               OR rejection_timestamp IS NULL
+                               OR updated_at IS NULL
+                           )
+                        """
+                    )
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '2')"
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
 
     def close(self) -> None:
         with self._lock:
@@ -100,21 +220,37 @@ class PaperLedger:
 
     # ---- writes -----------------------------------------------------
     def record_order(self, order: Any) -> None:
+        """Low-level insert of an accepted order.
+
+        Idempotent for an identical payload. If the row is terminal, the call is a
+        no-op and does not resurrect the terminal state. A conflicting payload
+        for the same order id raises :class:`PaperOrderError` rather than
+        silently overwriting the existing row. The synchronous broker uses
+        :meth:`record_filled_order` or :meth:`record_rejected_order` so the
+        order row and its accounting effect commit together. This primitive
+        does not execute or reconcile.
+        """
         from .models import Order
 
         if not isinstance(order, Order):
             raise PaperOrderError("record_order expects an Order")
         with self._lock:
-            exists = self._conn.execute(
-                "SELECT 1 FROM orders WHERE order_id = ?", (order.order_id,)
+            existing = self._conn.execute(
+                "SELECT * FROM orders WHERE order_id = ?", (order.order_id,)
             ).fetchone()
-            if exists:
+            if existing is not None:
+                if not _order_payload_matches(dict(existing), order):
+                    raise PaperOrderError(
+                        f"order_id reused with different payload: {order.order_id}"
+                    )
                 return
+            now = datetime.now(timezone.utc).isoformat()
             self._conn.execute(
                 """INSERT INTO orders
                    (order_id, symbol, side, quantity, order_type, limit_price,
-                    reduce_only, timestamp, strategy, metadata, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                    reduce_only, timestamp, strategy, metadata, created_at,
+                    status, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?)""",
                 (
                     order.order_id,
                     order.symbol,
@@ -126,93 +262,227 @@ class PaperLedger:
                     None if order.timestamp is None else str(order.timestamp),
                     order.strategy,
                     json.dumps(dict(order.metadata), default=str) if order.metadata else None,
+                    now,
+                    now,
                 ),
             )
             self._conn.commit()
 
+    def _apply_fill(self, fill: Fill) -> None:
+        """Apply a fill to fills/positions/cash. Caller owns the transaction."""
+        self._conn.execute(
+            """INSERT INTO fills
+               (order_id, symbol, side, quantity, price, fees, slippage,
+                timestamp, status)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                fill.order_id,
+                fill.symbol,
+                fill.side,
+                float(fill.quantity),
+                float(fill.price),
+                float(fill.fees),
+                float(fill.slippage),
+                None if fill.timestamp is None else str(fill.timestamp),
+                fill.status,
+            ),
+        )
+        signed = float(fill.quantity) if fill.side.lower() == "buy" else -float(fill.quantity)
+        row = self._conn.execute(
+            "SELECT quantity, average_cost, realized_pnl FROM positions WHERE symbol = ?",
+            (fill.symbol,),
+        ).fetchone()
+        quantity = float(row["quantity"]) if row else 0.0
+        average = float(row["average_cost"]) if row else 0.0
+        realized = float(row["realized_pnl"]) if row else 0.0
+        new_quantity = quantity + signed
+        realized_pnl = realized
+        same_direction = (quantity == 0.0) or ((quantity > 0.0) == (signed > 0.0))
+        if same_direction:
+            # Same-direction or opening fill: weighted average cost.
+            if abs(new_quantity) < 1e-15:
+                new_quantity = 0.0
+                new_average = 0.0
+            else:
+                if quantity == 0.0:
+                    new_average = float(fill.price)
+                else:
+                    new_average = (average * quantity + float(fill.price) * signed) / new_quantity
+        else:
+            # Reducing/flip: realize the closed portion.  A remaining
+            # position keeps its original average cost; only a flip
+            # establishes a new position at the execution price.
+            closed = min(abs(quantity), abs(signed))
+            if quantity > 0:
+                realized_pnl += closed * (float(fill.price) - average)
+            else:
+                realized_pnl += closed * (average - float(fill.price))
+            if abs(new_quantity) < 1e-15:
+                new_quantity = 0.0
+                new_average = 0.0
+            elif (quantity > 0.0) == (new_quantity > 0.0):
+                # Partial reduction: average cost of the remainder is
+                # unchanged.
+                new_average = average
+            else:
+                # Flip to the opposite side: the new position opens at the
+                # execution price.
+                new_average = float(fill.price)
+        self._conn.execute(
+            """INSERT INTO positions (symbol, quantity, average_cost, realized_pnl)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(symbol) DO UPDATE SET
+                 quantity = excluded.quantity,
+                 average_cost = excluded.average_cost,
+                 realized_pnl = excluded.realized_pnl""",
+            (fill.symbol, new_quantity, new_average, realized_pnl),
+        )
+        cash_delta = float(fill.cash_flow)
+        self._conn.execute(
+            "UPDATE cash SET amount = amount + ? WHERE id = 1", (cash_delta,)
+        )
+
     def record_fill(self, fill: Fill) -> None:
+        """Record a fill for an existing order and mark it filled.
+
+        Low-level compatibility path. The synchronous broker uses
+        :meth:`record_filled_order` so the order and fill commit atomically.
+        Refuses an unknown, rejected, or already-filled order, a second fill,
+        and a fill that does not match the order's symbol, side, and quantity.
+        """
         if not isinstance(fill, Fill):
             raise PaperOrderError("record_fill expects a Fill")
         with self._lock:
-            # The fill may reference an order that was skipped; keep the ledger
-            # usable by recording the order skeleton only when missing.
-            exists = self._conn.execute(
-                "SELECT 1 FROM orders WHERE order_id = ?", (fill.order_id,)
-            ).fetchone()
-            if exists is None:
-                raise PaperOrderError(f"cannot record fill for unknown order {fill.order_id!r}")
-            self._conn.execute(
-                """INSERT INTO fills
-                   (order_id, symbol, side, quantity, price, fees, slippage,
-                    timestamp, status)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (
-                    fill.order_id,
-                    fill.symbol,
-                    fill.side,
-                    float(fill.quantity),
-                    float(fill.price),
-                    float(fill.fees),
-                    float(fill.slippage),
-                    None if fill.timestamp is None else str(fill.timestamp),
-                    fill.status,
-                ),
-            )
-            signed = float(fill.quantity) if fill.side.lower() == "buy" else -float(fill.quantity)
-            row = self._conn.execute(
-                "SELECT quantity, average_cost, realized_pnl FROM positions WHERE symbol = ?",
-                (fill.symbol,),
-            ).fetchone()
-            quantity = float(row["quantity"]) if row else 0.0
-            average = float(row["average_cost"]) if row else 0.0
-            realized = float(row["realized_pnl"]) if row else 0.0
-            new_quantity = quantity + signed
-            realized_pnl = realized
-            same_direction = (quantity == 0.0) or ((quantity > 0.0) == (signed > 0.0))
-            if same_direction:
-                # Same-direction or opening fill: weighted average cost.
-                if abs(new_quantity) < 1e-15:
-                    new_quantity = 0.0
-                    new_average = 0.0
-                else:
-                    if quantity == 0.0:
-                        new_average = float(fill.price)
-                    else:
-                        new_average = (average * quantity + float(fill.price) * signed) / new_quantity
-            else:
-                # Reducing/flip: realize the closed portion.  A remaining
-                # position keeps its original average cost; only a flip
-                # establishes a new position at the execution price.
-                closed = min(abs(quantity), abs(signed))
-                if quantity > 0:
-                    realized_pnl += closed * (float(fill.price) - average)
-                else:
-                    realized_pnl += closed * (average - float(fill.price))
-                if abs(new_quantity) < 1e-15:
-                    new_quantity = 0.0
-                    new_average = 0.0
-                elif (quantity > 0.0) == (new_quantity > 0.0):
-                    # Partial reduction: average cost of the remainder is
-                    # unchanged.
-                    new_average = average
-                else:
-                    # Flip to the opposite side: the new position opens at the
-                    # execution price.
-                    new_average = float(fill.price)
-            self._conn.execute(
-                """INSERT INTO positions (symbol, quantity, average_cost, realized_pnl)
-                   VALUES (?, ?, ?, ?)
-                   ON CONFLICT(symbol) DO UPDATE SET
-                     quantity = excluded.quantity,
-                     average_cost = excluded.average_cost,
-                     realized_pnl = excluded.realized_pnl""",
-                (fill.symbol, new_quantity, new_average, realized_pnl),
-            )
-            cash_delta = float(fill.cash_flow)
-            self._conn.execute(
-                "UPDATE cash SET amount = amount + ? WHERE id = 1", (cash_delta,)
-            )
-            self._conn.commit()
+            try:
+                row = self._conn.execute(
+                    "SELECT status, symbol, side, quantity FROM orders "
+                    "WHERE order_id = ?",
+                    (fill.order_id,),
+                ).fetchone()
+                if row is None:
+                    raise PaperOrderError(f"cannot record fill for unknown order {fill.order_id!r}")
+                status = str(row["status"])
+                if status == "rejected":
+                    raise PaperOrderError(f"cannot fill rejected order {fill.order_id!r}")
+                if status == "filled":
+                    raise PaperOrderError(f"order {fill.order_id!r} is already filled")
+                existing_fill = self._conn.execute(
+                    "SELECT 1 FROM fills WHERE order_id = ? LIMIT 1", (fill.order_id,)
+                ).fetchone()
+                if existing_fill is not None:
+                    raise PaperOrderError(f"order {fill.order_id!r} already has a fill")
+                if not _order_matches_fill(row, fill):
+                    raise PaperOrderError(
+                        f"fill does not match order {fill.order_id!r}"
+                    )
+                self._apply_fill(fill)
+                self._conn.execute(
+                    "UPDATE orders SET status = 'filled', updated_at = datetime('now') WHERE order_id = ?",
+                    (fill.order_id,),
+                )
+                self._conn.commit()
+            except Exception as exc:
+                self._conn.rollback()
+                if isinstance(exc, sqlite3.Error):
+                    raise PaperOrderError(str(exc)) from exc
+                raise
+
+    def record_filled_order(self, order: Any, fill: Fill) -> None:
+        """Atomically record an order and its fill as a filled terminal state.
+
+        Refuses a fill whose symbol, side, or quantity differs from the order.
+        """
+        from .models import Order
+
+        if not isinstance(order, Order):
+            raise PaperOrderError("record_filled_order expects an Order")
+        if not isinstance(fill, Fill):
+            raise PaperOrderError("record_filled_order expects a Fill")
+        if fill.order_id != order.order_id:
+            raise PaperOrderError("fill order_id does not match order")
+        if not _order_matches_fill(order, fill):
+            raise PaperOrderError(f"fill does not match order {order.order_id!r}")
+        with self._lock:
+            try:
+                row = self._conn.execute(
+                    "SELECT status FROM orders WHERE order_id = ?", (order.order_id,)
+                ).fetchone()
+                if row is not None:
+                    raise PaperOrderError(f"order_id already exists: {order.order_id}")
+                now = datetime.now(timezone.utc).isoformat()
+                self._conn.execute(
+                    """INSERT INTO orders
+                       (order_id, symbol, side, quantity, order_type, limit_price,
+                        reduce_only, timestamp, strategy, metadata, created_at,
+                        status, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'filled', ?)""",
+                    (
+                        order.order_id,
+                        order.symbol,
+                        order.normalized_side,
+                        float(order.quantity),
+                        order.order_type,
+                        None if order.limit_price is None else float(order.limit_price),
+                        int(bool(order.reduce_only)),
+                        None if order.timestamp is None else str(order.timestamp),
+                        order.strategy,
+                        json.dumps(dict(order.metadata), default=str) if order.metadata else None,
+                        now,
+                        now,
+                    ),
+                )
+                self._apply_fill(fill)
+                self._conn.commit()
+            except Exception as exc:
+                self._conn.rollback()
+                if isinstance(exc, sqlite3.Error):
+                    raise PaperOrderError(str(exc)) from exc
+                raise
+
+    def record_rejected_order(self, order: Any, reason: str) -> None:
+        """Atomically record an order as a rejected terminal tombstone."""
+        from .models import Order
+
+        if not isinstance(order, Order):
+            raise PaperOrderError("record_rejected_order expects an Order")
+        reason_text = str(reason).strip() or "rejected"
+        with self._lock:
+            try:
+                row = self._conn.execute(
+                    "SELECT status FROM orders WHERE order_id = ?", (order.order_id,)
+                ).fetchone()
+                if row is not None:
+                    raise PaperOrderError(f"order_id already exists: {order.order_id}")
+                now = datetime.now(timezone.utc).isoformat()
+                self._conn.execute(
+                    """INSERT INTO orders
+                       (order_id, symbol, side, quantity, order_type, limit_price,
+                        reduce_only, timestamp, strategy, metadata, created_at,
+                        status, rejection_reason, rejection_timestamp, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'rejected', ?, ?, ?)""",
+                    (
+                        order.order_id,
+                        order.symbol,
+                        order.normalized_side,
+                        float(order.quantity),
+                        order.order_type,
+                        None if order.limit_price is None else float(order.limit_price),
+                        int(bool(order.reduce_only)),
+                        None if order.timestamp is None else str(order.timestamp),
+                        order.strategy,
+                        json.dumps(dict(order.metadata), default=str) if order.metadata else None,
+                        now,
+                        reason_text,
+                        now,
+                        now,
+                    ),
+                )
+                self._conn.commit()
+            except Exception as exc:
+                self._conn.rollback()
+                if isinstance(exc, sqlite3.Error):
+                    raise PaperOrderError(str(exc)) from exc
+                raise
 
     def get_position(self, symbol: str) -> Position:
         with self._lock:
@@ -269,21 +539,36 @@ class PaperLedger:
             for row in rows
         ]
 
+    @staticmethod
+    def _order_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        item = dict(row)
+        if item.get("metadata"):
+            try:
+                item["metadata"] = json.loads(item["metadata"])
+            except json.JSONDecodeError:
+                item["metadata"] = {}
+        if item.get("reduce_only") is not None:
+            item["reduce_only"] = bool(item["reduce_only"])
+        return item
+
+    def get_order(self, order_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
+        return self._order_row_to_dict(row) if row is not None else None
+
+    def get_rejections(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM orders WHERE status = 'rejected' ORDER BY created_at, rowid"
+            ).fetchall()
+        return [self._order_row_to_dict(row) for row in rows]
+
     def get_orders(self) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM orders ORDER BY created_at, rowid").fetchall()
-        result: list[dict[str, Any]] = []
-        for row in rows:
-            item = dict(row)
-            if item.get("metadata"):
-                try:
-                    item["metadata"] = json.loads(item["metadata"])
-                except json.JSONDecodeError:
-                    item["metadata"] = {}
-            if item.get("reduce_only") is not None:
-                item["reduce_only"] = bool(item["reduce_only"])
-            result.append(item)
-        return result
+        return [self._order_row_to_dict(row) for row in rows]
 
     def get_cash(self) -> float:
         with self._lock:

@@ -8,6 +8,7 @@ live-order code path; every order goes through :class:`PaperBroker`.
 from __future__ import annotations
 
 import math
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -318,12 +319,25 @@ class PaperEngine:
             if order.order_id not in seen_order_ids:
                 seen_order_ids.add(order.order_id)
                 unique_orders.append(order)
+        unique_rejections = []
+        rejection_by_id: dict[str, Rejection] = {}
+        for rejection in rejections:
+            existing = rejection_by_id.get(rejection.order_id)
+            if existing is None:
+                rejection_by_id[rejection.order_id] = rejection
+                unique_rejections.append(rejection)
+            elif rejection.persisted and not existing.persisted:
+                # A transient conflict must not hide the durable original
+                # terminal outcome for the same order ID.
+                index = unique_rejections.index(existing)
+                unique_rejections[index] = rejection
+                rejection_by_id[rejection.order_id] = rejection
 
         return PaperRunResult(
             equity=equity,
             returns=returns,
             fills=unique_fills,
-            rejections=rejections,
+            rejections=unique_rejections,
             orders=unique_orders,
             positions=positions,
             timestamps=pd.Index(timestamps_out, name="timestamp"),
@@ -343,7 +357,15 @@ class PaperEngine:
 def _reject(order: Any, reason: str) -> Rejection:
     if isinstance(order, Order):
         return Rejection(order.order_id, order.symbol, order.normalized_side, reason)
-    return Rejection("invalid", str(getattr(order, "symbol", order)), str(getattr(order, "side", "unknown")), reason)
+    # Non-Order candidates have no stable order ID. Use a unique synthetic ID
+    # so multiple malformed candidates are preserved instead of collapsing
+    # into one rejection during the engine's per-ID deduplication.
+    return Rejection(
+        f"invalid-{uuid.uuid4().hex[:12]}",
+        str(getattr(order, "symbol", order)),
+        str(getattr(order, "side", "unknown")),
+        reason,
+    )
 
 
 def run_paper_backtest(

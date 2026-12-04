@@ -216,3 +216,20 @@ def test_paper_engine_deduplicates_idempotent_resubmissions():
     assert len(result.orders) == 1
     assert result.fills[0].order_id == "fixed-1"
     assert result.orders[0].order_id == "fixed-1"
+
+
+def test_engine_preserves_multiple_malformed_candidates():
+    import pandas as pd
+
+    index = pd.date_range("2026-01-01", periods=3, freq="h")
+    bars = pd.DataFrame({"A": [100.0] * 3}, index=index)
+
+    def strategy(prices, context):
+        if context.index == 0:
+            return [object(), object(), object()]
+        return None
+
+    result = PaperEngine(initial_cash=1_000.0).run(bars, strategy=strategy)
+
+    assert len(result.rejections) == 3
+    assert all(rejection.order_id.startswith("invalid-") for rejection in result.rejections)
