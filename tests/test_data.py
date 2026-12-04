@@ -1,0 +1,199 @@
+"""Unit tests for the public Binance.US data layer."""
+
+from __future__ import annotations
+
+import ccxt
+import pytest
+
+from apex.data import DataValidationError, PublicMarketDataClient
+from apex.data.adapter import COLUMNS, SUPPORTED_TIMEFRAMES
+from apex.safety import SafetyViolation
+
+
+START = 1_704_067_200_000
+HOUR = 3_600_000
+
+
+def _bar(offset: int, *, o: float = 100.0, h: float = 101.0, l: float = 99.0, c: float = 100.5, v: float = 10.0):
+    ts = START + offset * HOUR
+    return [ts, o, h, l, c, v]
+
+
+def _rows(count: int) -> list[list[float]]:
+    return [_bar(i) for i in range(count)]
+
+
+class FakeExchange:
+    id = "binanceus"
+    options = {"defaultType": "spot"}
+    urls = {"public": "https://api.binance.us/api/v3"}
+
+    def __init__(
+        self,
+        rows: list[list[float]] | None = None,
+        *,
+        pages=None,
+    ) -> None:
+        self.rows = rows if rows is not None else []
+        self.pages = pages
+        self.calls: list[tuple] = []
+
+    def fetch_ohlcv(self, symbol, timeframe, since=None, limit=1000):
+        self.calls.append((symbol, timeframe, since, limit))
+        if self.pages is not None:
+            return self.pages(since, limit)
+        if since is None:
+            return self.rows[:limit]
+        start = next(
+            (index for index, row in enumerate(self.rows) if row[0] >= since),
+            len(self.rows),
+        )
+        return self.rows[start : start + limit]
+
+
+def test_fetch_ohlcv_normalizes_and_validates() -> None:
+    fake = FakeExchange(_rows(2))
+    client = PublicMarketDataClient(fake)
+    df = client.fetch_ohlcv("BTC/USD", "1h", limit=2)
+
+    assert list(df.columns) == COLUMNS
+    assert len(df) == 2
+    assert df["symbol"].tolist() == ["BTC/USD", "BTC/USD"]
+    assert df["timeframe"].tolist() == ["1h", "1h"]
+    assert df["source"].unique().tolist() == ["binanceus.public"]
+    assert df["timestamp"].is_monotonic_increasing
+    assert df["timestamp"].is_unique
+    assert (df["high"] >= df[["open", "low", "close"]].max(axis=1)).all()
+    assert (df["low"] <= df[["open", "high", "close"]].min(axis=1)).all()
+    assert df["fetched_at"].notna().all()
+
+
+def test_fetch_ohlcv_rejects_invalid_ohlc() -> None:
+    fake = FakeExchange([[START, 1.0, 0.5, 1.5, 1.0, 1.0]])
+    client = PublicMarketDataClient(fake)
+    with pytest.raises(DataValidationError):
+        client.fetch_ohlcv("BTC/USD", "1h")
+
+
+def test_fetch_ohlcv_rejects_duplicate_timestamps() -> None:
+    fake = FakeExchange([[START, 1.0, 1.1, 0.9, 1.05, 1.0], [START, 1.0, 1.2, 0.8, 1.1, 1.0]])
+    client = PublicMarketDataClient(fake)
+    with pytest.raises(DataValidationError):
+        client.fetch_ohlcv("BTC/USD", "1h")
+
+
+def test_fetch_ohlcv_retries_transient_errors() -> None:
+    client = PublicMarketDataClient(
+        FlakyFake(_rows(1), errors=[ccxt.NetworkError("temporary")]),
+        max_attempts=3,
+        base_delay=0.001,
+    )
+    df = client.fetch_ohlcv("BTC/USD", "1h")
+    assert len(df) == 1
+    assert len(client._exchange._exchange.calls) == 2  # type: ignore[attr-defined]
+
+
+class FlakyFake(FakeExchange):
+    def __init__(self, rows, *, errors=None) -> None:
+        super().__init__(rows)
+        self.errors = list(errors or [])
+
+    def fetch_ohlcv(self, symbol, timeframe, since=None, limit=1000):
+        self.calls.append((symbol, timeframe, since, limit))
+        if self.errors:
+            raise self.errors.pop(0)
+        return self.rows[:limit]
+
+
+def test_fetch_ohlcv_does_not_retry_non_transient_errors() -> None:
+    fake = FlakyFake(_rows(1), errors=[ccxt.BadSymbol("bad symbol")])
+    client = PublicMarketDataClient(fake, max_attempts=4, base_delay=0.001)
+    with pytest.raises(ccxt.BadSymbol):
+        client.fetch_ohlcv("BTC/USD", "1h")
+    assert len(fake.calls) == 1
+
+
+def test_fetch_range_paginates_and_deduplicates() -> None:
+    rows = _rows(25)
+    fake = FakeExchange(rows)
+    client = PublicMarketDataClient(fake, base_delay=0.001)
+    df = client.fetch_range(
+        "BTC/USD",
+        "1h",
+        START,
+        START + 25 * HOUR,
+        limit=10,
+    )
+
+    assert len(fake.calls) == 3
+    assert len(df) == 25
+    assert df["timestamp"].is_monotonic_increasing
+    assert df["timestamp"].is_unique
+    assert df["timestamp"].iloc[0] == START
+    assert df["timestamp"].iloc[-1] == START + 24 * HOUR
+
+
+def test_fetch_range_rejects_conflicting_duplicates() -> None:
+    # Ten 30-minute bars fill one page. The next page returns a bar at the
+    # previous page's last timestamp with different OHLCV values, which the
+    # merge step must reject.
+    half_hour = 30 * 60_000
+    rows = [[START + i * half_hour, 100.0 + i, 101.0 + i, 99.0 + i, 100.5 + i, 10.0] for i in range(10)]
+
+    def pages(since, limit):
+        if since == START:
+            return rows
+        conflict = list(rows[8])
+        conflict[1] = 999.0
+        return [conflict]
+
+    fake = FakeExchange(rows, pages=pages)
+    client = PublicMarketDataClient(fake, base_delay=0.001)
+    with pytest.raises(DataValidationError):
+        client.fetch_range("BTC/USD", "30m", START, START + 25 * 30 * 60_000, limit=10)
+
+
+def test_fetch_range_rejects_invalid_range() -> None:
+    fake = FakeExchange(_rows(2))
+    client = PublicMarketDataClient(fake)
+    with pytest.raises(DataValidationError):
+        client.fetch_range("BTC/USD", "1h", START, START)
+    assert fake.calls == []
+
+
+def test_fetch_range_rejects_bad_symbol_before_network() -> None:
+    fake = FakeExchange(_rows(2))
+    client = PublicMarketDataClient(fake)
+    with pytest.raises(DataValidationError):
+        client.fetch_range("BTC-USD", "1h", START, START + HOUR)
+    assert fake.calls == []
+
+
+def test_fetch_ohlcv_rejects_bad_symbol_and_timeframe() -> None:
+    fake = FakeExchange(_rows(2))
+    client = PublicMarketDataClient(fake)
+    with pytest.raises(DataValidationError):
+        client.fetch_ohlcv("BTC-USD", "1h")
+    with pytest.raises(DataValidationError):
+        client.fetch_ohlcv("BTC/USD", "1M")
+    assert fake.calls == []
+
+
+def test_empty_response_returns_schema() -> None:
+    client = PublicMarketDataClient(FakeExchange([]))
+    df = client.fetch_ohlcv("BTC/USD", "1h")
+    assert df.empty
+    assert list(df.columns) == COLUMNS
+    assert str(df["timestamp"].dtype) == "int64"
+
+
+def test_public_view_blocks_private_methods() -> None:
+    client = PublicMarketDataClient(FakeExchange(_rows(1)))
+    with pytest.raises(SafetyViolation):
+        client._exchange.create_order("BTC/USD", "market", "buy", 1.0)
+    with pytest.raises(SafetyViolation):
+        client._exchange.fetch_balance()
+
+
+def test_supported_timeframes_are_explicit() -> None:
+    assert SUPPORTED_TIMEFRAMES == ("1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w")

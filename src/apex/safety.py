@@ -55,6 +55,17 @@ class PublicExchangeView:
         return f"PublicExchangeView({getattr(self._exchange, 'id', 'unknown')})"
 
 
+def _public_url_candidates(urls: Any) -> list[str]:
+    if not isinstance(urls, dict):
+        return []
+    public = urls.get("public")
+    if isinstance(public, str):
+        return [public]
+    if isinstance(public, dict):
+        return [str(value) for value in public.values() if isinstance(value, str)]
+    return []
+
+
 def enforce_public_only(exchange: Any) -> PublicExchangeView:
     """Return a public-only view, failing closed on non-binanceus or non-spot."""
     exchange_id = str(getattr(exchange, "id", "")).lower()
@@ -64,19 +75,12 @@ def enforce_public_only(exchange: Any) -> PublicExchangeView:
     default_type = str(options.get("defaultType", "spot")).lower()
     if default_type != "spot":
         raise SafetyViolation(f"Only Binance.US spot is allowed; got defaultType={default_type!r}")
+    candidates = _public_url_candidates(getattr(exchange, "urls", {}) or {})
+    if not any("api.binance.us" in candidate for candidate in candidates):
+        raise SafetyViolation(
+            "Exchange does not expose an api.binance.us public URL; refusing to use it"
+        )
     return PublicExchangeView(exchange)
-
-
-def _iter_mappings(value: Any):
-    if is_dataclass(value) and not isinstance(value, type):
-        value = asdict(value)
-    if isinstance(value, dict):
-        yield value
-        for item in value.values():
-            yield from _iter_mappings(item)
-    elif isinstance(value, (list, tuple, set)):
-        for item in value:
-            yield from _iter_mappings(item)
 
 
 def scan_for_credentials(value: Any) -> list[str]:

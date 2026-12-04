@@ -1,0 +1,696 @@
+"""Tail, exposure, correlation, and regime risk analytics.
+
+This module is deliberately data-free: it accepts returns, equity curves, or
+weight vectors and returns plain numeric results. It never contacts a network
+and never authorizes an order.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Mapping, Sequence
+
+import numpy as np
+import pandas as pd
+
+
+class RiskError(ValueError):
+    """Raised when a risk calculation receives invalid input."""
+
+
+def _as_1d(values: Any, name: str = "values") -> np.ndarray:
+    if isinstance(values, pd.DataFrame):
+        if values.shape[1] != 1:
+            raise RiskError(f"{name} must contain one column; got {values.shape[1]}")
+        values = values.iloc[:, 0]
+    if isinstance(values, pd.Series):
+        values = values.to_numpy(dtype="float64", copy=True)
+    else:
+        try:
+            values = np.asarray(values, dtype="float64")
+        except (TypeError, ValueError) as exc:
+            raise RiskError(f"{name} must be numeric") from exc
+        if values.ndim != 1:
+            raise RiskError(f"{name} must be one-dimensional; got shape {values.shape}")
+    values = np.asarray(values, dtype="float64").reshape(-1)
+    if values.size == 0:
+        raise RiskError(f"{name} must not be empty")
+    if not np.all(np.isfinite(values)):
+        raise RiskError(f"{name} contains non-finite values")
+    return values
+
+
+def as_returns(values: Any, *, is_returns: bool = True) -> np.ndarray:
+    """Return a 1-D array of simple returns.
+
+    The default interpretation is returns. Use :func:`equity_to_returns` for a
+    strictly positive equity index; callers should not have to guess which of
+    two positive arrays they were given.
+    """
+    arr = _as_1d(values, "values")
+    if is_returns is False:
+        if np.any(arr <= 0):
+            raise RiskError("equity must be positive")
+        return np.diff(np.concatenate(([1.0], arr / arr[0])))
+    return arr
+
+
+def equity_to_returns(values: Any) -> np.ndarray:
+    arr = _as_1d(values, "equity")
+    if np.any(arr <= 0):
+        raise RiskError("equity must be positive")
+    return np.diff(np.concatenate(([1.0], arr / arr[0])))
+
+
+def annualized_return(returns: Any, periods_per_year: int = 252, *, geometric: bool = True) -> float:
+    rets = _as_1d(returns, "returns")
+    if periods_per_year <= 0:
+        raise RiskError("periods_per_year must be positive")
+    if geometric:
+        growth = float(np.prod(1.0 + rets)) ** (periods_per_year / rets.size) - 1.0
+    else:
+        growth = float(np.mean(rets)) * periods_per_year
+    if not math.isfinite(growth):
+        raise RiskError("annualized return is not finite")
+    return growth
+
+
+def annualized_volatility(returns: Any, periods_per_year: int = 252) -> float:
+    rets = _as_1d(returns, "returns")
+    if periods_per_year <= 0:
+        raise RiskError("periods_per_year must be positive")
+    return float(np.std(rets, ddof=1) * math.sqrt(periods_per_year))
+
+
+def sharpe_ratio(returns: Any, periods_per_year: int = 252, risk_free: float = 0.0) -> float:
+    rets = _as_1d(returns, "returns")
+    if rets.size < 2:
+        return 0.0
+    excess = rets - risk_free / periods_per_year
+    sigma = float(np.std(excess, ddof=1))
+    if sigma <= 0:
+        return 0.0
+    return float(np.mean(excess) / sigma * math.sqrt(periods_per_year))
+
+
+def sortino_ratio(returns: Any, periods_per_year: int = 252, risk_free: float = 0.0) -> float:
+    rets = _as_1d(returns, "returns")
+    if rets.size < 2:
+        return 0.0
+    excess = rets - risk_free / periods_per_year
+    downside = excess[excess < 0]
+    if downside.size == 0:
+        return 0.0
+    denominator = float(np.sqrt(np.mean(downside**2)) * math.sqrt(periods_per_year))
+    if denominator <= 0:
+        return 0.0
+    return float(np.mean(excess) * periods_per_year / denominator)
+
+
+def max_drawdown(values: Any, *, is_returns: bool | None = None) -> float:
+    """Maximum peak-to-trough decline as a positive fraction (0 when flat)."""
+    arr = _as_1d(values, "values")
+    if is_returns is True:
+        equity = np.concatenate(([1.0], np.cumprod(1.0 + arr)))
+    else:
+        equity = arr
+    if np.any(equity <= 0):
+        return 1.0
+    peak = np.maximum.accumulate(equity)
+    drawdowns = equity / peak - 1.0
+    return float(max(0.0, -np.min(drawdowns)))
+
+
+def drawdown_series(values: Any, *, is_returns: bool | None = None) -> np.ndarray:
+    """Return drawdown fractions; positive values are drawdowns."""
+    arr = _as_1d(values, "values")
+    if is_returns is True:
+        equity = np.concatenate(([1.0], np.cumprod(1.0 + arr)))
+    else:
+        equity = arr
+    if np.any(equity <= 0):
+        equity = np.maximum(equity, np.finfo(float).tiny)
+    peak = np.maximum.accumulate(equity)
+    return np.maximum(0.0, 1.0 - equity / peak)
+
+
+def recovery_factor(returns: Any, periods_per_year: int = 252, *, is_returns: bool | None = None) -> float:
+    """Annualized return divided by maximum drawdown."""
+    rets = _as_1d(returns, "returns")
+    md = max_drawdown(rets, is_returns=True)
+    if md <= 0:
+        return 0.0
+    return annualized_return(rets, periods_per_year) / md
+
+
+def calmar_ratio(returns: Any, periods_per_year: int = 252, *, is_returns: bool | None = None) -> float:
+    rets = _as_1d(returns, "returns")
+    md = max_drawdown(rets, is_returns=True)
+    if md <= 0:
+        return 0.0
+    return annualized_return(rets, periods_per_year) / md
+
+
+def drawdown_duration(values: Any, *, is_returns: bool | None = None) -> dict[str, float | int | None]:
+    """Current, maximum, and longest underwater duration in observations."""
+    arr = _as_1d(values, "values")
+    if is_returns is True:
+        equity = np.concatenate(([1.0], np.cumprod(1.0 + arr)))
+    else:
+        equity = arr
+    if np.any(equity <= 0):
+        equity = np.maximum(equity, np.finfo(float).tiny)
+    peak = np.maximum.accumulate(equity)
+    under = equity < peak
+    current = int(np.max(np.where(under)[0], initial=-1) + 1) if np.any(under) else 0
+    best_start = 0
+    best = 0
+    start = None
+    for index, flag in enumerate(under):
+        if flag and start is None:
+            start = index
+        if not flag and start is not None:
+            best = max(best, index - start)
+            start = None
+    if start is not None:
+        best = max(best, len(under) - start)
+    return {
+        "current_duration": current,
+        "max_duration": int(best),
+        "longest_duration": int(best),
+    }
+
+
+@dataclass(frozen=True)
+class RiskMetrics:
+    """A compact risk report with mapping access for callers that expect dicts."""
+
+    n_observations: int
+    annualized_return: float
+    annualized_volatility: float
+    sharpe: float
+    sortino: float
+    max_drawdown: float
+    recovery_factor: float
+    calmar: float
+    var_95: float
+    expected_shortfall_95: float
+    periods_per_year: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "n_observations": self.n_observations,
+            "annualized_return": self.annualized_return,
+            "annualized_volatility": self.annualized_volatility,
+            "sharpe": self.sharpe,
+            "sortino": self.sortino,
+            "max_drawdown": self.max_drawdown,
+            "recovery_factor": self.recovery_factor,
+            "calmar": self.calmar,
+            "var_95": self.var_95,
+            "expected_shortfall_95": self.expected_shortfall_95,
+            "periods_per_year": self.periods_per_year,
+        }
+
+    def __getitem__(self, key: str) -> Any:
+        try:
+            return getattr(self, key)
+        except AttributeError as exc:
+            raise KeyError(key) from exc
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+
+def risk_metrics(
+    returns: Any,
+    *,
+    periods_per_year: int = 252,
+    confidence: float = 0.95,
+    is_returns: bool | None = None,
+) -> RiskMetrics:
+    rets = as_returns(returns, is_returns=False if is_returns is False else True)
+    if rets.size < 2:
+        raise RiskError("at least two return observations are required")
+    return RiskMetrics(
+        n_observations=int(rets.size),
+        annualized_return=annualized_return(rets, periods_per_year),
+        annualized_volatility=annualized_volatility(rets, periods_per_year),
+        sharpe=sharpe_ratio(rets, periods_per_year),
+        sortino=sortino_ratio(rets, periods_per_year),
+        max_drawdown=max_drawdown(rets, is_returns=True),
+        recovery_factor=recovery_factor(rets, periods_per_year),
+        calmar=calmar_ratio(rets, periods_per_year),
+        var_95=var_historical(rets, confidence),
+        expected_shortfall_95=expected_shortfall(rets, confidence),
+        periods_per_year=int(periods_per_year),
+    )
+
+
+def risk_report(
+    returns: Any,
+    *,
+    periods_per_year: int = 252,
+    confidence: float = 0.95,
+    is_returns: bool | None = None,
+) -> dict[str, Any]:
+    metrics = risk_metrics(returns, periods_per_year=periods_per_year, confidence=confidence, is_returns=is_returns)
+    report = metrics.to_dict()
+    rets = as_returns(returns, is_returns=False if is_returns is False else True)
+    report.update(
+        {
+            "drawdown_series": drawdown_series(rets, is_returns=True).tolist(),
+            "drawdown_stats": drawdown_duration(rets, is_returns=True),
+            "var_historical": report["var_95"],
+            "expected_shortfall": report["expected_shortfall_95"],
+            "confidence": confidence,
+        }
+    )
+    return report
+
+
+def var_historical(returns: Any, confidence: float = 0.95) -> float:
+    """Historical VaR as a positive loss magnitude."""
+    if not (0.0 < confidence < 1.0):
+        raise RiskError("confidence must be in (0, 1)")
+    rets = _as_1d(returns, "returns")
+    if rets.size == 0:
+        return 0.0
+    return float(-np.quantile(rets, 1.0 - confidence))
+
+
+def expected_shortfall(returns: Any, confidence: float = 0.95) -> float:
+    """Historical expected shortfall / CVaR as a positive loss magnitude."""
+    if not (0.0 < confidence < 1.0):
+        raise RiskError("confidence must be in (0, 1)")
+    rets = _as_1d(returns, "returns")
+    if rets.size == 0:
+        return 0.0
+    tail = rets[rets <= np.quantile(rets, 1.0 - confidence)]
+    return float(-np.mean(tail)) if tail.size else 0.0
+
+
+# Common aliases used by risk APIs and documentation.
+value_at_risk = var_historical
+cvar_historical = expected_shortfall
+conditional_value_at_risk = expected_shortfall
+cvar = expected_shortfall
+historical_var = var_historical
+historical_expected_shortfall = expected_shortfall
+
+
+@dataclass(frozen=True)
+class LimitResult:
+    """Result of an exposure-limit check.
+
+    ``ok`` is true when no constraint is violated. ``violations`` is a tuple of
+    dictionaries with a stable ``constraint`` key and the measured value.
+    """
+
+    ok: bool
+    weights: np.ndarray
+    gross: float
+    net: float
+    max_weight: float
+    violations: tuple[dict[str, Any], ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "weights": self.weights.tolist(),
+            "gross": self.gross,
+            "net": self.net,
+            "max_weight": self.max_weight,
+            "violations": list(self.violations),
+        }
+
+    def __getitem__(self, key: str) -> Any:
+        return getattr(self, key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return getattr(self, key, default)
+
+
+def check_exposure_limits(
+    weights: Any,
+    *,
+    max_weight: float = 1.0,
+    max_gross: float | None = None,
+    max_net: float | None = None,
+    allow_short: bool = False,
+) -> LimitResult:
+    arr = np.asarray(weights, dtype="float64").reshape(-1)
+    if arr.size == 0 or not np.all(np.isfinite(arr)):
+        raise RiskError("weights must be a finite, non-empty one-dimensional vector")
+    if max_weight <= 0:
+        raise RiskError("max_weight must be positive")
+    gross = float(np.sum(np.abs(arr)))
+    net = float(np.sum(arr))
+    violations: list[dict[str, Any]] = []
+    if np.any(arr > max_weight + 1e-12):
+        violations.append(
+            {"constraint": "max_weight", "limit": max_weight, "value": float(np.max(arr))}
+        )
+    if not allow_short and np.any(arr < -1e-12):
+        violations.append(
+            {"constraint": "allow_short", "limit": False, "value": float(np.min(arr))}
+        )
+    if max_gross is not None and gross > max_gross + 1e-12:
+        violations.append({"constraint": "max_gross", "limit": float(max_gross), "value": gross})
+    if max_net is not None and abs(net) > max_net + 1e-12:
+        violations.append({"constraint": "max_net", "limit": float(max_net), "value": net})
+    return LimitResult(
+        ok=not violations,
+        weights=arr.copy(),
+        gross=gross,
+        net=net,
+        max_weight=float(max_weight),
+        violations=tuple(violations),
+    )
+
+
+# Common singular names.
+check_limits = check_exposure_limits
+exposure_limit_check = check_exposure_limits
+
+
+def enforce_exposure_limits(
+    weights: Any,
+    *,
+    max_weight: float = 1.0,
+    max_gross: float | None = None,
+    allow_short: bool = False,
+    cash_buffer: float = 0.0,
+) -> np.ndarray:
+    """Clip weights to the constraints and renormalize long-only exposure.
+
+    The function is idempotent for already-valid weights. A negative or zero
+    gross value is rejected because it has no meaningful normalized target.
+    """
+    arr = np.asarray(weights, dtype="float64").reshape(-1)
+    if arr.size == 0 or not np.all(np.isfinite(arr)):
+        raise RiskError("weights must be a finite, non-empty one-dimensional vector")
+    if not allow_short:
+        arr = np.maximum(arr, 0.0)
+    arr = np.minimum(arr, max_weight)
+    gross = float(np.sum(np.abs(arr)))
+    if gross <= 0:
+        raise RiskError("weights have no gross exposure after clipping")
+    arr = arr / gross
+    if max_gross is not None:
+        if gross > max_gross + 1e-12:
+            # Scale down the entire portfolio, preserving relative weights and
+            # leaving the remainder in cash. This is an allocation, not a short.
+            arr = arr * max_gross
+    if cash_buffer:
+        arr = arr * max(0.0, 1.0 - float(cash_buffer))
+        total = float(np.sum(arr))
+        if total > 0:
+            arr = arr / total
+    return arr
+
+
+def correlation_matrix(returns: Any, *, periods_per_year: int = 252) -> pd.DataFrame:
+    frame = _as_returns_matrix(returns)
+    if frame.shape[1] < 2:
+        raise RiskError("at least two asset return columns are required")
+    corr = frame.corr()
+    return corr.fillna(0.0).astype(float)
+
+
+def _as_returns_matrix(values: Any) -> pd.DataFrame:
+    if isinstance(values, pd.DataFrame):
+        frame = values.astype(float)
+    else:
+        arr = np.asarray(values, dtype="float64")
+        if arr.ndim == 1:
+            arr = arr.reshape(-1, 1)
+        frame = pd.DataFrame(arr)
+    if frame.shape[1] < 1 or frame.shape[0] < 2:
+        raise RiskError("returns matrix must have at least two rows and one column")
+    if not np.all(np.isfinite(frame.to_numpy(dtype="float64"))):
+        raise RiskError("returns matrix contains non-finite values")
+    return frame
+
+
+@dataclass(frozen=True)
+class CorrelationStressResult:
+    baseline: pd.DataFrame
+    min_correlation: float
+    max_correlation: float
+    average_correlation: float
+    largest_eigenvalue: float
+    smallest_eigenvalue: float
+    scenarios: tuple[dict[str, Any], ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "min_correlation": self.min_correlation,
+            "max_correlation": self.max_correlation,
+            "average_correlation": self.average_correlation,
+            "largest_eigenvalue": self.largest_eigenvalue,
+            "smallest_eigenvalue": self.smallest_eigenvalue,
+            "scenarios": [dict(item) for item in self.scenarios],
+            "baseline": self.baseline.to_dict(),
+        }
+
+    def __getitem__(self, key: str) -> Any:
+        return getattr(self, key)
+
+
+def correlation_stress(returns: Any, *, scenarios: Mapping[str, float] | None = None) -> CorrelationStressResult:
+    """Stress a correlation matrix toward perfect correlation or independence.
+
+    Scenarios map a label to a target average pairwise correlation. The baseline
+    matrix is replaced by ``(1-rho) * baseline + rho * ones`` for each scenario,
+    which preserves the asset ordering and makes the extreme case explicit.
+    """
+    frame = _as_returns_matrix(returns)
+    baseline = frame.corr().fillna(0.0).astype(float)
+    eigenvalues = np.linalg.eigvalsh(baseline.to_numpy(dtype="float64"))
+    min_corr = float(np.min(np.where(~np.eye(baseline.shape[0], dtype=bool), baseline.to_numpy(), np.inf)))
+    max_corr = float(np.max(np.where(~np.eye(baseline.shape[0], dtype=bool), baseline.to_numpy(), -np.inf)))
+    average = float(np.mean(baseline.to_numpy()[~np.eye(baseline.shape[0], dtype=bool)]))
+    if scenarios is None:
+        scenarios = {
+            "diversification": 0.0,
+            "baseline": float(np.mean(baseline.to_numpy()[~np.eye(baseline.shape[0], dtype=bool)])),
+            "correlated": 0.75,
+            "perfect_correlation": 1.0,
+        }
+    result_scenarios: list[dict[str, Any]] = []
+    for label, target in scenarios.items():
+        rho = float(target)
+        if not (-1.0 <= rho <= 1.0):
+            raise RiskError("correlation scenarios must be in [-1, 1]")
+        stressed = (1.0 - rho) * baseline.to_numpy(dtype="float64") + rho * np.ones_like(
+            baseline.to_numpy(dtype="float64")
+        )
+        stressed = (stressed + stressed.T) / 2.0
+        # Force a valid correlation diagonal even for a single asset.
+        np.fill_diagonal(stressed, 1.0)
+        try:
+            eig = np.linalg.eigvalsh(stressed)
+            if float(np.min(eig)) <= 0:
+                # Project back to the nearest valid matrix via eigenvalue clipping.
+                eig_val, eig_vec = np.linalg.eigh(stressed)
+                eig_val = np.maximum(eig_val, 1e-10)
+                stressed = eig_vec @ np.diag(eig_val) @ eig_vec.T
+                stressed = (stressed + stressed.T) / 2.0
+                np.fill_diagonal(stressed, 1.0)
+        except np.linalg.LinAlgError:
+            stressed = np.full_like(baseline.to_numpy(dtype="float64"), rho)
+            np.fill_diagonal(stressed, 1.0)
+        result_scenarios.append(
+            {
+                "name": str(label),
+                "target_correlation": rho,
+                "average_correlation": float(np.mean(stressed[~np.eye(stressed.shape[0], dtype=bool)])),
+                "min_correlation": float(np.min(stressed[~np.eye(stressed.shape[0], dtype=bool)])),
+                "max_correlation": float(np.max(stressed[~np.eye(stressed.shape[0], dtype=bool)])),
+                "matrix": stressed.tolist(),
+            }
+        )
+    return CorrelationStressResult(
+        baseline=baseline,
+        min_correlation=min_corr,
+        max_correlation=max_corr,
+        average_correlation=average,
+        largest_eigenvalue=float(np.max(eigenvalues)),
+        smallest_eigenvalue=float(np.min(eigenvalues)),
+        scenarios=tuple(result_scenarios),
+    )
+
+
+def regime_stress(
+    returns: Any,
+    regimes: Any,
+    *,
+    confidence: float = 0.95,
+    periods_per_year: int = 252,
+) -> dict[str, Any]:
+    """Compute per-regime risk and return statistics.
+
+    ``regimes`` may be a pandas Series/array aligned with returns, a DataFrame
+    with one column, or a dictionary mapping labels to return vectors. The
+    result includes pooled and per-regime summaries and the worst regime.
+    """
+    rets = _as_returns_matrix(returns)
+    if rets.shape[1] != 1:
+        raise RiskError("regime_stress expects a single return column")
+    values = rets.iloc[:, 0].to_numpy(dtype="float64")
+    if isinstance(regimes, pd.DataFrame):
+        if regimes.shape[1] != 1:
+            raise RiskError("regimes DataFrame must have one column")
+        labels = regimes.iloc[:, 0].astype(str).to_numpy()
+    elif isinstance(regimes, Mapping):
+        labels = np.full(values.size, "", dtype=object)
+        for label, vector in regimes.items():
+            vector_arr = np.asarray(vector)
+            if vector_arr.dtype == bool and vector_arr.size == values.size:
+                labels[vector_arr] = str(label)
+            elif vector_arr.size == 1:
+                labels[:] = str(label)
+            else:
+                raise RiskError("regime dictionary values must be boolean masks or length-1 labels")
+        labels[labels == ""] = "unassigned"
+    else:
+        labels = np.asarray(regimes)
+        if labels.size != values.size:
+            raise RiskError("regimes must align one-to-one with returns")
+        labels = labels.astype(str)
+    unique = sorted(set(str(label) for label in labels))
+    if not unique:
+        raise RiskError("regimes must not be empty")
+    rows: list[dict[str, Any]] = []
+    for label in unique:
+        mask = labels == label
+        segment = values[mask]
+        if segment.size < 2:
+            continue
+        rows.append(
+            {
+                "regime": label,
+                "n_observations": int(segment.size),
+                "mean_return": float(np.mean(segment)),
+                "annualized_return": annualized_return(segment, periods_per_year),
+                "annualized_volatility": annualized_volatility(segment, periods_per_year),
+                "sharpe": sharpe_ratio(segment, periods_per_year),
+                "sortino": sortino_ratio(segment, periods_per_year),
+                "max_drawdown": max_drawdown(segment, is_returns=True),
+                "var_95": var_historical(segment, confidence),
+                "expected_shortfall_95": expected_shortfall(segment, confidence),
+            }
+        )
+    if not rows:
+        raise RiskError("each regime must contain at least two observations")
+    worst = min(rows, key=lambda item: item["mean_return"])
+    return {
+        "n_observations": int(values.size),
+        "n_regimes": len(rows),
+        "pooled": risk_metrics(values, periods_per_year=periods_per_year, confidence=confidence).to_dict(),
+        "regimes": rows,
+        "worst_regime": worst["regime"],
+        "best_regime": max(rows, key=lambda item: item["mean_return"])["regime"],
+    }
+
+
+def stress_shock(returns: Any, shock: float) -> np.ndarray:
+    """Apply a constant multiplicative shock to each return."""
+    rets = _as_1d(returns, "returns")
+    return rets + float(shock)
+
+
+def scenario_stress(returns: Any, shocks: Mapping[str, float] | Sequence[float]) -> dict[str, Any]:
+    if isinstance(shocks, Mapping):
+        items = list(shocks.items())
+    else:
+        items = [(f"scenario_{index}", float(value)) for index, value in enumerate(shocks)]
+    base = _as_1d(returns, "returns")
+    result: dict[str, Any] = {"base": base.tolist()}
+    for name, shock in items:
+        shocked = base + float(shock)
+        result[str(name)] = {
+            "shock": float(shock),
+            "mean_return": float(np.mean(shocked)),
+            "volatility": float(np.std(shocked, ddof=1)) if shocked.size > 1 else 0.0,
+            "var_95": var_historical(shocked, 0.95),
+            "expected_shortfall_95": expected_shortfall(shocked, 0.95),
+            "max_drawdown": max_drawdown(shocked, is_returns=True),
+            "terminal_equity": float(np.prod(1.0 + shocked)),
+        }
+    return result
+
+
+def drawdown_stop(equity: Any, drawdown_stop_level: float, *, is_returns: bool | None = None) -> dict[str, Any]:
+    """Return whether an equity curve has breached a drawdown threshold."""
+    arr = _as_1d(equity, "equity")
+    if is_returns is True:
+        path = np.concatenate(([1.0], np.cumprod(1.0 + arr)))
+    else:
+        path = arr
+    if np.any(path <= 0):
+        return {"breached": True, "max_drawdown": 1.0, "peak": 0.0, "trough": 0.0}
+    peak = float(np.max(path))
+    drawdown = 1.0 - float(np.min(path) / peak)
+    return {
+        "breached": drawdown >= float(drawdown_stop_level),
+        "max_drawdown": drawdown,
+        "peak": peak,
+        "trough": float(np.min(path)),
+        "drawdown_stop_level": float(drawdown_stop_level),
+    }
+
+
+def _as_returns_matrix(returns: Any) -> pd.DataFrame:
+    if isinstance(returns, pd.DataFrame):
+        frame = returns.astype(float)
+    else:
+        arr = np.asarray(returns, dtype="float64")
+        if arr.ndim == 1:
+            arr = arr.reshape(-1, 1)
+        frame = pd.DataFrame(arr)
+    if frame.shape[1] < 1 or frame.shape[0] < 2:
+        raise RiskError("returns matrix must have at least two rows and one column")
+    if not np.all(np.isfinite(frame.to_numpy(dtype="float64"))):
+        raise RiskError("returns matrix contains non-finite values")
+    return frame
+
+
+__all__ = [
+    "CorrelationStressResult",
+    "LimitResult",
+    "RiskError",
+    "RiskMetrics",
+    "annualized_return",
+    "annualized_volatility",
+    "calmar_ratio",
+    "check_exposure_limits",
+    "check_limits",
+    "cvar",
+    "cvar_historical",
+    "conditional_value_at_risk",
+    "correlation_matrix",
+    "correlation_stress",
+    "drawdown_duration",
+    "drawdown_series",
+    "drawdown_stop",
+    "enforce_exposure_limits",
+    "exposure_limit_check",
+    "expected_shortfall",
+    "historical_expected_shortfall",
+    "historical_var",
+    "limit_check",
+    "max_drawdown",
+    "recovery_factor",
+    "regime_stress",
+    "risk_metrics",
+    "risk_report",
+    "scenario_stress",
+    "sharpe_ratio",
+    "sortino_ratio",
+    "stress_shock",
+    "value_at_risk",
+    "var_historical",
+]
