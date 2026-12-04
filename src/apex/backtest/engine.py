@@ -324,7 +324,10 @@ class _ExecutionBook:
     def _close(self, symbol: str, price: float, timestamp: int, equity: float) -> float:
         position = self.positions.pop(symbol)
         qty = position.qty
-        side = 1 if qty > 0 else -1
+        # The exit trade is the opposite of the opening position side.  Using
+        # the position side here misprices the exit execution price and fee
+        # for both long and short closes.
+        side = -1 if qty > 0 else 1
         _, fee, _, total_cost = _cost_components(
             self.cost_model,
             price=price,
