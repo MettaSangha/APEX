@@ -238,12 +238,14 @@ def multiple_testing(
     names = list(fold_sharpes)
     raw: list[float] = []
     valid_names: list[str] = []
+    not_evaluated: list[str] = []
     for name in names:
         values = np.asarray(list(fold_sharpes.get(name, [])), dtype=float)
         values = values[np.isfinite(values)]
         if values.size < min_folds or np.std(values, ddof=1) <= 0:
             raw.append(1.0)
             valid_names.append(name)
+            not_evaluated.append(name)
             continue
         standard_error = float(np.std(values, ddof=1) / math.sqrt(values.size))
         statistic = float(np.mean(values)) / standard_error if standard_error > 0 else 0.0
@@ -263,8 +265,9 @@ def multiple_testing(
         "holm_p": {name: float(p) for name, p in zip(valid_names, holm)},
         "bh_q": {name: float(p) for name, p in zip(valid_names, bh)},
         "rejected_holm_bh": rejected,
+        "not_evaluated": not_evaluated,
         "n_tests": float(len(valid_names)),
-        "evaluated": True,
+        "evaluated": not not_evaluated,
     }
 
 

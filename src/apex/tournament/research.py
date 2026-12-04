@@ -128,7 +128,7 @@ def volatility_target(
             weights[symbol] = 0.0
             continue
         returns = close.pct_change(fill_method=None).dropna()
-        volatility = float(returns.tail(lookback).std(ddof=1) * math.sqrt(365))
+        volatility = float(returns.tail(lookback).std(ddof=1) * math.sqrt(PERIODS_PER_YEAR))
         if not math.isfinite(volatility) or volatility <= 0:
             weights[symbol] = 0.0
             continue
@@ -152,7 +152,7 @@ def regime_trend(
         fast_ma = float(close.iloc[-fast:].mean())
         slow_ma = float(close.iloc[-slow:].mean())
         returns = close.pct_change(fill_method=None).dropna()
-        volatility = float(returns.tail(20).std(ddof=1) * math.sqrt(365))
+        volatility = float(returns.tail(20).std(ddof=1) * math.sqrt(PERIODS_PER_YEAR))
         if not all(math.isfinite(value) for value in (fast_ma, slow_ma, volatility)):
             weights[symbol] = 0.0
             continue

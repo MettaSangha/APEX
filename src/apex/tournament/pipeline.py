@@ -127,6 +127,14 @@ def _cycle_id(config: Mapping[str, Any]) -> str:
         "bootstrap_block": config["bootstrap_block"],
         "min_fold_sharpe": config["min_fold_sharpe"],
         "max_parameter_sensitivity": config["max_parameter_sensitivity"],
+        "min_folds": config.get("min_folds"),
+        "cost_stress_multiplier": config.get("cost_stress_multiplier"),
+        "min_validation_dsr": config.get("min_validation_dsr"),
+        "max_pbo": config.get("max_pbo"),
+        "max_drawdown": config.get("max_drawdown"),
+        "max_cvar_95": config.get("max_cvar_95"),
+        "min_worst_bar": config.get("min_worst_bar"),
+        "min_stress_sharpe": config.get("min_stress_sharpe"),
         "fold_bounds": config.get("fold_bounds"),
         "data_path": config.get("data_path"),
     }
@@ -954,10 +962,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "n_tests": 0.0,
                 "evaluated": False,
             }
+        mt_evaluated = bool(mt.get("evaluated", True))
+        mt_not_evaluated = set(mt.get("not_evaluated", []))
         for candidate in candidates:
             candidate["multiple_testing"] = mt
-            candidate["statistical"]["multiple_testing_rejected"] = candidate["hypothesis_id"] in mt.get(
-                "rejected_holm_bh", []
+            candidate["statistical"]["multiple_testing_evaluated"] = mt_evaluated
+            candidate["statistical"]["multiple_testing_not_evaluated"] = candidate["hypothesis_id"] in mt_not_evaluated
+            candidate["statistical"]["multiple_testing_rejected"] = (
+                candidate["hypothesis_id"] in mt.get("rejected_holm_bh", [])
+                or not mt_evaluated
             )
             candidate["statistical"]["multiple_testing_n_tests"] = mt.get("n_tests")
             candidate["statistical"]["pass"] = bool(
@@ -978,6 +991,10 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                         label
                         for label, condition in (
                             ("statistical significance/DSR/PBO", candidate["statistical"]["pass"]),
+                            (
+                                "multiple testing not evaluable",
+                                bool(mt.get("evaluated", True)),
+                            ),
                             ("risk limits", candidate["risk"]["passed"]),
                             ("adversarial challenge", candidate["adversarial"]["survived"]),
                             ("DSR evaluated", bool(candidate["dsr"].get("evaluated"))),
