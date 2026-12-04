@@ -155,6 +155,42 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     return result if math.isfinite(result) else default
 
 
+def _pbo_status(folds: int, min_folds: int) -> dict[str, Any]:
+    """Return the explicit PBO eligibility status for a fold count.
+
+    PBO requires at least four folds. A cycle may also require a configured
+    ``min_folds`` that exceeds the actual fold geometry. Either condition
+    makes PBO not evaluable; the reason names every failed condition so a
+    low-fold cycle is not reported as a failed statistical test.
+    """
+    folds = int(folds)
+    min_folds = int(min_folds)
+    reasons: list[str] = []
+    if folds < 4:
+        reasons.append("fewer than 4 folds")
+    if folds < min_folds:
+        reasons.append(f"fewer than min_folds ({min_folds})")
+    warnings: list[str] = []
+    if folds < 4:
+        warnings.append(
+            "PBO is not evaluable with fewer than 4 folds; candidates cannot "
+            "pass the PBO gate."
+        )
+    if folds < min_folds:
+        warnings.append(
+            f"Configured min_folds ({min_folds}) exceeds the actual fold count ({folds})."
+        )
+    return {
+        "folds": folds,
+        "min_folds": min_folds,
+        "pbo_min_folds": 4,
+        "eligible": not reasons,
+        "status": "EVALUABLE" if not reasons else "NOT_EVALUABLE",
+        "reason": "; ".join(reasons) if reasons else None,
+        "warnings": warnings,
+    }
+
+
 def _summarize(
     returns: Iterable[float],
     *,
@@ -463,6 +499,9 @@ def _statistical_audit(
         "bootstrap_ci_high": _safe_float(bootstrap.get("ci_high")),
         "deflated_sharpe": _safe_float(dsr.get("dsr")),
         "pbo": _safe_float(pbo.get("pbo")),
+        "pbo_eligible": bool(pbo.get("pbo_eligible", pbo.get("evaluated", False))),
+        "pbo_evaluated": bool(pbo.get("evaluated", False)),
+        "pbo_reason": pbo.get("reason"),
         "multiple_testing_rejected": candidate_id in multiple_testing.get("rejected_holm_bh", []),
         "multiple_testing_n_tests": multiple_testing.get("n_tests"),
         "limits": {"min_validation_dsr": min_dsr, "max_pbo": max_pbo},
@@ -471,6 +510,8 @@ def _statistical_audit(
             and _safe_float(summary.get("total_return")) > 0
             and _safe_float(bootstrap.get("ci_low")) > 0
             and _safe_float(dsr.get("dsr")) >= min_dsr
+            and bool(pbo.get("evaluated", False))
+            and bool(pbo.get("pbo_eligible", pbo.get("evaluated", False)))
             and _safe_float(pbo.get("pbo")) <= max_pbo
         ),
     }
@@ -529,6 +570,13 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         data_audit = _data_audit(panel, folds, quality)
         manifest["folds"] = folds
         manifest["data_audit"] = data_audit
+        pbo_status = _pbo_status(len(folds), int(config["min_folds"]))
+        manifest["pbo_status"] = pbo_status
+        manifest["validation"] = {
+            "pbo": pbo_status,
+            "folds_requested": int(config["folds"]),
+            "folds_actual": len(folds),
+        }
         if not data_audit["passed"]:
             manifest["status"] = "FAILED"
             manifest["failure_reason"] = "data audit failed"
@@ -756,9 +804,22 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 skew=_safe_float(summary.get("skewness")),
                 kurtosis=_safe_float(summary.get("kurtosis")),
             )
-            pbo = stats_lib.probability_of_backtest_overfitting(
-                fold_sharpes_for_pbo, n_groups=4
+            pbo: dict[str, Any] = dict(
+                stats_lib.probability_of_backtest_overfitting(
+                    fold_sharpes_for_pbo, n_groups=4
+                )
             )
+            pbo.update(
+                {
+                    "folds": len(folds),
+                    "min_folds": int(config["min_folds"]),
+                    "pbo_min_folds": 4,
+                    "pbo_eligible": bool(pbo_status["eligible"]),
+                }
+            )
+            if not pbo_status["eligible"]:
+                pbo["evaluated"] = False
+                pbo["reason"] = pbo_status["reason"] or "PBO not evaluable"
 
             # Cost stress uses the same walk-forward selection, re-run at
             # doubled explicit costs for each selected fold.
@@ -977,30 +1038,38 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 candidate["statistical"]["pass"]
                 and not candidate["statistical"]["multiple_testing_rejected"]
             )
+            pbo_evaluable = bool(candidate["pbo"].get("evaluated", False))
+            pbo_reason = candidate["pbo"].get("reason") or "PBO not evaluable"
             validation = bool(
                 candidate["statistical"]["pass"]
+                and pbo_evaluable
                 and candidate["risk"]["passed"]
                 and candidate["adversarial"]["survived"]
                 and candidate["dsr"].get("evaluated", False)
             )
             if not validation:
+                reasons: list[str] = []
+                if not candidate["statistical"]["pass"]:
+                    reasons.append(
+                        "statistical significance/DSR/PBO"
+                        if pbo_evaluable
+                        else "statistical significance/DSR"
+                    )
+                if not pbo_evaluable:
+                    reasons.append(f"PBO not evaluable: {pbo_reason}")
+                reasons.extend(
+                    label
+                    for label, condition in (
+                        ("multiple testing not evaluable", bool(mt.get("evaluated", True))),
+                        ("risk limits", candidate["risk"]["passed"]),
+                        ("adversarial challenge", candidate["adversarial"]["survived"]),
+                        ("DSR evaluated", bool(candidate["dsr"].get("evaluated"))),
+                    )
+                    if not condition
+                )
                 candidate["lifecycle"] = "REJECTED"
                 candidate["rejection_reason"] = (
-                    "Independent validation failed: "
-                    + "; ".join(
-                        label
-                        for label, condition in (
-                            ("statistical significance/DSR/PBO", candidate["statistical"]["pass"]),
-                            (
-                                "multiple testing not evaluable",
-                                bool(mt.get("evaluated", True)),
-                            ),
-                            ("risk limits", candidate["risk"]["passed"]),
-                            ("adversarial challenge", candidate["adversarial"]["survived"]),
-                            ("DSR evaluated", bool(candidate["dsr"].get("evaluated"))),
-                        )
-                        if not condition
-                    )
+                    "Independent validation failed: " + "; ".join(reasons)
                 )
             elif config["allow_paper_trading"]:
                 candidate["lifecycle"] = "PAPER_TRADING"
@@ -1180,6 +1249,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             "experiment_name": config["experiment_name"],
             "panel_fingerprint": panel.provenance.get("fingerprint"),
             "data_audit_passed": data_audit["passed"],
+            "pbo_eligible": bool(pbo_status["eligible"]),
+            "pbo_status": pbo_status,
+            "validation": manifest["validation"],
             "candidates": [
                 {
                     "candidate_id": candidate["candidate_id"],
