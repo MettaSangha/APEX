@@ -1,0 +1,1647 @@
+{
+  "equal": true,
+  "normalised_differences": [],
+  "raw_differences": [
+    "baseline_fold_records[0]/run_id",
+    "baseline_fold_records[1]/run_id",
+    "baseline_fold_records[2]/run_id",
+    "baseline_fold_records[3]/run_id",
+    "baseline_fold_records[4]/run_id",
+    "baseline_fold_records[5]/run_id",
+    "candidates[0]/registry_run_id",
+    "candidates[1]/registry_run_id",
+    "candidates[2]/registry_run_id",
+    "candidates[3]/registry_run_id",
+    "candidates[4]/registry_run_id",
+    "candidates[5]/registry_run_id",
+    "completed_at",
+    "config/cycle_id",
+    "config/output_dir",
+    "config/registry_path",
+    "cycle_id",
+    "started_at"
+  ],
+  "raw_equal": false,
+  "run1": {
+    "baseline_fingerprint": "11de544955ee97d478f163608ac55769aa539f5046f1a87489f1a20aa4b51818",
+    "candidates": [
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -6.6481434950583544,
+          "parameter_sensitivity": 4.451513295424942,
+          "passed": false,
+          "stress_sharpe": 0.1330012606919502,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": 3.651690596852366,
+          "ci_low": -2.0259938875503227,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.716,
+          "sharpe": 0.8379944289426255
+        },
+        "candidate_id": "C-001",
+        "dsr": {
+          "dsr": 0.03505195839360903,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9649480416063909,
+          "sr_variance": 9.041588903837386e-05,
+          "z": -1.8112386562814853
+        },
+        "fold_sharpes": [
+          3.0548341274425668,
+          -1.6714067584555308,
+          5.1674178343225625,
+          0.8778410682868067,
+          4.83130112803083,
+          -6.6481434950583544
+        ],
+        "hypothesis_id": "H-ALPHA-001",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-001-01": 1,
+            "V-001-02": 0,
+            "V-001-03": 5,
+            "V-001-04": 0
+          },
+          "test_sharpe_max": 7.933536268861199,
+          "test_sharpe_mean": -0.31770842687457956,
+          "test_sharpe_min": -11.145302494627487,
+          "test_sharpe_std": 4.451513295424942,
+          "variant_count": 4
+        },
+        "pbo": {
+          "combinations": 0,
+          "evaluated": false,
+          "pbo": 1.0,
+          "reason": "fewer than 3 strategies"
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.019485654370340742,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.46715001227929276,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": 2.5486678354383008,
+          "stress_sharpe": 0.1330012606919502,
+          "worst_bar": -0.03778217283449392
+        },
+        "statistical": {
+          "bootstrap_ci_high": 3.651690596852366,
+          "bootstrap_ci_low": -2.0259938875503227,
+          "deflated_sharpe": 0.03505195839360903,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 1.0,
+          "sharpe": 0.8899680825603551,
+          "total_return": 0.20820048924292278
+        },
+        "stress": {
+          "max_drawdown": -0.4878187508717864,
+          "sharpe": 0.1330012606919502,
+          "summary": {
+            "annualized_volatility": 0.8436349679795426,
+            "bars": 4194.0,
+            "best_bar": 0.04058191189884508,
+            "cagr": -0.2161479777471813,
+            "cvar_95": -0.019589626903487315,
+            "kurtosis": 4.0722694380175035,
+            "max_drawdown": -0.4878187508717864,
+            "sharpe": 0.1330012606919502,
+            "skewness": 0.04024809672947901,
+            "total_return": -0.11005584254401579,
+            "worst_bar": -0.03778217283449381
+          },
+          "total_return": -0.11005584254401579,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.8423394415600227,
+          "bars": 4194.0,
+          "best_bar": 0.04058191189884508,
+          "cagr": 0.4844432241648502,
+          "cvar_95": -0.019485654370340742,
+          "kurtosis": 4.093328827615315,
+          "max_drawdown": -0.46715001227929276,
+          "sharpe": 0.8899680825603551,
+          "skewness": 0.0460463057491323,
+          "total_return": 0.20820048924292278,
+          "worst_bar": -0.03778217283449392
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -8.63480944924546,
+          "parameter_sensitivity": 5.26151131777796,
+          "passed": false,
+          "stress_sharpe": -6.965315853349982,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": -0.8321281657838221,
+          "ci_low": -6.116348375445063,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.004,
+          "sharpe": -3.467650903263373
+        },
+        "candidate_id": "C-002",
+        "dsr": {
+          "dsr": 4.5556586651295943e-07,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9999995444341335,
+          "sr_variance": 0.0013751343647424466,
+          "z": -4.909920823082126
+        },
+        "fold_sharpes": [
+          4.6229817843097765,
+          -4.314467288361886,
+          1.601726602644291,
+          -8.63480944924546,
+          -2.659438835208104,
+          -7.266869687299602
+        ],
+        "hypothesis_id": "H-ALPHA-002",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-002-01": 0,
+            "V-002-02": 0,
+            "V-002-03": 6
+          },
+          "test_sharpe_max": 4.6229817843097765,
+          "test_sharpe_mean": -6.83974274620254,
+          "test_sharpe_min": -14.948192333438348,
+          "test_sharpe_std": 5.26151131777796,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 0,
+          "evaluated": false,
+          "pbo": 1.0,
+          "reason": "fewer than 3 strategies"
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.005738041392137925,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.3937904904057937,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": -5.076443281537909,
+          "stress_sharpe": -6.965315853349982,
+          "worst_bar": -0.033868366421149876
+        },
+        "statistical": {
+          "bootstrap_ci_high": -0.8321281657838221,
+          "bootstrap_ci_low": -6.116348375445063,
+          "deflated_sharpe": 4.5556586651295943e-07,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 1.0,
+          "sharpe": -3.470760296411124,
+          "total_return": -0.32742616444285755
+        },
+        "stress": {
+          "max_drawdown": -0.5802821353650464,
+          "sharpe": -6.965315853349982,
+          "summary": {
+            "annualized_volatility": 0.2401384380301652,
+            "bars": 4194.0,
+            "best_bar": 0.023470927822361265,
+            "cagr": -0.8176381392121856,
+            "cvar_95": -0.007202164410631963,
+            "kurtosis": 51.64316468179894,
+            "max_drawdown": -0.5802821353650464,
+            "sharpe": -6.965315853349982,
+            "skewness": -2.4360133580425574,
+            "total_return": -0.5572490472157692,
+            "worst_bar": -0.03561146899037737
+          },
+          "total_return": -0.5572490472157692,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.2309842971009603,
+          "bars": 4194.0,
+          "best_bar": 0.024721122953744734,
+          "cagr": -0.5632823017110636,
+          "cvar_95": -0.005738041392137925,
+          "kurtosis": 54.0416742789793,
+          "max_drawdown": -0.3937904904057937,
+          "sharpe": -3.470760296411124,
+          "skewness": -1.3816694204403397,
+          "total_return": -0.32742616444285755,
+          "worst_bar": -0.033868366421149876
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -7.987430052863956,
+          "parameter_sensitivity": 3.7791082743365063,
+          "passed": false,
+          "stress_sharpe": -7.638934647954095,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": -0.15927527236634226,
+          "ci_low": -5.795325310144508,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.018,
+          "sharpe": -2.9348371694074658
+        },
+        "candidate_id": "C-003",
+        "dsr": {
+          "dsr": 3.4681434863391946e-06,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9999965318565137,
+          "sr_variance": 0.0010269378618607216,
+          "z": -4.495634274334099
+        },
+        "fold_sharpes": [
+          1.4188217892666568,
+          -5.451508303564147,
+          -3.482321948299331,
+          0.32777259520288815,
+          -3.124624088013205,
+          -7.987430052863956
+        ],
+        "hypothesis_id": "H-ALPHA-003",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-003-01": 0,
+            "V-003-02": 4,
+            "V-003-03": 2
+          },
+          "test_sharpe_max": 1.4188217892666568,
+          "test_sharpe_mean": -3.2841922737588907,
+          "test_sharpe_min": -11.714704955715627,
+          "test_sharpe_std": 3.7791082743365063,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 6,
+          "evaluated": true,
+          "pbo": 0.0
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.02027234001479947,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.8400589582255257,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": 2.0331737203586036,
+          "stress_sharpe": -7.638934647954095,
+          "worst_bar": -0.03994313025574259
+        },
+        "statistical": {
+          "bootstrap_ci_high": -0.15927527236634226,
+          "bootstrap_ci_low": -5.795325310144508,
+          "deflated_sharpe": 3.4681434863391946e-06,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 0.0,
+          "sharpe": -2.999329203321956,
+          "total_return": -0.755894521825411
+        },
+        "stress": {
+          "max_drawdown": -0.971275195311251,
+          "sharpe": -7.638934647954095,
+          "summary": {
+            "annualized_volatility": 0.8662051721961073,
+            "bars": 4194.0,
+            "best_bar": 0.03797758595881073,
+            "cagr": -0.999083515795254,
+            "cvar_95": -0.020930171771580935,
+            "kurtosis": 3.9186842367023402,
+            "max_drawdown": -0.971275195311251,
+            "sharpe": -7.638934647954095,
+            "skewness": 0.04997047961533888,
+            "total_return": -0.9648791257649405,
+            "worst_bar": -0.04168241037270337
+          },
+          "total_return": -0.9648791257649405,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.8588964464489582,
+          "bars": 4194.0,
+          "best_bar": 0.03928388703368113,
+          "cagr": -0.947418337012712,
+          "cvar_95": -0.02027234001479947,
+          "kurtosis": 3.9797839296365827,
+          "max_drawdown": -0.8400589582255257,
+          "sharpe": -2.999329203321956,
+          "skewness": 0.06493607791695652,
+          "total_return": -0.755894521825411,
+          "worst_bar": -0.03994313025574259
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -8.662572738743473,
+          "parameter_sensitivity": 3.3108675905771134,
+          "passed": false,
+          "stress_sharpe": -8.078598708515369,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": -0.5171499619979212,
+          "ci_low": -6.237723317702015,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.01,
+          "sharpe": -3.4091638463640583
+        },
+        "candidate_id": "C-004",
+        "dsr": {
+          "dsr": 8.84295638959258e-07,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9999991157043611,
+          "sr_variance": 0.00131945892686059,
+          "z": -4.778213963906463
+        },
+        "fold_sharpes": [
+          0.5593245221242451,
+          -8.662572738743473,
+          -0.7182554090114796,
+          -5.298777072327636,
+          0.5737360988379746,
+          -5.958375134354816
+        ],
+        "hypothesis_id": "H-ALPHA-004",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-004-01": 0,
+            "V-004-02": 0,
+            "V-004-03": 6
+          },
+          "test_sharpe_max": 0.5737360988379746,
+          "test_sharpe_mean": -4.003440327435699,
+          "test_sharpe_min": -8.662572738743473,
+          "test_sharpe_std": 3.3108675905771134,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 6,
+          "evaluated": true,
+          "pbo": 0.0
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.020319410223665183,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.8047205757072551,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": 2.651205322775204,
+          "stress_sharpe": -8.078598708515369,
+          "worst_bar": -0.0371172288863405
+        },
+        "statistical": {
+          "bootstrap_ci_high": -0.5171499619979212,
+          "bootstrap_ci_low": -6.237723317702015,
+          "deflated_sharpe": 8.84295638959258e-07,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 0.0,
+          "sharpe": -3.3997735511793676,
+          "total_return": -0.7592904295513502
+        },
+        "stress": {
+          "max_drawdown": -0.9617617925876294,
+          "sharpe": -8.078598708515369,
+          "summary": {
+            "annualized_volatility": 0.7966425286132902,
+            "bars": 4194.0,
+            "best_bar": 0.03592690564962431,
+            "cagr": -0.9988361333015324,
+            "cvar_95": -0.02112492233236449,
+            "kurtosis": 5.157295932688003,
+            "max_drawdown": -0.9617617925876294,
+            "sharpe": -8.078598708515369,
+            "skewness": -0.06465263904855487,
+            "total_return": -0.9606222465279941,
+            "worst_bar": -0.037117228886340614
+          },
+          "total_return": -0.9606222465279941,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.7843040320379807,
+          "bars": 4194.0,
+          "best_bar": 0.03592690564962431,
+          "cagr": -0.9489346483547794,
+          "cvar_95": -0.020319410223665183,
+          "kurtosis": 5.293492017532903,
+          "max_drawdown": -0.8047205757072551,
+          "sharpe": -3.3997735511793676,
+          "skewness": -0.02870559647897927,
+          "total_return": -0.7592904295513502,
+          "worst_bar": -0.0371172288863405
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -6.233444862413169,
+          "parameter_sensitivity": 5.567815762923279,
+          "passed": false,
+          "stress_sharpe": 2.242297124006564,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": 4.905671361020105,
+          "ci_low": -0.46595940478927256,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.94,
+          "sharpe": 2.3395146293013314
+        },
+        "candidate_id": "C-005",
+        "dsr": {
+          "dsr": 0.20775100371003358,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.7922489962899664,
+          "sr_variance": 0.0006203089588287528,
+          "z": -0.8142495453560812
+        },
+        "fold_sharpes": [
+          8.94681101359336,
+          -2.677831392948641,
+          3.705080842153721,
+          2.4653253303517095,
+          7.843634890333971,
+          -6.233444862413169
+        ],
+        "hypothesis_id": "H-ALPHA-005",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-005-01": 0,
+            "V-005-02": 0,
+            "V-005-03": 6
+          },
+          "test_sharpe_max": 8.94681101359336,
+          "test_sharpe_mean": 1.855841837258609,
+          "test_sharpe_min": -7.353712425427715,
+          "test_sharpe_std": 5.567815762923279,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 6,
+          "evaluated": true,
+          "pbo": 0.0
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.013006555007932661,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.3411317079775815,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": 4.187427932496943,
+          "stress_sharpe": 2.242297124006564,
+          "worst_bar": -0.02383240119112362
+        },
+        "statistical": {
+          "bootstrap_ci_high": 4.905671361020105,
+          "bootstrap_ci_low": -0.46595940478927256,
+          "deflated_sharpe": 0.20775100371003358,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 0.0,
+          "sharpe": 2.331074104214595,
+          "total_return": 0.8175028290958886
+        },
+        "stress": {
+          "max_drawdown": -0.34404881805081744,
+          "sharpe": 2.242297124006564,
+          "summary": {
+            "annualized_volatility": 0.6171943670889779,
+            "bars": 4194.0,
+            "best_bar": 0.022645993466863912,
+            "cagr": 2.2986159524446665,
+            "cvar_95": -0.013021891677780293,
+            "kurtosis": 2.9144130656990908,
+            "max_drawdown": -0.34404881805081744,
+            "sharpe": 2.242297124006564,
+            "skewness": 0.059812173505807295,
+            "total_return": 0.7707620392959049,
+            "worst_bar": -0.02383240119112362
+          },
+          "total_return": 0.7707620392959049,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.6169793776113934,
+          "bars": 4194.0,
+          "best_bar": 0.022645993466863912,
+          "cagr": 2.4830936339574086,
+          "cvar_95": -0.013006555007932661,
+          "kurtosis": 2.915631499572467,
+          "max_drawdown": -0.3411317079775815,
+          "sharpe": 2.331074104214595,
+          "skewness": 0.06009966146138614,
+          "total_return": 0.8175028290958886,
+          "worst_bar": -0.02383240119112362
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": 0.0,
+          "parameter_sensitivity": 0.0,
+          "passed": false,
+          "stress_sharpe": 0.0,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": 0.0,
+          "ci_low": 0.0,
+          "evaluated": false,
+          "n_boot": 0.0,
+          "p_positive": 0.0,
+          "sharpe": 0.0
+        },
+        "candidate_id": "C-006",
+        "dsr": {
+          "dsr": 0.007618402812614331,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9923815971873857,
+          "sr_variance": 1e-12,
+          "z": -2.4267010442847874
+        },
+        "fold_sharpes": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "hypothesis_id": "H-ALPHA-006",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-006-01": 6,
+            "V-006-02": 0,
+            "V-006-03": 0
+          },
+          "test_sharpe_max": 0.0,
+          "test_sharpe_mean": 0.0,
+          "test_sharpe_min": 0.0,
+          "test_sharpe_std": 0.0,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 6,
+          "evaluated": true,
+          "pbo": 0.0
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": 0.0,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": 0.0,
+          "passed": false,
+          "regime_evaluated": false,
+          "spread_sharpe": 0.0,
+          "stress_sharpe": 0.0,
+          "worst_bar": 0.0
+        },
+        "statistical": {
+          "bootstrap_ci_high": 0.0,
+          "bootstrap_ci_low": 0.0,
+          "deflated_sharpe": 0.007618402812614331,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 0.0,
+          "sharpe": 0.0,
+          "total_return": 0.0
+        },
+        "stress": {
+          "max_drawdown": 0.0,
+          "sharpe": 0.0,
+          "summary": {
+            "annualized_volatility": 0.0,
+            "bars": 4194.0,
+            "best_bar": 0.0,
+            "cagr": 0.0,
+            "cvar_95": 0.0,
+            "kurtosis": 0.0,
+            "max_drawdown": 0.0,
+            "sharpe": 0.0,
+            "skewness": 0.0,
+            "total_return": 0.0,
+            "worst_bar": 0.0
+          },
+          "total_return": 0.0,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.0,
+          "bars": 4194.0,
+          "best_bar": 0.0,
+          "cagr": 0.0,
+          "cvar_95": 0.0,
+          "kurtosis": 0.0,
+          "max_drawdown": 0.0,
+          "sharpe": 0.0,
+          "skewness": 0.0,
+          "total_return": 0.0,
+          "worst_bar": 0.0
+        }
+      }
+    ],
+    "coverage_rejections": {},
+    "data_audit_passed": true,
+    "fold_results": [
+      {
+        "baseline_test_sharpe": 8.99270766895851,
+        "fold_id": 1,
+        "selection": "V-001-01",
+        "test_sharpe": 3.0548341274425668,
+        "test_total_return": 0.1938627810876259,
+        "test_trades": 165,
+        "train_sharpe": 4.706765399151241
+      },
+      {
+        "baseline_test_sharpe": -2.6696281261238193,
+        "fold_id": 2,
+        "selection": "V-005-03",
+        "test_sharpe": -2.677831392948641,
+        "test_total_return": -0.13419065483267856,
+        "test_trades": 12,
+        "train_sharpe": 6.502759882760481
+      },
+      {
+        "baseline_test_sharpe": 3.7039366743867053,
+        "fold_id": 3,
+        "selection": "V-005-03",
+        "test_sharpe": 3.705080842153721,
+        "test_total_return": 0.18301600823942366,
+        "test_trades": 30,
+        "train_sharpe": 2.95398068111922
+      },
+      {
+        "baseline_test_sharpe": 2.4601981625445513,
+        "fold_id": 4,
+        "selection": "V-001-03",
+        "test_sharpe": 0.8778410682868067,
+        "test_total_return": 0.03122110819107471,
+        "test_trades": 53,
+        "train_sharpe": 3.0651120157631144
+      },
+      {
+        "baseline_test_sharpe": 7.854691999477987,
+        "fold_id": 5,
+        "selection": "V-005-03",
+        "test_sharpe": 7.843634890333971,
+        "test_total_return": 0.4493387597291425,
+        "test_trades": 12,
+        "train_sharpe": 3.1766266274376003
+      },
+      {
+        "baseline_test_sharpe": -6.198371425359559,
+        "fold_id": 6,
+        "selection": "V-005-03",
+        "test_sharpe": -6.233444862413169,
+        "test_total_return": -0.27899870150804806,
+        "test_trades": 45,
+        "train_sharpe": 3.9893337637880872
+      }
+    ],
+    "status": "COMPLETED"
+  },
+  "run2": {
+    "baseline_fingerprint": "11de544955ee97d478f163608ac55769aa539f5046f1a87489f1a20aa4b51818",
+    "candidates": [
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -6.6481434950583544,
+          "parameter_sensitivity": 4.451513295424942,
+          "passed": false,
+          "stress_sharpe": 0.1330012606919502,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": 3.651690596852366,
+          "ci_low": -2.0259938875503227,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.716,
+          "sharpe": 0.8379944289426255
+        },
+        "candidate_id": "C-001",
+        "dsr": {
+          "dsr": 0.03505195839360903,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9649480416063909,
+          "sr_variance": 9.041588903837386e-05,
+          "z": -1.8112386562814853
+        },
+        "fold_sharpes": [
+          3.0548341274425668,
+          -1.6714067584555308,
+          5.1674178343225625,
+          0.8778410682868067,
+          4.83130112803083,
+          -6.6481434950583544
+        ],
+        "hypothesis_id": "H-ALPHA-001",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-001-01": 1,
+            "V-001-02": 0,
+            "V-001-03": 5,
+            "V-001-04": 0
+          },
+          "test_sharpe_max": 7.933536268861199,
+          "test_sharpe_mean": -0.31770842687457956,
+          "test_sharpe_min": -11.145302494627487,
+          "test_sharpe_std": 4.451513295424942,
+          "variant_count": 4
+        },
+        "pbo": {
+          "combinations": 0,
+          "evaluated": false,
+          "pbo": 1.0,
+          "reason": "fewer than 3 strategies"
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.019485654370340742,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.46715001227929276,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": 2.5486678354383008,
+          "stress_sharpe": 0.1330012606919502,
+          "worst_bar": -0.03778217283449392
+        },
+        "statistical": {
+          "bootstrap_ci_high": 3.651690596852366,
+          "bootstrap_ci_low": -2.0259938875503227,
+          "deflated_sharpe": 0.03505195839360903,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 1.0,
+          "sharpe": 0.8899680825603551,
+          "total_return": 0.20820048924292278
+        },
+        "stress": {
+          "max_drawdown": -0.4878187508717864,
+          "sharpe": 0.1330012606919502,
+          "summary": {
+            "annualized_volatility": 0.8436349679795426,
+            "bars": 4194.0,
+            "best_bar": 0.04058191189884508,
+            "cagr": -0.2161479777471813,
+            "cvar_95": -0.019589626903487315,
+            "kurtosis": 4.0722694380175035,
+            "max_drawdown": -0.4878187508717864,
+            "sharpe": 0.1330012606919502,
+            "skewness": 0.04024809672947901,
+            "total_return": -0.11005584254401579,
+            "worst_bar": -0.03778217283449381
+          },
+          "total_return": -0.11005584254401579,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.8423394415600227,
+          "bars": 4194.0,
+          "best_bar": 0.04058191189884508,
+          "cagr": 0.4844432241648502,
+          "cvar_95": -0.019485654370340742,
+          "kurtosis": 4.093328827615315,
+          "max_drawdown": -0.46715001227929276,
+          "sharpe": 0.8899680825603551,
+          "skewness": 0.0460463057491323,
+          "total_return": 0.20820048924292278,
+          "worst_bar": -0.03778217283449392
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -8.63480944924546,
+          "parameter_sensitivity": 5.26151131777796,
+          "passed": false,
+          "stress_sharpe": -6.965315853349982,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": -0.8321281657838221,
+          "ci_low": -6.116348375445063,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.004,
+          "sharpe": -3.467650903263373
+        },
+        "candidate_id": "C-002",
+        "dsr": {
+          "dsr": 4.5556586651295943e-07,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9999995444341335,
+          "sr_variance": 0.0013751343647424466,
+          "z": -4.909920823082126
+        },
+        "fold_sharpes": [
+          4.6229817843097765,
+          -4.314467288361886,
+          1.601726602644291,
+          -8.63480944924546,
+          -2.659438835208104,
+          -7.266869687299602
+        ],
+        "hypothesis_id": "H-ALPHA-002",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-002-01": 0,
+            "V-002-02": 0,
+            "V-002-03": 6
+          },
+          "test_sharpe_max": 4.6229817843097765,
+          "test_sharpe_mean": -6.83974274620254,
+          "test_sharpe_min": -14.948192333438348,
+          "test_sharpe_std": 5.26151131777796,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 0,
+          "evaluated": false,
+          "pbo": 1.0,
+          "reason": "fewer than 3 strategies"
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.005738041392137925,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.3937904904057937,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": -5.076443281537909,
+          "stress_sharpe": -6.965315853349982,
+          "worst_bar": -0.033868366421149876
+        },
+        "statistical": {
+          "bootstrap_ci_high": -0.8321281657838221,
+          "bootstrap_ci_low": -6.116348375445063,
+          "deflated_sharpe": 4.5556586651295943e-07,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 1.0,
+          "sharpe": -3.470760296411124,
+          "total_return": -0.32742616444285755
+        },
+        "stress": {
+          "max_drawdown": -0.5802821353650464,
+          "sharpe": -6.965315853349982,
+          "summary": {
+            "annualized_volatility": 0.2401384380301652,
+            "bars": 4194.0,
+            "best_bar": 0.023470927822361265,
+            "cagr": -0.8176381392121856,
+            "cvar_95": -0.007202164410631963,
+            "kurtosis": 51.64316468179894,
+            "max_drawdown": -0.5802821353650464,
+            "sharpe": -6.965315853349982,
+            "skewness": -2.4360133580425574,
+            "total_return": -0.5572490472157692,
+            "worst_bar": -0.03561146899037737
+          },
+          "total_return": -0.5572490472157692,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.2309842971009603,
+          "bars": 4194.0,
+          "best_bar": 0.024721122953744734,
+          "cagr": -0.5632823017110636,
+          "cvar_95": -0.005738041392137925,
+          "kurtosis": 54.0416742789793,
+          "max_drawdown": -0.3937904904057937,
+          "sharpe": -3.470760296411124,
+          "skewness": -1.3816694204403397,
+          "total_return": -0.32742616444285755,
+          "worst_bar": -0.033868366421149876
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -7.987430052863956,
+          "parameter_sensitivity": 3.7791082743365063,
+          "passed": false,
+          "stress_sharpe": -7.638934647954095,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": -0.15927527236634226,
+          "ci_low": -5.795325310144508,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.018,
+          "sharpe": -2.9348371694074658
+        },
+        "candidate_id": "C-003",
+        "dsr": {
+          "dsr": 3.4681434863391946e-06,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9999965318565137,
+          "sr_variance": 0.0010269378618607216,
+          "z": -4.495634274334099
+        },
+        "fold_sharpes": [
+          1.4188217892666568,
+          -5.451508303564147,
+          -3.482321948299331,
+          0.32777259520288815,
+          -3.124624088013205,
+          -7.987430052863956
+        ],
+        "hypothesis_id": "H-ALPHA-003",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-003-01": 0,
+            "V-003-02": 4,
+            "V-003-03": 2
+          },
+          "test_sharpe_max": 1.4188217892666568,
+          "test_sharpe_mean": -3.2841922737588907,
+          "test_sharpe_min": -11.714704955715627,
+          "test_sharpe_std": 3.7791082743365063,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 6,
+          "evaluated": true,
+          "pbo": 0.0
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.02027234001479947,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.8400589582255257,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": 2.0331737203586036,
+          "stress_sharpe": -7.638934647954095,
+          "worst_bar": -0.03994313025574259
+        },
+        "statistical": {
+          "bootstrap_ci_high": -0.15927527236634226,
+          "bootstrap_ci_low": -5.795325310144508,
+          "deflated_sharpe": 3.4681434863391946e-06,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 0.0,
+          "sharpe": -2.999329203321956,
+          "total_return": -0.755894521825411
+        },
+        "stress": {
+          "max_drawdown": -0.971275195311251,
+          "sharpe": -7.638934647954095,
+          "summary": {
+            "annualized_volatility": 0.8662051721961073,
+            "bars": 4194.0,
+            "best_bar": 0.03797758595881073,
+            "cagr": -0.999083515795254,
+            "cvar_95": -0.020930171771580935,
+            "kurtosis": 3.9186842367023402,
+            "max_drawdown": -0.971275195311251,
+            "sharpe": -7.638934647954095,
+            "skewness": 0.04997047961533888,
+            "total_return": -0.9648791257649405,
+            "worst_bar": -0.04168241037270337
+          },
+          "total_return": -0.9648791257649405,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.8588964464489582,
+          "bars": 4194.0,
+          "best_bar": 0.03928388703368113,
+          "cagr": -0.947418337012712,
+          "cvar_95": -0.02027234001479947,
+          "kurtosis": 3.9797839296365827,
+          "max_drawdown": -0.8400589582255257,
+          "sharpe": -2.999329203321956,
+          "skewness": 0.06493607791695652,
+          "total_return": -0.755894521825411,
+          "worst_bar": -0.03994313025574259
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -8.662572738743473,
+          "parameter_sensitivity": 3.3108675905771134,
+          "passed": false,
+          "stress_sharpe": -8.078598708515369,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": -0.5171499619979212,
+          "ci_low": -6.237723317702015,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.01,
+          "sharpe": -3.4091638463640583
+        },
+        "candidate_id": "C-004",
+        "dsr": {
+          "dsr": 8.84295638959258e-07,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9999991157043611,
+          "sr_variance": 0.00131945892686059,
+          "z": -4.778213963906463
+        },
+        "fold_sharpes": [
+          0.5593245221242451,
+          -8.662572738743473,
+          -0.7182554090114796,
+          -5.298777072327636,
+          0.5737360988379746,
+          -5.958375134354816
+        ],
+        "hypothesis_id": "H-ALPHA-004",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-004-01": 0,
+            "V-004-02": 0,
+            "V-004-03": 6
+          },
+          "test_sharpe_max": 0.5737360988379746,
+          "test_sharpe_mean": -4.003440327435699,
+          "test_sharpe_min": -8.662572738743473,
+          "test_sharpe_std": 3.3108675905771134,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 6,
+          "evaluated": true,
+          "pbo": 0.0
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.020319410223665183,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.8047205757072551,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": 2.651205322775204,
+          "stress_sharpe": -8.078598708515369,
+          "worst_bar": -0.0371172288863405
+        },
+        "statistical": {
+          "bootstrap_ci_high": -0.5171499619979212,
+          "bootstrap_ci_low": -6.237723317702015,
+          "deflated_sharpe": 8.84295638959258e-07,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 0.0,
+          "sharpe": -3.3997735511793676,
+          "total_return": -0.7592904295513502
+        },
+        "stress": {
+          "max_drawdown": -0.9617617925876294,
+          "sharpe": -8.078598708515369,
+          "summary": {
+            "annualized_volatility": 0.7966425286132902,
+            "bars": 4194.0,
+            "best_bar": 0.03592690564962431,
+            "cagr": -0.9988361333015324,
+            "cvar_95": -0.02112492233236449,
+            "kurtosis": 5.157295932688003,
+            "max_drawdown": -0.9617617925876294,
+            "sharpe": -8.078598708515369,
+            "skewness": -0.06465263904855487,
+            "total_return": -0.9606222465279941,
+            "worst_bar": -0.037117228886340614
+          },
+          "total_return": -0.9606222465279941,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.7843040320379807,
+          "bars": 4194.0,
+          "best_bar": 0.03592690564962431,
+          "cagr": -0.9489346483547794,
+          "cvar_95": -0.020319410223665183,
+          "kurtosis": 5.293492017532903,
+          "max_drawdown": -0.8047205757072551,
+          "sharpe": -3.3997735511793676,
+          "skewness": -0.02870559647897927,
+          "total_return": -0.7592904295513502,
+          "worst_bar": -0.0371172288863405
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": -6.233444862413169,
+          "parameter_sensitivity": 5.567815762923279,
+          "passed": false,
+          "stress_sharpe": 2.242297124006564,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": 4.905671361020105,
+          "ci_low": -0.46595940478927256,
+          "evaluated": true,
+          "n_boot": 500.0,
+          "p_positive": 0.94,
+          "sharpe": 2.3395146293013314
+        },
+        "candidate_id": "C-005",
+        "dsr": {
+          "dsr": 0.20775100371003358,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.7922489962899664,
+          "sr_variance": 0.0006203089588287528,
+          "z": -0.8142495453560812
+        },
+        "fold_sharpes": [
+          8.94681101359336,
+          -2.677831392948641,
+          3.705080842153721,
+          2.4653253303517095,
+          7.843634890333971,
+          -6.233444862413169
+        ],
+        "hypothesis_id": "H-ALPHA-005",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-005-01": 0,
+            "V-005-02": 0,
+            "V-005-03": 6
+          },
+          "test_sharpe_max": 8.94681101359336,
+          "test_sharpe_mean": 1.855841837258609,
+          "test_sharpe_min": -7.353712425427715,
+          "test_sharpe_std": 5.567815762923279,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 6,
+          "evaluated": true,
+          "pbo": 0.0
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": -0.013006555007932661,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": -0.3411317079775815,
+          "passed": false,
+          "regime_evaluated": true,
+          "spread_sharpe": 4.187427932496943,
+          "stress_sharpe": 2.242297124006564,
+          "worst_bar": -0.02383240119112362
+        },
+        "statistical": {
+          "bootstrap_ci_high": 4.905671361020105,
+          "bootstrap_ci_low": -0.46595940478927256,
+          "deflated_sharpe": 0.20775100371003358,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 0.0,
+          "sharpe": 2.331074104214595,
+          "total_return": 0.8175028290958886
+        },
+        "stress": {
+          "max_drawdown": -0.34404881805081744,
+          "sharpe": 2.242297124006564,
+          "summary": {
+            "annualized_volatility": 0.6171943670889779,
+            "bars": 4194.0,
+            "best_bar": 0.022645993466863912,
+            "cagr": 2.2986159524446665,
+            "cvar_95": -0.013021891677780293,
+            "kurtosis": 2.9144130656990908,
+            "max_drawdown": -0.34404881805081744,
+            "sharpe": 2.242297124006564,
+            "skewness": 0.059812173505807295,
+            "total_return": 0.7707620392959049,
+            "worst_bar": -0.02383240119112362
+          },
+          "total_return": 0.7707620392959049,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.6169793776113934,
+          "bars": 4194.0,
+          "best_bar": 0.022645993466863912,
+          "cagr": 2.4830936339574086,
+          "cvar_95": -0.013006555007932661,
+          "kurtosis": 2.915631499572467,
+          "max_drawdown": -0.3411317079775815,
+          "sharpe": 2.331074104214595,
+          "skewness": 0.06009966146138614,
+          "total_return": 0.8175028290958886,
+          "worst_bar": -0.02383240119112362
+        }
+      },
+      {
+        "adversarial": {
+          "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
+          "limits": {
+            "max_parameter_sensitivity": 0.75,
+            "min_fold_sharpe": -0.5
+          },
+          "min_fold_sharpe": 0.0,
+          "parameter_sensitivity": 0.0,
+          "passed": false,
+          "stress_sharpe": 0.0,
+          "survived": false
+        },
+        "bootstrap": {
+          "block": 24.0,
+          "ci_high": 0.0,
+          "ci_low": 0.0,
+          "evaluated": false,
+          "n_boot": 0.0,
+          "p_positive": 0.0,
+          "sharpe": 0.0
+        },
+        "candidate_id": "C-006",
+        "dsr": {
+          "dsr": 0.007618402812614331,
+          "evaluated": true,
+          "n_observations": 4194.0,
+          "n_trials": 19.0,
+          "p_value": 0.9923815971873857,
+          "sr_variance": 1e-12,
+          "z": -2.4267010442847874
+        },
+        "fold_sharpes": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "hypothesis_id": "H-ALPHA-006",
+        "lifecycle": "REJECTED",
+        "parameter_sensitivity": {
+          "selection_frequency": {
+            "V-006-01": 6,
+            "V-006-02": 0,
+            "V-006-03": 0
+          },
+          "test_sharpe_max": 0.0,
+          "test_sharpe_mean": 0.0,
+          "test_sharpe_min": 0.0,
+          "test_sharpe_std": 0.0,
+          "variant_count": 3
+        },
+        "pbo": {
+          "combinations": 6,
+          "evaluated": true,
+          "pbo": 0.0
+        },
+        "rank": null,
+        "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; risk limits; adversarial challenge",
+        "risk": {
+          "cvar_95": 0.0,
+          "limits": {
+            "max_cvar_95": -0.05,
+            "max_drawdown": -0.2,
+            "min_stress_sharpe": 0.0,
+            "min_worst_bar": -0.25
+          },
+          "max_drawdown": 0.0,
+          "passed": false,
+          "regime_evaluated": false,
+          "spread_sharpe": 0.0,
+          "stress_sharpe": 0.0,
+          "worst_bar": 0.0
+        },
+        "statistical": {
+          "bootstrap_ci_high": 0.0,
+          "bootstrap_ci_low": 0.0,
+          "deflated_sharpe": 0.007618402812614331,
+          "limits": {
+            "max_pbo": 0.5,
+            "min_validation_dsr": 0.95
+          },
+          "multiple_testing_n_tests": 6.0,
+          "multiple_testing_rejected": false,
+          "pass": false,
+          "pbo": 0.0,
+          "sharpe": 0.0,
+          "total_return": 0.0
+        },
+        "stress": {
+          "max_drawdown": 0.0,
+          "sharpe": 0.0,
+          "summary": {
+            "annualized_volatility": 0.0,
+            "bars": 4194.0,
+            "best_bar": 0.0,
+            "cagr": 0.0,
+            "cvar_95": 0.0,
+            "kurtosis": 0.0,
+            "max_drawdown": 0.0,
+            "sharpe": 0.0,
+            "skewness": 0.0,
+            "total_return": 0.0,
+            "worst_bar": 0.0
+          },
+          "total_return": 0.0,
+          "valid": true
+        },
+        "summary": {
+          "annualized_volatility": 0.0,
+          "bars": 4194.0,
+          "best_bar": 0.0,
+          "cagr": 0.0,
+          "cvar_95": 0.0,
+          "kurtosis": 0.0,
+          "max_drawdown": 0.0,
+          "sharpe": 0.0,
+          "skewness": 0.0,
+          "total_return": 0.0,
+          "worst_bar": 0.0
+        }
+      }
+    ],
+    "coverage_rejections": {},
+    "data_audit_passed": true,
+    "fold_results": [
+      {
+        "baseline_test_sharpe": 8.99270766895851,
+        "fold_id": 1,
+        "selection": "V-001-01",
+        "test_sharpe": 3.0548341274425668,
+        "test_total_return": 0.1938627810876259,
+        "test_trades": 165,
+        "train_sharpe": 4.706765399151241
+      },
+      {
+        "baseline_test_sharpe": -2.6696281261238193,
+        "fold_id": 2,
+        "selection": "V-005-03",
+        "test_sharpe": -2.677831392948641,
+        "test_total_return": -0.13419065483267856,
+        "test_trades": 12,
+        "train_sharpe": 6.502759882760481
+      },
+      {
+        "baseline_test_sharpe": 3.7039366743867053,
+        "fold_id": 3,
+        "selection": "V-005-03",
+        "test_sharpe": 3.705080842153721,
+        "test_total_return": 0.18301600823942366,
+        "test_trades": 30,
+        "train_sharpe": 2.95398068111922
+      },
+      {
+        "baseline_test_sharpe": 2.4601981625445513,
+        "fold_id": 4,
+        "selection": "V-001-03",
+        "test_sharpe": 0.8778410682868067,
+        "test_total_return": 0.03122110819107471,
+        "test_trades": 53,
+        "train_sharpe": 3.0651120157631144
+      },
+      {
+        "baseline_test_sharpe": 7.854691999477987,
+        "fold_id": 5,
+        "selection": "V-005-03",
+        "test_sharpe": 7.843634890333971,
+        "test_total_return": 0.4493387597291425,
+        "test_trades": 12,
+        "train_sharpe": 3.1766266274376003
+      },
+      {
+        "baseline_test_sharpe": -6.198371425359559,
+        "fold_id": 6,
+        "selection": "V-005-03",
+        "test_sharpe": -6.233444862413169,
+        "test_total_return": -0.27899870150804806,
+        "test_trades": 45,
+        "train_sharpe": 3.9893337637880872
+      }
+    ],
+    "status": "COMPLETED"
+  }
+}
