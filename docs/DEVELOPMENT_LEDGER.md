@@ -111,7 +111,7 @@ Verified:
 - Full default suite green on the committed implementation.
 - Adversarial gateway/client tests pass.
 - Complete diff reviewed; no whitespace errors.
-- Implementation commits created on the feature branch; push and remote SHA verification pending at ledger time.
+- Implementation commits created and pushed; remote SHA verified below.
 
 Not done / remaining:
 
@@ -120,3 +120,11 @@ Not done / remaining:
 - Large-payload/load testing and formal concurrency/thread-safety hardening are not completed.
 - Remote-error classification and gateway metrics/alerting are basic; production monitoring is a follow-up.
 - No live trading, order execution, credentials, or private endpoints were added or enabled.
+
+## Push verification
+
+- `git push -u origin security/process-isolated-exchange` succeeded.
+- Local HEAD at the ledger commit: `18e6b995d8a36e15c77ecb434a1b330e58acc912`.
+- Remote `refs/heads/security/process-isolated-exchange` at that push: `18e6b995d8a36e15c77ecb434a1b330e58acc912`.
+- This docs-only update records the verification; the implementation commits remain `3e247d0f3ae66ba4fa494f1e6be8c54174750b1b` and `bdc4ee0cd3d9c77fd891332bef13fb54a946dd00`.
+- No pull request was opened or merged; no live trading, credentials, private endpoints, or order submission were enabled.
