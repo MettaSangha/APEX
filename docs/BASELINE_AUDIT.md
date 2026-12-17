@@ -88,6 +88,8 @@ The baseline audit prerequisite was therefore satisfied before the first commit,
 - The pytest conftest blocks socket connections for non-integration tests, so the baseline cannot silently require a network.
 - The Binance.US data adapter is a scaffold: it constructs a `ccxt.binanceus` spot exchange and exposes only the allowed public methods, but it is not yet wired into research, backtest, or paper execution.
 
+> Change after this baseline: the in-process `PublicExchangeView`/`enforce_public_only` helpers were removed because they retained the raw exchange and allowed recovery through attributes/introspection. The production data path now uses a process-isolated gateway child that owns the exchange and exposes a strict JSON-RPC allowlist. See `docs/DEVELOPMENT_LEDGER.md`.
+
 ## 5. Cross-workspace facts (read-only; no writes made)
 
 - `C:\Users\metta\Desktop\PIOS`: git repo, branch `main`, 287 tracked files (252 `.py`), 2 commits; HEAD ≈ 2026-11-29. Three pre-existing local CRLF-only edits remain in `99_SYSTEM/integrity_reports/integrity_2026-12-02.md`; they were not touched and must not be committed here.
