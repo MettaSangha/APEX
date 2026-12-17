@@ -13,6 +13,7 @@ Implementation commits:
 
 - `3e247d0f3ae66ba4fa494f1e6be8c54174750b1b` — `feat(data): add process-isolated exchange gateway and client`
 - `bdc4ee0cd3d9c77fd891332bef13fb54a946dd00` — `fix(safety): remove leaky in-process public exchange view`
+- `7f81d235a583b28adb82d747435512d79eb11e40` — `fix(gateway): reject credential-like exchange options`
 
 This ledger is a separate documentation commit on the same branch.
 
@@ -82,7 +83,7 @@ The client starts the child on construction, sends `hello`, and validates the re
 Final full default suite on the committed implementation (before this ledger commit):
 
 ```text
-211 passed, 2 skipped in 107.11s
+212 passed, 2 skipped in 102.37s
 exit code: 0
 ```
 
@@ -91,7 +92,7 @@ The two skipped tests are live Binance.US network integration tests (`APEX_ALLOW
 Targeted coverage:
 
 - `tests/test_data.py` — gateway-backed normalization, invalid OHLC, duplicate timestamps, transient retry, permanent-error no-retry, pagination/conflict detection, invalid ranges/bad symbols, empty schema, private-method blocking, process-handle residual, close/respawn, default child hello, store behavior.
-- `tests/test_gateway_child.py` — child hello/fetch/ticker, unauthorized `create_order`/`fetch_balance`, invalid params, extra request fields, missing id/method, boolean id, malformed JSON/duplicate keys/NaN/Infinity, oversized request termination.
+- `tests/test_gateway_child.py` — child hello/fetch/ticker, unauthorized `create_order`/`fetch_balance`, invalid params, extra request fields, missing id/method, boolean id, malformed JSON/duplicate keys/NaN/Infinity, oversized request termination, credential-like `build_exchange` options rejection.
 - `tests/test_gateway_client.py` — malformed/duplicate/NaN/unknown-id/oversized responses, boolean response id, unserializable params, hung-child timeout/termination, child exit failure, idempotent close, non-public hello rejection, pickle fail-closed, malformed/timeout client fail-closed.
 - `tests/test_safety.py` — asserts the leaky `PublicExchangeView`/`enforce_public_only` API is absent; credential/config safety tests remain.
 
@@ -124,7 +125,7 @@ Not done / remaining:
 ## Push verification
 
 - `git push -u origin security/process-isolated-exchange` succeeded.
-- Local HEAD at the ledger commit: `18e6b995d8a36e15c77ecb434a1b330e58acc912`.
-- Remote `refs/heads/security/process-isolated-exchange` at that push: `18e6b995d8a36e15c77ecb434a1b330e58acc912`.
-- This docs-only update records the verification; the implementation commits remain `3e247d0f3ae66ba4fa494f1e6be8c54174750b1b` and `bdc4ee0cd3d9c77fd891332bef13fb54a946dd00`.
+- The earlier ledger commit `18e6b995d8a36e15c77ecb434a1b330e58acc912` was verified at remote head `18e6b995d8a36e15c77ecb434a1b330e58acc912`.
+- Implementation hardening commit `7f81d235a583b28adb82d747435512d79eb11e40` is the latest implementation commit.
+- This ledger and the push-verification update are docs-only commits after the hardening commit; the branch was pushed and `git ls-remote` was used to verify the remote head.
 - No pull request was opened or merged; no live trading, credentials, private endpoints, or order submission were enabled.
