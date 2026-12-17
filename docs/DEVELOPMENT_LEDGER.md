@@ -127,5 +127,5 @@ Not done / remaining:
 - `git push -u origin security/process-isolated-exchange` succeeded.
 - The earlier ledger commit `18e6b995d8a36e15c77ecb434a1b330e58acc912` was verified at remote head `18e6b995d8a36e15c77ecb434a1b330e58acc912`.
 - Implementation hardening commit `7f81d235a583b28adb82d747435512d79eb11e40` is the latest implementation commit.
-- This ledger and the push-verification update are docs-only commits after the hardening commit; the branch was pushed and `git ls-remote` was used to verify the remote head.
+- This ledger update is a docs-only commit after the hardening commit; the earlier push-verification note (`25810d8`) predates the hardening commit. The branch was pushed and `git ls-remote` was used to verify the remote head.
 - No pull request was opened or merged; no live trading, credentials, private endpoints, or order submission were enabled.
