@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -101,4 +102,29 @@ def test_live_mode_is_rejected(tmp_path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(ConfigError):
+        load_config(path)
+
+
+_NON_BOOLEAN_VALUES = {
+    "public_only": "public_only = true",
+    "enable_rate_limit": "enable_rate_limit = true",
+    "live_enabled": "live_enabled = false",
+}
+
+
+@pytest.mark.parametrize(
+    ("key", "replacement"),
+    [
+        ("public_only", 'public_only = "false"'),
+        ("enable_rate_limit", 'enable_rate_limit = "false"'),
+        ("live_enabled", "live_enabled = 0"),
+    ],
+)
+def test_non_boolean_flags_are_rejected(tmp_path, key: str, replacement: str) -> None:
+    source = Path(__file__).parents[1] / "config.example.toml"
+    text = source.read_text(encoding="utf-8")
+    path = tmp_path / f"{key}.toml"
+    path.write_text(text.replace(_NON_BOOLEAN_VALUES[key], replacement, 1), encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=key):
         load_config(path)
