@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from typing import Any, Mapping, Sequence
 
@@ -17,6 +18,9 @@ from .timeframes import SUPPORTED_TIMEFRAMES
 
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+_CREDENTIAL_KEY_RE = re.compile(
+    r"(api[_-]?key|secret|password|passwd|private[_-]?key|token)", re.IGNORECASE
+)
 
 ALLOWED_METHODS = frozenset(
     {
@@ -325,6 +329,10 @@ def build_exchange(enable_rate_limit: bool = True, options: Mapping[str, Any] | 
     """Build and validate a public Binance.US spot exchange."""
 
     import ccxt
+
+    for key in (options or {}):
+        if _CREDENTIAL_KEY_RE.search(str(key)):
+            raise RuntimeError("gateway options must not contain credentials")
 
     exchange = ccxt.binanceus(
         {

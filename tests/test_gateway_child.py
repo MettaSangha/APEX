@@ -99,6 +99,13 @@ def test_child_fetch_ticker(child_factory) -> None:
     assert response["result"] == {"symbol": "BTC/USD", "last": 100.0}
 
 
+def test_build_exchange_rejects_credential_options() -> None:
+    from apex.data.gateway import build_exchange
+
+    with pytest.raises(RuntimeError, match="credentials"):
+        build_exchange(options={"apiKey": "test-only-value"})
+
+
 def test_child_rejects_unauthorized_method(child_factory) -> None:
     child = child_factory()
     response = child.request({"id": 3, "method": "create_order", "params": {}})
