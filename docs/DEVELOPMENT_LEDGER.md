@@ -137,7 +137,7 @@ Not done / remaining:
 
 Full matrix, trusted-child/nonce-generation assessment, size-limit alignment, and residual risks: `docs/security/gateway-hardening.md`.
 
-- C1: explicit child env allowlist/rebuilt `PATH`; `test_child_environment_is_allowlisted`.
+- C1: explicit child env allowlist/rebuilt `PATH`; PYTHONPATH rebuilt from trusted roots (no verbatim inheritance; optional `trusted_pythonpath` for external/extension commands); tests `test_child_environment_is_allowlisted`, `test_child_does_not_inherit_untrusted_pythonpath`, `test_child_environment_trusted_pythonpath`; residual cwd/`-m` shadowing, editable/zip installs, SSL_CERT_FILE trust-store, and parent-env trust.
 - C2: Windows Job Object kill-on-job-close/`AssignProcessToJobObject`, POSIX process-group fallback; tree/abrupt tests.
 - C3/C7: client lifecycle state machine/single-flight/finalizer/close-fails-closed; concurrent/close/respawn tests.
 - C4: strict numerics/timestamps/rows, pagination gap/continuity/completeness, `on_gap` modes, grid alignment, typed trade/order-book schemas; 12 `test_data_integrity.py` tests + `test_data.py`.
@@ -148,3 +148,7 @@ Full matrix, trusted-child/nonce-generation assessment, size-limit alignment, an
 Verification: full suite twice after the final edits, exit 0 both times, 238 collected (2 skipped live-network, 236 passed); `test_lifecycle.py` 9 passed; `test_data.py` + `test_data_integrity.py` 39 passed; `py_compile` exit 0; no orphaned test/helper processes; clean Git status after committing. Code/test commits: `e8c598e` (data/gateway validation/lifecycle/circuit integration) and `9e6efb2` (gateway process safety/env/size/C6 regressions), local only. This ledger/docs commit is the documentation record; its SHA is the final HEAD.
 
 Residual: process isolation is not an OS sandbox; the child is trusted; nonce/generation protection is not implemented; breaker/spawn are process-local; custom size limits need a matching child; live network/large-payload/formal concurrency remain unverified. No live trading/orders/credentials/private endpoints.
+
+## PYTHONPATH isolation fix (2026-12-18)
+
+Clean full suite alone: exit 0 (238 collected, 2 skipped live-network, 236 passed). The two new regression tests fail pre-fix (untrusted `sitecustomize` marker written; `_child_environment()` TypeError) and pass post-fix. Independent review was interrupted after the regression check with no final verdict; the clean full suite is the parent's verification. Residual: the cwd/`-m` shadowing, editable/zip installs, SSL_CERT_FILE trust-store, and parent-env trust noted in the C1 row remain open; `-P`/cwd hardening is the next security follow-up.
