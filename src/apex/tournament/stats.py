@@ -12,7 +12,7 @@ from itertools import combinations
 from typing import Iterable, Mapping, Sequence
 
 import numpy as np
-from scipy.stats import norm
+from scipy.stats import norm, t as student_t
 
 
 def _as_float_array(values: Iterable[float] | np.ndarray) -> np.ndarray:
@@ -159,39 +159,98 @@ def deflated_sharpe_ratio(
     skew: float,
     kurtosis: float,
     sr_variance: float | None = None,
-) -> dict[str, float]:
-    """Bailey & Lopez de Prado Deflated Sharpe Ratio.
+) -> dict[str, float | bool | None]:
+    """Bailey & Lopez de Prado Deflated Sharpe Ratio (T9).
 
     ``observed_sharpe`` is per-bar.  ``kurtosis`` is raw (non-excess) fourth
     central moment.  ``n_trials`` must include every configuration that could
     have been selected; passing a smaller count is an anti-conservative error.
+
+    ``sr_variance`` is the variance of Sharpe estimates *across trials* —
+    the dispersion the selection actually searched over.  It is required:
+    without it the expected-maximum benchmark SR0 cannot be formed, and
+    fabricating it from the observed Sharpe (the previous ``SR**2``
+    fallback) produces a number with no statistical meaning.  Missing or
+    invalid cross-trial variance fails closed as unevaluable.
+
+        SR0 = sqrt(V) * [(1 - gamma) * Phi^-1(1 - 1/N)
+                         + gamma * Phi^-1(1 - 1/(N*e))]
+        z   = (SR - SR0) * sqrt(T - 1)
+              / sqrt(1 - skew*SR + (kurtosis - 1)/4 * SR^2)
+
+    with gamma the Euler-Mascheroni constant.  N=1 gives SR0=0 (DSR=PSR).
+    A non-positive variance term under the root is unevaluable, never
+    clamped into a passing z.  This is a screening statistic under iid and
+    independent-trials assumptions, not a probability of true edge.
     """
+    unevaluable: dict[str, float | bool | None] = {
+        "dsr": None,
+        "z": None,
+        "p_value": None,
+        "sr0": None,
+        "trial_sr_sd": None,
+        "sr_variance": None,
+        "n_trials": float(n_trials),
+        "n_observations": float(n_observations),
+        "evaluated": False,
+        "reason": None,
+    }
     if n_observations < 30 or n_trials < 1:
-        return {"dsr": 0.0, "z": -math.inf, "p_value": 1.0, "evaluated": False}
-    if sr_variance is None or not math.isfinite(float(sr_variance)) or sr_variance <= 0:
-        sr_variance = max(float(observed_sharpe) ** 2, 1e-12)
-    variance = max(float(sr_variance), 1e-12)
-    denominator = math.sqrt(
-        max(
-            1.0
-            - float(skew) * float(observed_sharpe)
-            + (float(kurtosis) - 1.0) / 4.0 * float(observed_sharpe) ** 2,
-            1e-12,
+        unevaluable["reason"] = "fewer than 30 observations or no trials"
+        return unevaluable
+    if not all(
+        math.isfinite(float(value))
+        for value in (observed_sharpe, skew, kurtosis)
+    ):
+        unevaluable["reason"] = "non-finite Sharpe/skew/kurtosis input"
+        return unevaluable
+    if sr_variance is not None and (
+        not math.isfinite(float(sr_variance)) or float(sr_variance) < 0
+    ):
+        unevaluable["reason"] = "invalid cross-trial Sharpe variance"
+        return unevaluable
+    if n_trials > 1 and (sr_variance is None or float(sr_variance) <= 0):
+        unevaluable["reason"] = (
+            "cross-trial Sharpe variance unavailable; DSR cannot be formed "
+            "without the dispersion selection searched over"
         )
+        return unevaluable
+    variance = float(sr_variance) if sr_variance is not None else 0.0
+    variance_term = (
+        1.0
+        - float(skew) * float(observed_sharpe)
+        + (float(kurtosis) - 1.0) / 4.0 * float(observed_sharpe) ** 2
     )
-    # Expected maximum Sharpe under the null for n_trials iid attempts.
-    # The normal approximation is adequate for the trial counts used here.
-    expected_max = math.sqrt(2.0 * math.log(max(n_trials, 2))) / math.sqrt(n_observations)
-    z = (float(observed_sharpe) - expected_max) / (denominator / math.sqrt(n_observations))
+    if variance_term <= 0:
+        unevaluable["reason"] = "non-positive Sharpe variance term"
+        unevaluable["sr_variance"] = variance
+        unevaluable["trial_sr_sd"] = math.sqrt(variance)
+        return unevaluable
+    if n_trials == 1:
+        sr0 = 0.0
+    else:
+        euler_gamma = 0.5772156649015329
+        sr0 = math.sqrt(variance) * (
+            (1.0 - euler_gamma) * float(norm.ppf(1.0 - 1.0 / n_trials))
+            + euler_gamma * float(norm.ppf(1.0 - 1.0 / (n_trials * math.e)))
+        )
+    z = (
+        (float(observed_sharpe) - sr0)
+        * math.sqrt(n_observations - 1)
+        / math.sqrt(variance_term)
+    )
     dsr = float(norm.cdf(z))
     return {
         "dsr": dsr,
         "z": float(z),
         "p_value": float(1.0 - dsr),
+        "sr0": float(sr0),
+        "trial_sr_sd": math.sqrt(variance),
+        "sr_variance": variance,
         "n_trials": float(n_trials),
         "n_observations": float(n_observations),
-        "sr_variance": float(variance),
         "evaluated": True,
+        "reason": None,
     }
 
 
@@ -232,42 +291,55 @@ def multiple_testing(
 ) -> dict[str, object]:
     """One-sided Holm and Benjamini-Hochberg adjustment across candidates.
 
-    Each value is a per-fold Sharpe; the test is whether the mean fold Sharpe is
-    greater than zero.  With few folds this is a screening aid, not proof.
+    Each value is a per-fold Sharpe; the raw test is a one-sided Student-t
+    (df = folds - 1) on whether the mean fold Sharpe is greater than zero.
+    With few folds the normal approximation is materially anti-conservative
+    (statistic 3.0 at df=3: normal p=0.0013 vs t p=0.0288), so the t tail
+    is used exactly as the method string states.
+
+    The family is every name supplied: unevaluable candidates (too few
+    folds, zero variance, non-finite values) enter with p=1.0 and count in
+    ``n_tests`` — they make survivors' adjustment harder, never easier,
+    and fail only themselves.  ``evaluated`` is informational (at least
+    one candidate evaluated); per-candidate verdicts live in
+    ``not_evaluated``.  Callers must supply the complete attempted family;
+    omitting rejected hypotheses understates multiplicity (T7).
     """
+    if isinstance(min_folds, bool) or not isinstance(min_folds, int) or min_folds < 2:
+        raise ValueError(f"min_folds must be an integer >= 2, got {min_folds!r}")
     names = list(fold_sharpes)
     raw: list[float] = []
-    valid_names: list[str] = []
     not_evaluated: list[str] = []
     for name in names:
         values = np.asarray(list(fold_sharpes.get(name, [])), dtype=float)
-        values = values[np.isfinite(values)]
-        if values.size < min_folds or np.std(values, ddof=1) <= 0:
+        if (
+            values.size < min_folds
+            or not np.isfinite(values).all()
+            or np.std(values, ddof=1) <= 0
+        ):
             raw.append(1.0)
-            valid_names.append(name)
             not_evaluated.append(name)
             continue
         standard_error = float(np.std(values, ddof=1) / math.sqrt(values.size))
-        statistic = float(np.mean(values)) / standard_error if standard_error > 0 else 0.0
-        raw.append(float(1.0 - norm.cdf(statistic)))
-        valid_names.append(name)
+        statistic = float(np.mean(values)) / standard_error
+        raw.append(float(student_t.sf(statistic, df=values.size - 1)))
     holm = _holm_adjust(raw)
     bh = _bh_adjust(raw)
     rejected = [
         name
-        for name, p, q in zip(valid_names, holm, bh)
+        for name, p, q in zip(names, holm, bh)
         if p <= alpha and q <= alpha
     ]
     return {
-        "method": "one-sided t across folds; Holm and Benjamini-Hochberg",
+        "method": "one-sided Student-t across folds; Holm and Benjamini-Hochberg",
         "alpha": float(alpha),
-        "p_values": {name: float(p) for name, p in zip(valid_names, raw)},
-        "holm_p": {name: float(p) for name, p in zip(valid_names, holm)},
-        "bh_q": {name: float(p) for name, p in zip(valid_names, bh)},
+        "p_values": {name: float(p) for name, p in zip(names, raw)},
+        "holm_p": {name: float(p) for name, p in zip(names, holm)},
+        "bh_q": {name: float(p) for name, p in zip(names, bh)},
         "rejected_holm_bh": rejected,
         "not_evaluated": not_evaluated,
-        "n_tests": float(len(valid_names)),
-        "evaluated": not not_evaluated,
+        "n_tests": float(len(names)),
+        "evaluated": len(not_evaluated) < len(names),
     }
 
 
@@ -275,56 +347,63 @@ def probability_of_backtest_overfitting(
     fold_sharpes: Mapping[str, Sequence[float]],
     *,
     n_groups: int = 4,
-) -> dict[str, float | bool]:
+) -> dict[str, float | bool | int | str | None]:
     """Combinatorially Symmetric Cross-Validation probability of overfitting.
 
     Input is strategy id -> per-fold Sharpe.  The lowest-half combination is
     treated as in-sample and the held-out half as out-of-sample; PBO is the
-    fraction of combinations where the best in-sample strategy ranks below the
-    median out-of-sample.
+    fraction of combinations where the best in-sample strategy ranks below
+    the median out-of-sample, with ties at the median counting half.
+
+    Non-finite or ragged input fails closed as unevaluable with ``pbo``
+    None — silently dropping NaN folds or crashing on ragged rows would
+    both misstate the evidence.  CSCV here operates on per-fold annualized
+    Sharpes of unequal fold lengths with a fixed group count; it is an
+    approximation and a screening statistic, not proof of overfitting or
+    its absence.
     """
     names = list(fold_sharpes)
     if len(names) < 3:
-        return {"pbo": 1.0, "combinations": 0, "evaluated": False, "reason": "fewer than 3 strategies"}
-    matrix = np.asarray(
-        [list(fold_sharpes.get(name, [])) for name in names], dtype=float
-    )
+        return {"pbo": None, "combinations": 0, "evaluated": False, "reason": "fewer than 3 strategies"}
+    rows = [list(fold_sharpes.get(name, [])) for name in names]
+    lengths = {len(row) for row in rows}
+    if len(lengths) != 1:
+        return {"pbo": None, "combinations": 0, "evaluated": False, "reason": "ragged fold Sharpe rows"}
+    matrix = np.asarray(rows, dtype=float)
     if matrix.ndim != 2 or matrix.shape[1] < 4:
-        return {"pbo": 1.0, "combinations": 0, "evaluated": False, "reason": "fewer than 4 folds"}
+        return {"pbo": None, "combinations": 0, "evaluated": False, "reason": "fewer than 4 folds"}
+    if not np.isfinite(matrix).all():
+        return {"pbo": None, "combinations": 0, "evaluated": False, "reason": "non-finite fold Sharpes"}
     n_groups = max(2, min(int(n_groups), matrix.shape[1]))
     if n_groups % 2 != 0:
         n_groups -= 1
     if n_groups < 2:
-        return {"pbo": 1.0, "combinations": 0, "evaluated": False, "reason": "cannot split folds"}
+        return {"pbo": None, "combinations": 0, "evaluated": False, "reason": "cannot split folds"}
     groups = np.array_split(np.arange(matrix.shape[1]), n_groups)
     combinations_count = 0
-    pbo_count = 0
+    overfit_score = 0.0
     for in_sample_groups in combinations(range(n_groups), n_groups // 2):
         in_sample = np.concatenate([groups[i] for i in in_sample_groups])
         out_sample = np.concatenate([groups[i] for i in range(n_groups) if i not in in_sample_groups])
         if in_sample.size < 2 or out_sample.size < 2:
             continue
-        in_sharpe = np.nanmean(matrix[:, in_sample], axis=1)
-        out_sharpe = np.nanmean(matrix[:, out_sample], axis=1)
-        valid = np.isfinite(in_sharpe) & np.isfinite(out_sharpe)
-        if not np.any(valid):
-            continue
-        in_sharpe = np.where(valid, in_sharpe, -np.inf)
-        out_sharpe = np.where(valid, out_sharpe, -np.inf)
+        in_sharpe = np.mean(matrix[:, in_sample], axis=1)
+        out_sharpe = np.mean(matrix[:, out_sample], axis=1)
         best = int(np.argmax(in_sharpe))
-        out_valid = out_sharpe[np.isfinite(out_sharpe)]
-        if out_valid.size == 0:
-            continue
-        rank = float(np.sum(out_sharpe < out_sharpe[best]) + 0.5 * np.sum(out_sharpe == out_sharpe[best]))
-        median_rank = (out_valid.size - 1) / 2.0
-        pbo_count += int(rank <= median_rank)
+        median_out = float(np.median(out_sharpe))
+        if out_sharpe[best] < median_out:
+            overfit_score += 1.0
+        elif out_sharpe[best] == median_out:
+            # Ties count half: identical strategies are ~0.5, never 0.
+            overfit_score += 0.5
         combinations_count += 1
     if combinations_count == 0:
-        return {"pbo": 1.0, "combinations": 0, "evaluated": False, "reason": "no valid combinations"}
+        return {"pbo": None, "combinations": 0, "evaluated": False, "reason": "no valid combinations"}
     return {
-        "pbo": float(pbo_count / combinations_count),
+        "pbo": float(overfit_score / combinations_count),
         "combinations": int(combinations_count),
         "evaluated": True,
+        "reason": None,
     }
 
 
