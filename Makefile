@@ -11,7 +11,7 @@ test-integration:
 	$(PY) -m pytest -q -m integration
 
 research:
-	$(PY) -m apex research --synthetic --bars 800
+	$(PY) -m apex research --synthetic --bars 1000
 
 run:
 	$(PY) -m apex run
