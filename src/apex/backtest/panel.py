@@ -176,19 +176,47 @@ class DataQuality:
         }
 
 
-def assess_quality(bars: pd.DataFrame, expected_timeframe: str | None = None) -> DataQuality:
+def assess_quality(
+    bars: pd.DataFrame,
+    expected_timeframe: str | None = None,
+    expected_rows: int | None = None,
+) -> DataQuality:
     """Return a data-quality report without dropping or altering rows.
 
     The report is auditable: counts are derived from the input, not asserted.
     Invalid rows are reported through ``errors`` and fail ``passed``; callers
     that need a panel should still use :func:`build_panel`, which refuses to
     silently discard overlapping coverage.
+
+    ``expected_rows`` is an optional caller contract: the total number of rows
+    expected for the requested window. When supplied, a partial/trailing or
+    extra frame fails closed instead of being reported as a complete window.
     """
     if not isinstance(bars, pd.DataFrame):
         return DataQuality(0, (), None, 0, 0, 0, 0, 0, 0, 0, ("bars must be a pandas DataFrame",))
-
+    if expected_rows is not None:
+        if (
+            isinstance(expected_rows, bool)
+            or not isinstance(expected_rows, int)
+            or expected_rows < 0
+        ):
+            return DataQuality(
+                0,
+                (),
+                None,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                ("expected_rows must be a non-negative integer",),
+            )
     raw = bars.copy()
     errors: list[str] = []
+    if expected_rows is not None and len(raw) != expected_rows:
+        errors.append(f"bar frame has {len(raw)} rows; expected {expected_rows}")
     duplicate_keys = 0
     nonpositive_prices = 0
     incomplete_candles = 0

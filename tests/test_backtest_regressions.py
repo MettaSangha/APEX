@@ -193,6 +193,39 @@ def test_data_audit_is_fail_closed_on_partial_fold_coverage():
     assert audit["duplicate_folds"] == 1
 
 
+def _quality_frame(rows: int) -> pd.DataFrame:
+    start = 1_704_067_200_000  # 2024-01-01T00:00:00Z
+    return pd.DataFrame(
+        [
+            {
+                "symbol": "BTC/USD",
+                "timestamp": start + index * 3_600_000,
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.0,
+                "volume": 10.0,
+                "timeframe": "1h",
+            }
+            for index in range(rows)
+        ]
+    )
+
+
+def test_assess_quality_fails_closed_on_partial_window():
+    from apex.backtest.panel import assess_quality
+
+    full = _quality_frame(10)
+    partial = full.iloc[:8]
+    partial_quality = assess_quality(partial, expected_rows=10)
+    assert partial_quality.passed is False
+    assert any("expected 10" in error and "8" in error for error in partial_quality.errors)
+    assert assess_quality(full, expected_rows=10).passed is True
+    assert assess_quality(full, expected_rows=11).passed is False
+    assert assess_quality(partial, expected_rows=-1).passed is False
+    assert assess_quality(_quality_frame(1), expected_rows=True).passed is False
+
+
 def test_fold_return_derivation_uses_exact_bar_counts_and_reconciles():
     import math
 
