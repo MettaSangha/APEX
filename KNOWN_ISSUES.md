@@ -32,14 +32,27 @@ suspected but not demonstrated; **Process** = governance/operational gap.
 - **Paper engine result dedupe (fixed).** Resubmitting the same order ID
   inflated `result.fills`/`result.orders` while the ledger stayed correct.
   Result lists are now deduplicated by order ID. Commit `721c3bd`.
-- **Tournament validation gates (fixed).** `multiple_testing` fails closed
-  when a family is unevaluable; `_cycle_id` includes risk/stress/DSR knobs;
-  hourly volatility uses 8760 periods. Commit `29b247d`.
+- **Tournament validation gates (fixed, historical semantics).** At
+  `29b247d`, `multiple_testing` failed closed when a family was unevaluable
+  (one unevaluable candidate rejected all); `_cycle_id` includes
+  risk/stress/DSR knobs; hourly volatility uses 8760 periods. The
+  multiple-testing semantics were later corrected in Wave 0 (per-candidate
+  verdicts, full attempted family including tombstones); see below.
 - **Paper order lifecycle (fixed, A3).** Rejected orders persist as terminal
   tombstones with a reason and timestamp; legacy statusless no-fill orders
   migrate to `rejected` without re-classifying post-migration accepted rows;
   `record_fill` refuses duplicate/mismatched fills; malformed engine
-  candidates keep unique rejection IDs. Commit `617612b`. Full suite 168/2.
+  candidates keep unique rejection IDs. Commit `617612b`. Full suite 168/2
+  at that commit (historical; current 272/2 at `fdf1819`).
+- **Wave 0 hardening (fixed, 2026-12-18).** A10 strict config validation
+  (`f6383fd`, `2120a48`), A6 evidence-linked promotion with separation of
+  duties (`f0847c9`), T5 within-fold parameter sensitivity (`6eabc33`), T8
+  atomic completion and verified resume (`076b8a2`), T4/T7/T9/T6 two-pass
+  cycle statistics, tombstones, and fold evidence (`7d2ecce`, `fdf1819`).
+  Each accepted only after independent adversarial review. Full suite
+  **272 passed, 2 skipped** at `fdf1819`. Residuals: attestation is not
+  authentication; evidence internal consistency is not authenticity;
+  DSR/PBO are screening statistics; survivorship recorded, not solved.
 
 ## Leads and open risks
 
@@ -66,12 +79,18 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    resurrect terminal orders; partial fills are not implemented.
 
 4. **Architecture/risk/API audit — COMPLETED.** Findings are in
-   `AUDIT_FINDINGS.md`. A1/A2/A3/A4 are fixed; A5-A11 remain open. The audit
-   was read-only and did not modify files.
+   `AUDIT_FINDINGS.md`. A1/A2/A3/A4 fixed; Wave 0 closed A6 and A10.
+   **Still open: A5** (exposure limits can exceed `max_weight` after
+   renormalization), **A7** (fills table has no `UNIQUE(order_id)`; direct
+   SQL or a second ledger instance can double-count), **A8** (dead `action`
+   branch in order parsing), **A9** (read-only API GET creates registry
+   state), **A11** (API `--host` unrestricted, no auth/origin checks — do
+   not expose beyond loopback).
 
-5. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
-   T4-T9 remain open (`AUDIT_FINDINGS.md`). The 2-fold/600-bar repro was
-   completed at 27.31s with all candidates rejected.
+5. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 fixed;
+   Wave 0 closed T4/T5/T6/T7/T8/T9 (`AUDIT_FINDINGS.md`). The 2-fold/600-bar
+   repro was completed at 27.31s with all candidates rejected (historical,
+   pre-Wave-0 statistics).
 
 6. **5000-bar 6-fold determinism harness — DONE.** run1/run2 COMPLETED, the
    substantive comparison is equal, and raw differences are only volatile
@@ -99,6 +118,5 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   dashboard exploration are not complete.
 - Independent risk approval workflows and production recovery are not complete.
 - No live trading, no capital allocation, and no verified performance claims
-  are permitted.
-- The §182 HARD HOLD remains active for SoloEmpire commercial/financial
-  actions.
+  are permitted. APEX is not profitability-validated and not
+  live-trading-ready.

@@ -4,15 +4,24 @@ Dependency-aware progression. Each phase must end with tests, an independent
 check, and a commit only after evidence. Do not weaken thresholds to produce
 passing results.
 
-## Phase 0 — Foundation and evidence (current)
+> **Status update (2026-12-18).** Wave 0 hardening is complete: A10, A6,
+> T5, T8, T4/T7/T9/T6 closed with independent adversarial ACCEPT verdicts,
+> suite **272 passed, 2 skipped** at `fdf1819`. Open findings: A5, A7, A8,
+> A9, A11 (see `AUDIT_FINDINGS.md`). The phase text below is preserved as
+> the historical plan; statuses and counts in it are dated records, not
+> current state. APEX remains paper-only, not profitability-validated, and
+> not live-trading-ready.
+
+## Phase 0 — Foundation and evidence (historical)
 
 - Inspect repository state, tests, and persistent docs.
 - Confirm the actual data/completeness behavior before changing it.
 - Fix one verified defect per commit.
 - Evidence: full suite, focused regression, reproduction command, commit hash.
 
-Status: data fail-closed fix `f5c7f26` complete; 1996 evidence bundle
-`bc74a0f` committed; 132 passed / 2 skipped.
+Status (historical): data fail-closed fix `f5c7f26` complete; 1996 evidence
+bundle `bc74a0f` committed; 132 passed / 2 skipped at that time. Current:
+272 passed / 2 skipped at `fdf1819`.
 
 Exit criteria: source clean apart from the intended change; focused and full
 suites green; evidence recorded; no unverified claim.
@@ -83,8 +92,15 @@ Dependencies: Phases 1–4.
 
 ## Current next actions
 
-1. Finish the architecture/risk/API and tournament audits (Phase 3, read-only).
-2. Resolve the data 1w and `assess_quality` leads (Phase 1).
-3. Run the bounded tournament reproduction (Phase 3).
-4. Define paper rejection semantics (Phase 4).
+Historical items 1-4 below are complete (audits done; 1w fixed `b420636`;
+bounded reproduction done; paper rejection semantics defined by A3
+`617612b`; Wave 0 closed A6/A10/T4-T9). Current open engineering items:
+A5, A7, A8, A9, A11 and the `assess_quality` lead, each requiring
+reproduction, regression tests, full suite, and independent adversarial
+review.
+
+1. ~~Finish the architecture/risk/API and tournament audits~~ — done.
+2. Resolve the `assess_quality` lead (Phase 1); 1w done.
+3. ~~Run the bounded tournament reproduction~~ — done.
+4. ~~Define paper rejection semantics~~ — done (A3 tombstone contract).
 5. Update these docs after each verified cycle.

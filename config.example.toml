@@ -1,5 +1,8 @@
-# APEX v2 configuration. No credentials are used or required.
+# APEX v2 example configuration. No credentials are used or required.
 # APEX is paper-trading and public-data only. Do not add API keys.
+# This is an example: copy it, then set the research window to a completed
+# historical range you intend to study. Dates below are illustrative and
+# make no claim about data availability or results.
 
 [app]
 name = "apex"
@@ -20,7 +23,7 @@ download_limit = 1000
 
 [research]
 start = "2024-01-01T00:00:00Z"
-end = "2026-12-01T00:00:00Z"
+end = "2024-06-01T00:00:00Z"  # example end; use a completed historical window
 horizon_bars = 1
 train_frac = 0.70
 val_frac = 0.15

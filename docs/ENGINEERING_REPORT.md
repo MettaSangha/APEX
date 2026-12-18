@@ -1,6 +1,15 @@
 # APEX Engineering Report
 
-- **Status:** implemented and test-green for the paper-only local research scope
+> **Historical report (2026-12-04, baseline `b33bbb8`, 121 passed / 2
+> skipped).** Preserved as a dated record; it does not describe the
+> current system. Wave 0 hardening subsequently closed A10, A6, T5, T8,
+> T4/T7/T9/T6 with independent adversarial review; current suite is
+> **272 passed, 2 skipped** at `fdf1819`. Statistical descriptions below
+> predate the corrected PBO/DSR/multiple-testing implementation, and
+> A5/A7/A8/A9/A11 remain open. See `README.md` and `AUDIT_FINDINGS.md`.
+> Local paths have been scrubbed for publication.
+
+- **Status (historical):** implemented and test-green for the paper-only local research scope
 - **Implementation baseline:** `b33bbb8` on `main` (Binance.US nested-ccxt URL fix; this report is committed after it)
 - **Report artifact:** this file, committed with the final engineering report
 - **Date:** 2026-12-04
@@ -34,7 +43,7 @@ they require external network access.
 | Portfolio engine | Equal weight, risk parity, target rebalancing, turnover limits, constraints, accounting | `tests/test_portfolio_constraints.py`, `tests/test_backtest_regressions.py` |
 | Paper execution | Simulated order lifecycle, limit/market fills, fees/slippage, positions, reconciliation | `tests/test_paper_accounting.py`, `tests/test_end_to_end.py` |
 | Agent orchestration | Paper-only synthetic research agent that records reproducible runs | `tests/test_agent.py`, `tests/test_end_to_end.py` |
-| API and dashboard | Local read-only REST surface and embedded dashboard | `tests/test_api.py`, `tests/test_cli_run.py` |
+| API and dashboard | Local REST surface and embedded dashboard (historical description; A9/A11 later showed it is not yet read-only in effect — loopback only) | `tests/test_api.py`, `tests/test_cli_run.py` |
 | End-to-end integration | Synthetic panel -> backtest -> portfolio -> paper -> registry | `tests/test_end_to_end.py` |
 | Broken imports / regressions | Clean imports and CLI/data/registry regressions | `tests/test_smoke.py`, `tests/test_data.py`, `tests/test_cli_run.py`, `compileall` |
 
@@ -60,19 +69,18 @@ they require external network access.
 ## Verification evidence
 
 ```text
-$ cd C:/Users/metta/Desktop/APEX
-$ /c/Python314/python.exe -m pytest -q -rs
+$ python -m pytest -q -rs
 121 passed, 2 skipped in 18.93s
 
-$ APEX_ALLOW_NETWORK=1 /c/Python314/python.exe -m pytest -q
+$ APEX_ALLOW_NETWORK=1 python -m pytest -q
 123 passed in 22.76s
 
-$ /c/Python314/python.exe -m compileall -q src tests scripts
+$ python -m compileall -q src tests scripts
 COMPILE_OK
 
-$ /c/Python314/python.exe -m apex.cli doctor --config config.example.toml
+$ python -m apex.cli doctor --config config.example.toml
 {
-  "config": "C:\\Users\\metta\\Desktop\\APEX\\config.example.toml",
+  "config": "config.example.toml",
   "exchange": "binanceus",
   "live_enabled": false,
   "market_type": "spot",
@@ -82,7 +90,7 @@ $ /c/Python314/python.exe -m apex.cli doctor --config config.example.toml
   "version": "0.1.0"
 }
 
-$ /c/Python314/python.exe -m ruff check . --output-format=concise
+$ python -m ruff check . --output-format=concise
 ... 139 errors (style/import/static findings; informational, not a functional gate)
 ```
 
@@ -105,8 +113,11 @@ Test modules covering the suite include `test_smoke.py`, `test_config.py`,
   the pipeline, not trading skill.
 - **Paper fills are simplified.** Queue position, exchange downtime, partial
   liquidity, and real market impact are not modelled.
-- **API/dashboard are local and read-only.** No production authentication,
-  TLS, multi-user tenancy, or external hosting is included.
+- **API/dashboard are local.** No production authentication, TLS,
+  multi-user tenancy, or external hosting is included. (Later findings
+  A9/A11: read endpoints can create registry state and `--host` is
+  unrestricted with no auth/origin checks — do not expose beyond
+  loopback.)
 - **Static lint is informational.** A fresh `ruff check .` reports 139 style,
   import, and static findings (78 auto-fixable). These do not indicate runtime
   or import failures; the functional gate is the full suite. They were not
@@ -121,6 +132,9 @@ Test modules covering the suite include `test_smoke.py`, `test_config.py`,
 3. For any production deployment, add explicit operations controls (auth/TLS,
    backups, monitoring) outside this paper-only research platform.
 
-**Conclusion:** all in-scope components are implemented, covered by automated
-tests, and passing, including the opt-in public Binance.US network smoke tests.
-Live trading is disabled and not attempted.
+**Conclusion (historical, 2026-12-04):** all in-scope components were
+implemented, covered by automated tests, and passing at that baseline,
+including the opt-in public Binance.US network smoke tests. Live trading
+is disabled and not attempted. APEX is not profitability-validated and
+not live-trading-ready; see the historical banner at the top for current
+state.

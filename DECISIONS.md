@@ -20,15 +20,22 @@ safety constraints.
 | The 1996 19.96 is a short-window baseline statistic, not a candidate edge | The committed evidence shows the baseline fold 2, candidate rejection, and fold-grid dependence. | Recorded (`bc74a0f`) |
 | Weekly grid uses Monday 00:00 UTC for 1w | Binance 1w candles open Monday; the epoch grid is Thursday. | Implemented (`b420636`) |
 
+| Wave 0 hardening before expansion | Reproduced defects in config validation, promotion, sensitivity, completion/resume, and cycle statistics (A10, A6, T5, T8, T4/T7/T9/T6) threatened research integrity; each fix required regression tests and independent adversarial ACCEPT. | Implemented (`f6383fd`..`fdf1819`), suite 272/2 |
+| Tombstones for attempted hypotheses | Coverage-rejected hypotheses must remain in candidates, registry, and the multiple-testing family; vanishing attempts understate multiplicity. | Implemented (`fdf1819`) |
+| Unevaluable statistics are null | A float sentinel can read as a pass downstream; unevaluable DSR/PBO serialize as `null` and fail gates closed. | Implemented (`7d2ecce`, `fdf1819`) |
+| Attestation is not authentication | Registry separation of duties enforces distinct attested strings; claiming authenticated identity would overstate the guarantee. | Active |
+
 ## Rejected / deferred
 
 - A broad tournament refactor before the audit: no demonstrated correctness
-  defect; would increase risk without a verified target.
+  defect; would increase risk without a verified target. (Historical:
+  reproduced Wave 0 defects later justified the targeted two-pass
+  restructure, not a broad rewrite.)
 - Committing large diagnostic dumps as code: evidence is kept, but raw
   manifests/binaries are historical artifacts and should be split if size
   becomes a concern.
-- Treating audit-reported defects as confirmed: the data/tournament audits were
-  interrupted; findings are leads until reproduced.
+- Treating audit-reported defects as confirmed: findings are leads until
+  reproduced. (The Wave 0 findings were each reproduced before fixing.)
 
 ## Change control
 

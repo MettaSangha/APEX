@@ -11,8 +11,11 @@ and API stages, with operations and monitoring still maturing.
 - **Market/exchange:** Binance.US spot only; public market data only.
 - **Execution:** paper trading only. No live order path, no credential fields,
   no capital allocation.
-- **Research vs approval:** no strategy may approve itself. Validation and risk
-  review are separate stages with explicit rejection reasons.
+- **Research vs approval:** validation and risk review are separate stages
+  with explicit rejection reasons. Promotion requires evidence-linked
+  validation and distinct approver/recorder/validator names; these are
+  attested strings, not authenticated humans (attestation is not
+  authentication), and no independent risk-approval workflow exists yet.
 - **Data:** point-in-time, timestamp-normalized, duplicate/missing-aware; local
   SQLite store plus a public Binance.US adapter.
 - **Reproducibility:** registry records code/version, config, dataset
@@ -47,10 +50,17 @@ and API stages, with operations and monitoring still maturing.
 
 - `src/apex/tournament/research.py` — hypotheses/variants, `make_folds`,
   per-fold metrics, return derivation.
-- `src/apex/tournament/pipeline.py` — `run_cycle`, fold construction, candidate
-  assembly, coverage/rejection reasons, multiple-testing and risk gates.
-- `src/apex/tournament/stats.py` — bootstrap, DSR/PBO/multiple-testing inputs
-  and limits used by the tournament.
+- `src/apex/tournament/pipeline.py` — `run_cycle`, two-pass cycle: pass 1
+  per-hypothesis evidence or tombstone candidates for coverage failures;
+  pass 2 cycle-level PBO (complete-coverage family, identical result for
+  every candidate), BLP DSR from measured cross-trial variance, Student-t
+  multiple testing over the complete attempted family. Atomic completion
+  (evidence durable first, COMPLETED manifest last) and verified resume.
+  T6 fold evidence: `candidate_fold_results` and `variant_fold_results`
+  (including invalid rows with errors) in manifest and evidence JSONL.
+- `src/apex/tournament/stats.py` — bootstrap, BLP DSR, PBO (ties count half;
+  non-finite/ragged input unevaluable), Student-t multiple testing.
+  Unevaluable statistics are `null`, never floats that read as passes.
 
 ### Paper execution and risk
 
@@ -63,11 +73,18 @@ and API stages, with operations and monitoring still maturing.
 
 ### Governance and API
 
-- `src/apex/registry.py` — append-only experiment/run registry.
-- `src/apex/api.py` — local read-only API and embedded dashboard; no order
-  creation.
-- `src/apex/config.py`, `src/apex/safety.py` — fail-closed config validation,
-  credential scanning, Binance.US/paper assertions.
+- `src/apex/registry.py` — append-only experiment/run registry;
+  evidence-linked promotion gate with separation of duties over attested
+  identities; `best_run` never returns REJECTED/FAILED runs unless
+  explicitly requested.
+- `src/apex/api.py` — local API and embedded dashboard; no order creation.
+  Known defects A9/A11: read endpoints can create registry state, `--host`
+  unrestricted, no auth/origin checks. Loopback only; not yet read-only in
+  effect.
+- `src/apex/config.py`, `src/apex/safety.py` — strict fail-closed config
+  validation at load and construction, credential scanning,
+  Binance.US/paper assertions. Enforcement is against malformed files and
+  ordinary construction; it is not an in-process security boundary.
 - `src/apex/cli.py` — paper-only command surface.
 
 ## Data and execution flow
@@ -78,15 +95,35 @@ and API stages, with operations and monitoring still maturing.
 3. The tournament builds embargoed walk-forward folds and runs variants.
 4. Backtests use next-open fills, explicit costs, and recorded returns.
 5. Statistical and adversarial gates produce candidate lifecycle/rejection
-   evidence; only an independent risk path may advance a candidate.
-6. Paper execution writes to the append-only ledger; the API reads state.
+   evidence, including tombstones for coverage-rejected hypotheses.
+   Promotion is a separate explicit, evidence-linked action; no candidate
+   advances automatically.
+6. Paper execution writes to the append-only ledger; the API serves local
+   state (A9/A11 caveats above).
 
 ## Current maturity
 
-The core research and paper-execution paths are implemented and covered by a
-132-test suite. The full autonomous institution is not yet built: continuous
+The core research and paper-execution paths are implemented and covered by
+272 passing tests (2 skipped) at `fdf1819`. Wave 0 hardening (A10, A6, T5,
+T8, T4/T7/T9/T6) is closed with independent adversarial ACCEPT verdicts;
+A5, A7, A8, A9, A11 remain open (see `AUDIT_FINDINGS.md`). APEX is not
+profitability-validated and not live-trading-ready. The full autonomous institution is not yet built: continuous
 scheduling, monitoring, performance attribution, dashboard exploration,
 independent risk approval workflows, and production recovery need work. The
 documentation set (`PROJECT_STATE.md`, `IMPLEMENTATION_PLAN.md`,
 `KNOWN_ISSUES.md`, `VERIFICATION_REPORT.md`, `NEXT_ACTIONS.md`) is the current
 authoritative state.
+## Statistical limitations
+
+- DSR and PBO are screening statistics, not proof of edge or profitability.
+- Variants are correlated; the effective number of independent trials is
+  unknown and `n_trials=19` is a declared convention.
+- Candidate OOS returns are a walk-forward-selected composite, not a single
+  Bailey–López de Prado trial; iid/independent-trials assumptions are
+  approximations.
+- PBO (CSCV) uses per-fold annualized Sharpes of unequal fold lengths.
+- Survivorship/missingness from incomplete variants is recorded with
+  errors and tombstones, not calibrated or corrected.
+- Evidence verification establishes internal consistency, not authenticity;
+  registry identities are attested strings, not authenticated humans.
+- Thresholds are pre-declared and were not tuned against evaluation data.

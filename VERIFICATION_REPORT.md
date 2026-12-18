@@ -1,9 +1,22 @@
 # VERIFICATION_REPORT — APEX
 
-Last updated: 2026-12-04 (Haiti Standard Time, UTC-05:00)
-Repository: `C:/Users/metta/Desktop/APEX`
-Branch: `fix/a3-order-lifecycle` (not merged to main)
-Last code commit: `617612b` — "Complete A3 order lifecycle and ledger hardening"
+Last updated: 2026-12-18
+Branch: `main`
+Last code commit: `fdf1819` — "fix(tournament): two-pass cycle statistics,
+tombstones, fold evidence (T4/T7/T6)". Current full suite: **272 passed,
+2 skipped** at `fdf1819`. Wave 0 (A10 `f6383fd`/`2120a48`, A6 `f0847c9`,
+T5 `6eabc33`, T8 `076b8a2`, T4/T7/T9/T6 `7d2ecce`/`fdf1819`) was accepted
+only after independent adversarial review of each item.
+
+> **Historical record below.** Sections dated 2026-12-04 describe
+> verification at `617612b` (168 passed, 2 skipped) and earlier commits.
+> They are preserved as dated evidence and do not describe the current
+> system. Where historical text conflicts with the Wave 0 record above
+> and `AUDIT_FINDINGS.md`, the current record governs.
+
+Historical header (2026-12-04): branch `fix/a3-order-lifecycle` (not merged
+to main then); last code commit then `617612b` — "Complete A3 order
+lifecycle and ledger hardening".
 Prior code commits: `721c3bd` (engine result dedupe), `d92c92d` (order-ID
   fingerprint), `29b247d` (tournament validation gaps), `809ca10` (paper
   sell-fee sign), `793dd00` (larger 6-fold reproducibility), `b420636`
@@ -21,7 +34,8 @@ Command:
 PYTHONPATH=src pytest -q -o addopts=
 ```
 
-Last full run at `617612b`: **168 passed, 2 skipped** (45.75s, rc 0).
+Current full run at `fdf1819`: **272 passed, 2 skipped**. Historical:
+last full run at `617612b` was **168 passed, 2 skipped** (45.75s, rc 0).
 Earlier runs: `721c3bd` — 146/2 (26.50s, rc 0, pre-A3); `f5c7f26` — 132/2
 (25.08s); `bc74a0f` — 132/2 (28.71s, evidence-only commit); `b420636` —
 136/2 (38.87s, 1w grid). The `617612b` run adds the A3 lifecycle/ledger
@@ -141,8 +155,10 @@ concern.
 ### 9. Tournament validation gates
 
 - `multiple_testing` returns `evaluated=False` and `not_evaluated` when a
-  candidate has fewer than `min_folds` or zero variance; the pipeline rejects
-  all candidates instead of letting the gate pass.
+  candidate has fewer than `min_folds` or zero variance; at `29b247d` the
+  pipeline rejected all candidates instead of letting the gate pass.
+  (Historical semantics: Wave 0/T7 replaced this with per-candidate
+  verdicts over the complete attempted family, tombstones included.)
 - `_cycle_id` now includes `min_folds`, cost stress, DSR/PBO/risk limits, so
   `resume=True` cannot replay a manifest under different gates.
 - `volatility_target`/`regime_trend` use `PERIODS_PER_YEAR=8760` for hourly
@@ -197,10 +213,12 @@ not in main.
 
 ## Unverified / not claimed
 
-- The audits are complete; findings are in `AUDIT_FINDINGS.md`. T5 end-to-end,
-  the real `_cycle_id` resume branch, T9 DSR sensitivity, HTTP behavior,
-  concurrent registry inserts, and direct `Config` construction remain
-  unverified.
+- The audits are complete; findings are in `AUDIT_FINDINGS.md`. As of
+  2026-12-04, T5 end-to-end, the real `_cycle_id` resume branch, T9 DSR
+  sensitivity, HTTP behavior, concurrent registry inserts, and direct
+  `Config` construction were unverified. Wave 0 subsequently verified T5,
+  resume (T8), DSR (T9), and direct `Config` construction (A10). HTTP
+  behavior (A9/A11) and concurrent registry inserts (A7) remain open.
 - The 2-fold/600-bar stall is not reproduced in a bounded 27.31s run; the
   900-bar 1996 reproduction also completed with all candidates rejected. The
   earlier 90s kill may have been a different config or resource contention.
@@ -209,9 +227,8 @@ not in main.
 - The 5000-bar 6-fold harness is DONE: run1/run2 COMPLETED, substantive
   comparison equal, raw differences only volatile metadata; see section 10.
   Its evidence is committed at `793dd00`.
-- No full-cycle performance claim, no live-trading claim, and no SoloEmpire
-  commercial/financial action is made.
-- The §182 HARD HOLD remains active for SoloEmpire.
+- No full-cycle performance claim and no live-trading claim is made. APEX
+  is not profitability-validated and not live-trading-ready.
 
 ## Reproduction commands
 
