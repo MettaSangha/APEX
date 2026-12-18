@@ -237,7 +237,11 @@ def _fold_result(
         run_prefix=run_prefix,
     )
     if not isinstance(result, dict) or not result.get("valid"):
-        return {"valid": False, "error": "variant did not produce valid fold metrics"}
+        error = result.get("error") if isinstance(result, dict) else None
+        return {
+            "valid": False,
+            "error": str(error) if error else "variant did not produce valid fold metrics",
+        }
     return result
 
 
@@ -447,6 +451,104 @@ def _risk_audit(
     }
 
 
+def _parameter_sensitivity(
+    records: Sequence[Mapping[str, Any]],
+    variant_ids: Sequence[str],
+    all_fold_ids: set[int],
+    invalid_variant_folds: Sequence[Mapping[str, Any]],
+    selected_records: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Within-fold parameter dispersion for one hypothesis (T5).
+
+    The estimand is dispersion *across parameter variants within the same
+    fold*, averaged over folds. The legacy statistic pooled every
+    variant-by-fold test Sharpe into one standard deviation, conflating
+    between-fold regime variance with between-parameter variance: variants
+    identical within each fold but differing across folds measured as
+    highly "sensitive", while genuinely dispersed parameters in stable
+    folds could pool below the gate. The pooled value is still reported
+    (legacy_pooled_test_sharpe_std) for comparability; the gate uses
+    within_fold_std_mean at the unchanged threshold.
+
+    Incomplete non-selected variants do not veto the hypothesis; they are
+    recorded. Sensitivity is unevaluable — and the adversarial gate fails
+    closed — only when some fold has fewer than two valid variants, so no
+    within-fold dispersion exists there. Missingness may be regime-driven;
+    invalid_variant_folds preserves the errors as compensating evidence.
+    """
+    values_by_fold: dict[int, list[float]] = {fold_id: [] for fold_id in all_fold_ids}
+    folds_by_variant: dict[str, set[int]] = {variant_id: set() for variant_id in variant_ids}
+    all_values: list[float] = []
+    seen: set[tuple[str, int]] = set()
+    for record in records:
+        variant_id = str(record.get("variant_id"))
+        if variant_id not in folds_by_variant:
+            continue
+        fold_id = int(record.get("fold_id", -1))
+        if fold_id not in all_fold_ids:
+            continue
+        # One observation per variant per fold: duplicates must not make a
+        # thin fold look evaluated or double-weight a variant.
+        if (variant_id, fold_id) in seen:
+            continue
+        seen.add((variant_id, fold_id))
+        value = record.get("test_sharpe")
+        if value is None or not math.isfinite(float(value)):
+            continue
+        folds_by_variant[variant_id].add(fold_id)
+        values_by_fold[fold_id].append(float(value))
+        all_values.append(float(value))
+
+    valid_per_fold = {fold_id: len(values) for fold_id, values in values_by_fold.items()}
+    thin_folds = sorted(fold_id for fold_id, count in valid_per_fold.items() if count < 2)
+    evaluated = not thin_folds and bool(all_fold_ids)
+    within_fold_std: dict[int, float | None] = {}
+    for fold_id, values in values_by_fold.items():
+        within_fold_std[fold_id] = (
+            float(np.std(values, ddof=1)) if len(values) >= 2 else None
+        )
+    fold_stds = [value for value in within_fold_std.values() if value is not None]
+    mean_std = float(np.mean(fold_stds)) if evaluated and fold_stds else None
+    return {
+        "evaluated": evaluated,
+        "reason": (
+            None
+            if evaluated
+            else "parameter sensitivity unevaluable: fewer than 2 valid variants "
+            f"in fold(s) {thin_folds}"
+        ),
+        "variant_count": len(variant_ids),
+        "within_fold_std_mean": mean_std,
+        "within_fold_std_max": float(np.max(fold_stds)) if evaluated and fold_stds else None,
+        "within_fold_std_by_fold": {
+            str(fold_id): within_fold_std[fold_id] for fold_id in sorted(within_fold_std)
+        },
+        "valid_variants_per_fold": {
+            str(fold_id): valid_per_fold[fold_id] for fold_id in sorted(valid_per_fold)
+        },
+        "incomplete_variants": {
+            variant_id: sorted(all_fold_ids - folds_by_variant[variant_id])
+            for variant_id in variant_ids
+            if folds_by_variant[variant_id] != all_fold_ids
+        },
+        "invalid_variant_folds": [dict(entry) for entry in invalid_variant_folds],
+        # Gate metric under its historical key; legacy pooled value alongside.
+        "test_sharpe_std": mean_std,
+        "legacy_pooled_test_sharpe_std": (
+            float(np.std(all_values, ddof=1)) if len(all_values) > 1 else 0.0
+        ),
+        "test_sharpe_mean": float(np.mean(all_values)) if all_values else 0.0,
+        "test_sharpe_min": float(np.min(all_values)) if all_values else 0.0,
+        "test_sharpe_max": float(np.max(all_values)) if all_values else 0.0,
+        "selection_frequency": {
+            variant_id: sum(
+                1 for selected in selected_records if selected["variant_id"] == variant_id
+            )
+            for variant_id in variant_ids
+        },
+    }
+
+
 def _adversarial_audit(
     summary: Mapping[str, Any],
     stress: Mapping[str, Any],
@@ -458,20 +560,35 @@ def _adversarial_audit(
     fold_values = fold_values[np.isfinite(fold_values)]
     min_fold = float(np.min(fold_values)) if fold_values.size else 0.0
     stress_sharpe = _safe_float(stress.get("sharpe")) if stress.get("valid") else -math.inf
-    sensitivity = parameter_sensitivity.get("test_sharpe_std", math.inf)
+    sensitivity_evaluated = bool(parameter_sensitivity.get("evaluated", False))
+    sensitivity = parameter_sensitivity.get("within_fold_std_mean")
+    sensitivity_value = (
+        float(sensitivity)
+        if sensitivity is not None and math.isfinite(float(sensitivity))
+        else None
+    )
     min_fold_limit = float(limits["min_fold_sharpe"])
     max_sensitivity = float(limits["max_parameter_sensitivity"])
     survived = bool(
         stress_sharpe > 0
         and min_fold > min_fold_limit
-        and math.isfinite(float(sensitivity))
-        and float(sensitivity) < max_sensitivity
+        and sensitivity_evaluated
+        and sensitivity_value is not None
+        and sensitivity_value < max_sensitivity
     )
     return {
         "challenge": "2x cost stress, per-fold minimum, parameter dispersion",
         "min_fold_sharpe": min_fold,
         "stress_sharpe": stress_sharpe,
-        "parameter_sensitivity": float(sensitivity) if math.isfinite(float(sensitivity)) else None,
+        "parameter_sensitivity": sensitivity_value,
+        "parameter_sensitivity_evaluated": sensitivity_evaluated,
+        "parameter_sensitivity_reason": parameter_sensitivity.get("reason"),
+        "parameter_sensitivity_max_fold": parameter_sensitivity.get(
+            "within_fold_std_max"
+        ),
+        "parameter_sensitivity_legacy_pooled": parameter_sensitivity.get(
+            "legacy_pooled_test_sharpe_std"
+        ),
         "limits": {
             "min_fold_sharpe": min_fold_limit,
             "max_parameter_sensitivity": max_sensitivity,
@@ -609,6 +726,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         hypothesis_by_variant = {
             variant.id: variant.hypothesis_id for variant in variants
         }
+        invalid_variant_folds: dict[str, list[dict[str, Any]]] = {
+            hypothesis.id: [] for hypothesis in hypotheses
+        }
         chosen_by_hypothesis: dict[str, str] = {}
 
         # Standardized fold execution: every variant is run on train and test,
@@ -628,6 +748,14 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     run_prefix=f"{cycle_id}-{fold['fold_id']}",
                 )
                 fold_metrics[variant.id] = metrics
+                if not metrics.get("valid"):
+                    invalid_variant_folds[variant.hypothesis_id].append(
+                        {
+                            "variant_id": variant.id,
+                            "fold_id": int(fold["fold_id"]),
+                            "error": str(metrics.get("error", "invalid fold metrics")),
+                        }
+                    )
             baseline_metrics = _fold_result(
                 panel,
                 baseline,
@@ -870,73 +998,19 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "error": stress_error or "stress evidence is incomplete",
                 }
 
-            # Parameter sensitivity: all variants of this hypothesis across
-            # their own folds, reported separately from the walk-forward winner.
+            # Parameter sensitivity: within-fold dispersion across this
+            # hypothesis's variants (T5). Incomplete non-selected variants
+            # are recorded, not coverage-rejected; sensitivity unevaluable
+            # (a fold with <2 valid variants) fails the adversarial gate
+            # closed with the candidate preserved as REJECTED.
             hypothesis_variants = [variant for variant in variants if variant.hypothesis_id == hypothesis.id]
-            if not hypothesis_variants:
-                coverage_rejections[hypothesis.id] = "no parameter variants for hypothesis"
-                continue
-            variant_folds: dict[str, list[float]] = {}
-            variant_fold_ids: dict[str, set[int]] = {variant.id: set() for variant in hypothesis_variants}
-            for variant in hypothesis_variants:
-                values: list[float] = []
-                for record in records:
-                    if record.get("variant_id") != variant.id:
-                        continue
-                    fold_id = int(record.get("fold_id", -1))
-                    if fold_id not in all_fold_ids:
-                        continue
-                    variant_fold_ids[variant.id].add(fold_id)
-                    value = record.get("test_sharpe")
-                    if value is None:
-                        coverage_error = (
-                            f"variant {variant.id} fold {fold_id} has no test Sharpe"
-                        )
-                        break
-                    value = float(value)
-                    if not math.isfinite(value):
-                        coverage_error = (
-                            f"variant {variant.id} fold {fold_id} has non-finite test Sharpe"
-                        )
-                        break
-                    values.append(value)
-                variant_folds[variant.id] = values
-            if coverage_error is not None:
-                coverage_rejections[hypothesis.id] = coverage_error
-                continue
-            incomplete_variants = {
-                variant.id: sorted(all_fold_ids - variant_fold_ids[variant.id])
-                for variant in hypothesis_variants
-                if variant_fold_ids[variant.id] != all_fold_ids
-            }
-            if incomplete_variants:
-                missing_detail = ", ".join(
-                    f"{variant_id}=[{', '.join(str(fold_id) for fold_id in fold_ids)}]"
-                    for variant_id, fold_ids in sorted(incomplete_variants.items())
-                )
-                coverage_rejections[hypothesis.id] = (
-                    "incomplete parameter-sensitivity fold coverage: " + missing_detail
-                )
-                continue
-            all_values = [
-                value
-                for values in variant_folds.values()
-                for value in values
-                if math.isfinite(value)
-            ]
-            sensitivity = {
-                "variant_count": len(hypothesis_variants),
-                "test_sharpe_mean": float(np.mean(all_values)) if all_values else 0.0,
-                "test_sharpe_std": float(np.std(all_values, ddof=1)) if len(all_values) > 1 else 0.0,
-                "test_sharpe_min": float(np.min(all_values)) if all_values else 0.0,
-                "test_sharpe_max": float(np.max(all_values)) if all_values else 0.0,
-                "selection_frequency": {
-                    variant.id: sum(
-                        1 for selected in selected_records if selected["variant_id"] == variant.id
-                    )
-                    for variant in hypothesis_variants
-                },
-            }
+            sensitivity = _parameter_sensitivity(
+                records,
+                [variant.id for variant in hypothesis_variants],
+                all_fold_ids,
+                invalid_variant_folds.get(hypothesis.id, []),
+                selected_records,
+            )
 
             regime = stats_lib.regime_metrics(
                 oos_returns,
@@ -1067,6 +1141,13 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     )
                     if not condition
                 )
+                sensitivity_reason = candidate["adversarial"].get(
+                    "parameter_sensitivity_reason"
+                )
+                if sensitivity_reason and not candidate["adversarial"].get(
+                    "parameter_sensitivity_evaluated", True
+                ):
+                    reasons.append(str(sensitivity_reason))
                 candidate["lifecycle"] = "REJECTED"
                 candidate["rejection_reason"] = (
                     "Independent validation failed: " + "; ".join(reasons)
