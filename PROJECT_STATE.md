@@ -87,4 +87,4 @@ is closed (`114fac7`/`5f83b59`) with the expected_rows total-row contract and
 regressions; the count-vs-window-identity and engine/backtest `Panel.quality()`
 window-blind residual is documented. The 1w grid, audit fixes, 600-bar repro,
 and 5000-bar harness verification are complete. Separate security follow-up:
-gateway child PYTHONPATH is rebuilt from trusted roots (inherited entries dropped; optional `trusted_pythonpath` for external commands), with regression tests; residual cwd/`-m` shadowing, editable/zip installs, SSL_CERT_FILE trust-store, and parent-env trust (see `docs/security/gateway-hardening.md`).
+gateway child PYTHONPATH is rebuilt from trusted roots (inherited entries dropped; optional `trusted_pythonpath` for external commands), the default gateway command uses `-P`, and regression tests cover both; residual a custom `gateway_command` without `-P`, editable/zip installs, SSL_CERT_FILE trust-store, and parent-env trust (see `docs/security/gateway-hardening.md`).
