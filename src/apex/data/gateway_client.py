@@ -8,14 +8,124 @@ client.
 
 from __future__ import annotations
 
+import ctypes
 import json
+import os
+import signal
 import subprocess
+import sys
 import threading
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
 
 from .gateway import loads_strict
+
+if os.name == "nt":
+    import ctypes.wintypes as _wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _PROCESS_ALL_ACCESS = 0x1F0FFF
+    _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000
+    _JobObjectExtendedLimitInformation = 9
+
+    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_longlong),
+            ("PerJobUserTimeLimit", ctypes.c_longlong),
+            ("LimitFlags", _wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", _wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", _wintypes.DWORD),
+            ("SchedulingClass", _wintypes.DWORD),
+        ]
+
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_ulonglong),
+            ("WriteOperationCount", ctypes.c_ulonglong),
+            ("OtherOperationCount", ctypes.c_ulonglong),
+            ("ReadTransferCount", ctypes.c_ulonglong),
+            ("WriteTransferCount", ctypes.c_ulonglong),
+            ("OtherTransferCount", ctypes.c_ulonglong),
+        ]
+
+    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", _IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    _kernel32.CreateJobObjectW.restype = _wintypes.HANDLE
+    _kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    _kernel32.SetInformationJobObject.argtypes = [
+        _wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+    ]
+    _kernel32.SetInformationJobObject.restype = _wintypes.BOOL
+    _kernel32.AssignProcessToJobObject.argtypes = [
+        _wintypes.HANDLE,
+        _wintypes.HANDLE,
+    ]
+    _kernel32.AssignProcessToJobObject.restype = _wintypes.BOOL
+    _kernel32.OpenProcess.argtypes = [
+        ctypes.c_ulong,
+        _wintypes.BOOL,
+        ctypes.c_ulong,
+    ]
+    _kernel32.OpenProcess.restype = _wintypes.HANDLE
+    _kernel32.TerminateJobObject.argtypes = [_wintypes.HANDLE, ctypes.c_uint]
+    _kernel32.TerminateJobObject.restype = _wintypes.BOOL
+    _kernel32.CloseHandle.argtypes = [_wintypes.HANDLE]
+    _kernel32.CloseHandle.restype = _wintypes.BOOL
+else:
+    _kernel32 = None
+
+
+_ALLOWED_CHILD_ENV = frozenset(
+    {
+        "SYSTEMROOT",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "PYTHONPATH",
+    }
+)
+
+
+def _child_environment() -> dict[str, str]:
+    """Build the explicit child environment allowlist.
+
+    The child is trusted by default, but it must not inherit credentials or
+    unrelated variables from the research process. PATH is rebuilt from the
+    interpreter directory plus system directories; PYTHONPATH is preserved only
+    when the parent set it (source-tree child startup).
+    """
+    source = os.environ
+    env = {key: source[key] for key in _ALLOWED_CHILD_ENV if key in source}
+    executable_dir = os.path.dirname(sys.executable)
+    system_root = source.get("SYSTEMROOT") or source.get("SystemRoot") or r"C:\Windows"
+    if os.name == "nt":
+        path_parts = [executable_dir, os.path.join(system_root, "System32"), system_root]
+    else:
+        path_parts = [executable_dir, "/usr/bin", "/bin"]
+    env["PATH"] = os.pathsep.join(path_parts)
+    return env
 
 
 class GatewayError(RuntimeError):
@@ -114,15 +224,19 @@ class GatewayConnection:
         command: list[str],
         *,
         request_timeout: float = 30.0,
-        max_response_bytes: int = 32 * 1024 * 1024,
+        max_response_bytes: int = 64 * 1024 * 1024,
+        max_request_bytes: int = 64 * 1024,
     ) -> None:
         if request_timeout <= 0:
             raise ValueError("request_timeout must be > 0")
         if max_response_bytes < 1:
             raise ValueError("max_response_bytes must be > 0")
+        if max_request_bytes < 1:
+            raise ValueError("max_request_bytes must be > 0")
         self._command = list(command)
         self._request_timeout = float(request_timeout)
         self._max_response_bytes = int(max_response_bytes)
+        self._max_request_bytes = int(max_request_bytes)
         self._pending: dict[str | int, Future[Any]] = {}
         self._pending_lock = threading.Lock()
         self._request_lock = threading.Lock()
@@ -130,13 +244,59 @@ class GatewayConnection:
         self._next_id = 0
         self._closed = threading.Event()
         self._broken = threading.Event()
-        self._proc = subprocess.Popen(
-            self._command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            bufsize=0,
-        )
+        self._job_handle = None
+        self._process_group_id: int | None = None
+        popen_kwargs: dict[str, object] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.DEVNULL,
+            "bufsize": 0,
+            "env": _child_environment(),
+        }
+        if os.name == "nt":
+            self._job_handle = _kernel32.CreateJobObjectW(None, None)
+            if not self._job_handle:
+                raise OSError("CreateJobObjectW failed")
+            info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            if not _kernel32.SetInformationJobObject(
+                self._job_handle,
+                _JobObjectExtendedLimitInformation,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            ):
+                error = ctypes.get_last_error()
+                _kernel32.CloseHandle(self._job_handle)
+                self._job_handle = None
+                raise OSError(f"SetInformationJobObject failed: {error}")
+            popen_kwargs["creationflags"] = 0
+        else:
+            # New session/process group: the child and its descendants share a
+            # group that can be terminated as a tree on POSIX.
+            popen_kwargs["start_new_session"] = True
+        self._proc = subprocess.Popen(self._command, **popen_kwargs)
+        if os.name == "nt":
+            process_handle = _kernel32.OpenProcess(
+                _PROCESS_ALL_ACCESS, False, self._proc.pid
+            )
+            if not process_handle:
+                self._kill_direct_child()
+                _kernel32.CloseHandle(self._job_handle)
+                self._job_handle = None
+                raise OSError("OpenProcess failed for gateway child")
+            try:
+                if not _kernel32.AssignProcessToJobObject(
+                    self._job_handle, process_handle
+                ):
+                    error = ctypes.get_last_error()
+                    self._kill_direct_child()
+                    _kernel32.CloseHandle(self._job_handle)
+                    self._job_handle = None
+                    raise OSError(f"AssignProcessToJobObject failed: {error}")
+            finally:
+                _kernel32.CloseHandle(process_handle)
+        else:
+            self._process_group_id = self._proc.pid
         if self._proc.stdin is None or self._proc.stdout is None:
             self.close()
             raise GatewayConnectionError("gateway pipes are unavailable")
@@ -146,6 +306,37 @@ class GatewayConnection:
             daemon=True,
         )
         self._reader.start()
+
+    def _kill_direct_child(self) -> None:
+        process = self._proc
+        if process.poll() is not None:
+            return
+        process.terminate()
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    def _terminate_tree(self) -> None:
+        if os.name == "nt" and self._job_handle:
+            _kernel32.TerminateJobObject(self._job_handle, 1)
+        elif self._process_group_id is not None:
+            try:
+                os.killpg(self._process_group_id, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
+        try:
+            self._proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            if os.name == "nt" and self._job_handle:
+                _kernel32.TerminateJobObject(self._job_handle, 1)
+            elif self._process_group_id is not None:
+                try:
+                    os.killpg(self._process_group_id, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
+            self._proc.wait()
 
     @property
     def is_broken(self) -> bool:
@@ -187,14 +378,8 @@ class GatewayConnection:
     def _terminate(self) -> None:
         self._closed.set()
         self._broken.set()
+        self._terminate_tree()
         process = self._proc
-        if process.poll() is None:
-            process.terminate()
-            try:
-                process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
         if process.stdin is not None:
             try:
                 process.stdin.close()
@@ -207,6 +392,9 @@ class GatewayConnection:
                 pass
         if self._reader.is_alive():
             self._reader.join(timeout=1)
+        if os.name == "nt" and self._job_handle:
+            _kernel32.CloseHandle(self._job_handle)
+            self._job_handle = None
 
     def request(self, method: str, params: dict[str, Any] | None = None) -> Any:
         if self._closed.is_set() or self._broken.is_set():
@@ -236,6 +424,8 @@ class GatewayConnection:
                 )
             except (TypeError, ValueError) as exc:
                 raise GatewayProtocolError("request is not JSON-serializable") from exc
+            if len(data) > self._max_request_bytes:
+                raise GatewayProtocolError("request exceeds maximum size")
             try:
                 assert self._proc.stdin is not None
                 self._proc.stdin.write(data)

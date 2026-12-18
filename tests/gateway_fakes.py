@@ -6,7 +6,10 @@ The fake runs in the child process. The parent only sees JSON-RPC responses.
 from __future__ import annotations
 
 import copy
+import json
+import os
 import threading
+import time
 from typing import Any
 
 import ccxt
@@ -25,7 +28,16 @@ class FakeExchange:
         self._exit_after = scenario.get("exit_after")
         self._exit_after_response = False
         self._calls_path = scenario.get("calls_path")
+        self._pid_path = scenario.get("pid_path")
+        self._env_path = scenario.get("env_path")
+        self._delay_ms = float(scenario.get("delay_ms", 0))
         self._lock = threading.Lock()
+        if self._pid_path:
+            with open(self._pid_path, "a", encoding="utf-8") as handle:
+                handle.write(f"{os.getpid()}\n")
+        if self._env_path:
+            with open(self._env_path, "w", encoding="utf-8") as handle:
+                json.dump(dict(os.environ), handle)
 
     def _record(self, method: str) -> None:
         with self._lock:
@@ -58,8 +70,24 @@ class FakeExchange:
     def _rows(self, method: str, since: int | None, limit: int) -> list[list[Any]]:
         rows = copy.deepcopy(self.scenario.get(method, {}).get("rows", []))
         if since is not None:
-            rows = [row for row in rows if row[0] >= since]
-        rows.sort(key=lambda row: row[0])
+            filtered: list[list[Any]] = []
+            for row in rows:
+                timestamp = row[0]
+                # Preserve malformed rows: filtering them here would hide the
+                # data defect behind a transport error. The parent validator
+                # must reject them with a typed error.
+                if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+                    filtered.append(row)
+                elif timestamp >= since:
+                    filtered.append(row)
+            rows = filtered
+        def _sort_key(row: list[Any]) -> tuple[int, float]:
+            timestamp = row[0]
+            if isinstance(timestamp, bool) or not isinstance(timestamp, (int, float)):
+                return (1, 0.0)
+            return (0, float(timestamp))
+
+        rows.sort(key=_sort_key)
         return rows[:limit]
 
     def _maybe_exit(self) -> None:
@@ -70,6 +98,8 @@ class FakeExchange:
     def fetch_ohlcv(self, symbol, timeframe, since=None, limit=1000):
         self._record("fetch_ohlcv")
         self._maybe_error("fetch_ohlcv")
+        if self._delay_ms:
+            time.sleep(self._delay_ms / 1000.0)
         pages = self.scenario.get("pages")
         if pages is not None:
             page = pages[min(self._page_index, len(pages) - 1)]
