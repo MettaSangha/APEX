@@ -222,8 +222,30 @@ def test_assess_quality_fails_closed_on_partial_window():
     assert any("expected 10" in error and "8" in error for error in partial_quality.errors)
     assert assess_quality(full, expected_rows=10).passed is True
     assert assess_quality(full, expected_rows=11).passed is False
+    assert assess_quality(full.iloc[2:], expected_rows=10).passed is False
     assert assess_quality(partial, expected_rows=-1).passed is False
     assert assess_quality(_quality_frame(1), expected_rows=True).passed is False
+
+
+def test_assess_quality_expected_rows_contract_edges():
+    from apex.backtest.panel import assess_quality
+
+    full = _quality_frame(10)
+    partial = full.iloc[:8]
+    for value in (np.int64(10), np.int32(10), np.uint64(10)):
+        assert assess_quality(full, expected_rows=value).passed is True
+        assert assess_quality(partial, expected_rows=value).passed is False
+    assert assess_quality(pd.DataFrame(), expected_rows=0).passed is False
+    assert assess_quality("not a frame", expected_rows=10).passed is False
+    multi = pd.concat(
+        [
+            _quality_frame(10).assign(symbol="AAA/USD"),
+            _quality_frame(10).assign(symbol="BBB/USD"),
+        ],
+        ignore_index=True,
+    )
+    assert assess_quality(multi, expected_rows=20).passed is True
+    assert assess_quality(multi, expected_rows=19).passed is False
 
 
 def test_fold_return_derivation_uses_exact_bar_counts_and_reconciles():

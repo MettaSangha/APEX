@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import numbers
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Sequence
@@ -189,15 +190,16 @@ def assess_quality(
     silently discard overlapping coverage.
 
     ``expected_rows`` is an optional caller contract: the total number of rows
-    expected for the requested window. When supplied, a partial/trailing or
-    extra frame fails closed instead of being reported as a complete window.
+    expected for the requested window (an integral value, including NumPy
+    integers). When supplied, a partial/trailing or extra frame fails closed
+    instead of being reported as a complete window.
     """
     if not isinstance(bars, pd.DataFrame):
         return DataQuality(0, (), None, 0, 0, 0, 0, 0, 0, 0, ("bars must be a pandas DataFrame",))
     if expected_rows is not None:
         if (
             isinstance(expected_rows, bool)
-            or not isinstance(expected_rows, int)
+            or not isinstance(expected_rows, numbers.Integral)
             or expected_rows < 0
         ):
             return DataQuality(
