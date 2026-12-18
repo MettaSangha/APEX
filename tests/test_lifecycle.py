@@ -382,6 +382,35 @@ def test_repeated_child_crashes_open_circuit_and_stop_respawning(tmp_path) -> No
         client.close()
 
 
+def test_default_gateway_command_uses_dash_p() -> None:
+    from apex.data.adapter import _default_gateway_command
+
+    command = _default_gateway_command(True)
+    assert command[:3] == [sys.executable, "-P", "-m"]
+
+
+def test_dash_p_prevents_hostile_cwd_shadowing(tmp_path) -> None:
+    hostile = tmp_path / "hostile"
+    (hostile / "apex").mkdir(parents=True)
+    marker = tmp_path / "hostile-apex-executed.txt"
+    (hostile / "apex" / "__init__.py").write_text(
+        f"open({str(marker)!r}, 'w', encoding='utf-8').write('executed')\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = ""
+    result = subprocess.run(
+        [sys.executable, "-P", "-c", "import apex"],
+        cwd=hostile,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert not marker.exists(), "hostile cwd apex package was imported despite -P"
+    assert result.returncode != 0
+
+
 def test_spawn_rate_limit_bounds_respawn_storm(tmp_path) -> None:
     pid_path = tmp_path / "child.pid"
     client = _make_client(

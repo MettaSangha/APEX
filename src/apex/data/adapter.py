@@ -518,7 +518,9 @@ def _validate_mapping(value: Any, label: str) -> dict[str, Any]:
 
 def _default_gateway_command(enable_rate_limit: bool) -> list[str]:
     flag = "--enable-rate-limit" if enable_rate_limit else "--no-enable-rate-limit"
-    return [sys.executable, "-m", "apex.data.gateway", flag]
+    # -P keeps the child's cwd/script directory off sys.path for -m commands,
+    # preventing a hostile cwd from shadowing the trusted apex package.
+    return [sys.executable, "-P", "-m", "apex.data.gateway", flag]
 
 
 class PublicMarketDataClient:
