@@ -17,7 +17,8 @@ import sys
 import threading
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
-from typing import Any
+from pathlib import Path
+from typing import Any, Sequence
 
 from .gateway import loads_strict
 
@@ -103,21 +104,64 @@ _ALLOWED_CHILD_ENV = frozenset(
         "LOCALAPPDATA",
         "SSL_CERT_FILE",
         "SSL_CERT_DIR",
-        "PYTHONPATH",
     }
 )
 
 
-def _child_environment() -> dict[str, str]:
+def _normalize_trusted_paths(paths: Sequence[str]) -> list[str]:
+    """Normalize trusted PYTHONPATH entries.
+
+    Relative, empty, and duplicate entries are dropped. A relative entry is
+    unsafe because it resolves against the child's working directory, which is
+    not part of the trusted set.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in paths:
+        text = str(raw)
+        if not text:
+            continue
+        path = Path(text)
+        if not path.is_absolute():
+            continue
+        key = os.path.normcase(str(path))
+        if key not in seen:
+            seen.add(key)
+            out.append(str(path))
+    return out
+
+
+def _derive_trusted_pythonpath() -> list[str]:
+    """Return the directory containing the imported apex package, if known."""
+    for entry in sys.path:
+        if not entry:
+            continue
+        candidate = Path(entry)
+        if (candidate / "apex" / "__init__.py").is_file():
+            return _normalize_trusted_paths([str(candidate)])
+    return []
+
+
+def _child_environment(
+    trusted_pythonpath: Sequence[str] | None = None,
+) -> dict[str, str]:
     """Build the explicit child environment allowlist.
 
-    The child is trusted by default, but it must not inherit credentials or
-    unrelated variables from the research process. PATH is rebuilt from the
-    interpreter directory plus system directories; PYTHONPATH is preserved only
-    when the parent set it (source-tree child startup).
+    Inherited PYTHONPATH is never copied. The default trusted list is the
+    directory containing the imported apex package (or an entry on sys.path
+    that contains one). Pass ``trusted_pythonpath`` for external/extension
+    child commands that need additional trusted directories. Empty, relative,
+    and duplicate entries are dropped; the key is omitted when no trusted path
+    remains, rather than set to an empty string (which would mean cwd).
     """
     source = os.environ
     env = {key: source[key] for key in _ALLOWED_CHILD_ENV if key in source}
+    env.pop("PYTHONPATH", None)
+    if trusted_pythonpath is None:
+        trusted_pythonpath = _derive_trusted_pythonpath()
+    entries = _normalize_trusted_paths(trusted_pythonpath)
+    if entries:
+        env["PYTHONPATH"] = os.pathsep.join(entries)
     executable_dir = os.path.dirname(sys.executable)
     system_root = source.get("SYSTEMROOT") or source.get("SystemRoot") or r"C:\Windows"
     if os.name == "nt":
@@ -226,6 +270,7 @@ class GatewayConnection:
         request_timeout: float = 30.0,
         max_response_bytes: int = 64 * 1024 * 1024,
         max_request_bytes: int = 64 * 1024,
+        trusted_pythonpath: Sequence[str] | None = None,
     ) -> None:
         if request_timeout <= 0:
             raise ValueError("request_timeout must be > 0")
@@ -237,6 +282,7 @@ class GatewayConnection:
         self._request_timeout = float(request_timeout)
         self._max_response_bytes = int(max_response_bytes)
         self._max_request_bytes = int(max_request_bytes)
+        self._trusted_pythonpath = trusted_pythonpath
         self._pending: dict[str | int, Future[Any]] = {}
         self._pending_lock = threading.Lock()
         self._request_lock = threading.Lock()
@@ -251,7 +297,7 @@ class GatewayConnection:
             "stdout": subprocess.PIPE,
             "stderr": subprocess.DEVNULL,
             "bufsize": 0,
-            "env": _child_environment(),
+            "env": _child_environment(trusted_pythonpath=self._trusted_pythonpath),
         }
         if os.name == "nt":
             self._job_handle = _kernel32.CreateJobObjectW(None, None)

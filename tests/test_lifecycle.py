@@ -278,8 +278,49 @@ def test_child_environment_is_allowlisted(tmp_path, monkeypatch) -> None:
     assert "AWS_ACCESS_KEY_ID" not in child_env
     assert "SYSTEMROOT" in child_env or "SystemRoot" in child_env
     assert "PATH" in child_env
-    # PYTHONPATH is an explicit allowlist entry so source-tree child startup works.
+    # PYTHONPATH is rebuilt from trusted roots; inherited entries are not copied.
     assert "PYTHONPATH" in child_env
+
+
+def test_child_does_not_inherit_untrusted_pythonpath(tmp_path, monkeypatch) -> None:
+    evil = tmp_path / "evil"
+    evil.mkdir()
+    marker = tmp_path / "untrusted-executed.txt"
+    (evil / "sitecustomize.py").write_text(
+        f"open({str(marker)!r}, 'w', encoding='utf-8').write('executed')\n",
+        encoding="utf-8",
+    )
+    env_path = tmp_path / "child-env.json"
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(evil), str(ROOT / "src")]))
+    client = _make_client(
+        tmp_path,
+        {"ohlcv": {"rows": [BAR]}, "env_path": str(env_path)},
+        max_attempts=1,
+        request_timeout=15.0,
+    )
+    try:
+        assert len(client.fetch_ohlcv("BTC/USD", "1h", limit=1)) == 1
+    finally:
+        client.close()
+    assert not marker.exists(), "untrusted PYTHONPATH entry executed in the gateway child"
+    child_pythonpath = json.loads(env_path.read_text(encoding="utf-8")).get("PYTHONPATH") or ""
+    assert str(evil) not in child_pythonpath
+    assert str(ROOT / "src") in child_pythonpath
+
+
+def test_child_environment_trusted_pythonpath(tmp_path, monkeypatch) -> None:
+    from apex.data.gateway_client import _child_environment
+
+    evil = tmp_path / "evil"
+    evil.mkdir()
+    plugin = tmp_path / "plugin"
+    plugin.mkdir()
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([str(evil), str(ROOT / "src")]))
+    env = _child_environment([str(ROOT / "src"), str(plugin)])
+    child_pythonpath = env.get("PYTHONPATH", "")
+    assert str(evil) not in child_pythonpath
+    assert str(ROOT / "src") in child_pythonpath
+    assert str(plugin) in child_pythonpath
 
 
 def test_connection_rejects_oversized_request_before_write(tmp_path) -> None:

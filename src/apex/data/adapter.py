@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import random
 import re
+from pathlib import Path
 import sys
 import threading
 import time
@@ -56,6 +57,17 @@ from .timeframes import (
 
 
 ALLOWED_METHODS = _GATEWAY_ALLOWED_METHODS - {"hello"}
+
+
+def _apex_import_root() -> list[str]:
+    """Return the directory containing the imported apex package, if known."""
+    import apex
+
+    root = Path(apex.__file__).resolve().parent.parent
+    if (root / "apex" / "__init__.py").is_file():
+        return [str(root)]
+    return []
+
 
 COLUMNS = [
     "timestamp",
@@ -528,6 +540,10 @@ class PublicMarketDataClient:
         Retry policy for transient transport/remote errors.
     request_timeout, max_response_bytes:
         Per-request timeout and response-line byte cap.
+    trusted_pythonpath:
+        Optional explicit trusted PYTHONPATH entries for custom/extension
+        child commands. Defaults to the directory containing the imported
+        apex package. Inherited PYTHONPATH is never copied.
     """
 
     def __init__(
@@ -546,6 +562,7 @@ class PublicMarketDataClient:
         circuit_max_cooldown: float = 30.0,
         spawn_rate_limit: int = 20,
         spawn_rate_window: float = 60.0,
+        trusted_pythonpath: Sequence[str] | None = None,
     ) -> None:
         if max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
@@ -580,6 +597,9 @@ class PublicMarketDataClient:
         self._circuit_max_cooldown = circuit_max_cooldown
         self._spawn_rate_limit = spawn_rate_limit
         self._spawn_rate_window = spawn_rate_window
+        self._trusted_pythonpath = (
+            trusted_pythonpath if trusted_pythonpath is not None else _apex_import_root()
+        )
         self._closed = False
         self._state = "new"
         self._connection: GatewayConnection | None = None
@@ -610,6 +630,7 @@ class PublicMarketDataClient:
             request_timeout=self._request_timeout,
             max_response_bytes=self._max_response_bytes,
             max_request_bytes=self._max_request_bytes,
+            trusted_pythonpath=self._trusted_pythonpath,
         )
 
     def _ensure_connection(self) -> GatewayConnection:
