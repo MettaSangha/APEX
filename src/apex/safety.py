@@ -131,7 +131,7 @@ def assert_binanceus_spot(config: Any) -> None:
         raise SafetyViolation(f"Exchange must be binanceus; got {getattr(exchange, 'id', None)!r}")
     if str(getattr(exchange, "market_type", "")).lower() != "spot":
         raise SafetyViolation(f"Market type must be spot; got {getattr(exchange, 'market_type', None)!r}")
-    if not bool(getattr(exchange, "public_only", False)):
+    if getattr(exchange, "public_only", False) is not True:
         raise SafetyViolation("public_only must be true")
 
 
@@ -141,7 +141,7 @@ def assert_paper_only(config: Any) -> None:
         raise SafetyViolation("Configuration is missing [paper]")
     if str(getattr(paper, "mode", "")).lower() != "paper":
         raise SafetyViolation(f"Paper mode required; got {getattr(paper, 'mode', None)!r}")
-    if bool(getattr(paper, "live_enabled", True)):
+    if getattr(paper, "live_enabled", True) is not False:
         raise SafetyViolation("live_enabled must be false")
 
 
