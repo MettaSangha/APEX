@@ -12,6 +12,7 @@ import hashlib
 import json
 import math
 import os
+import warnings
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -206,8 +207,9 @@ def _pbo_status(folds: int, min_folds: int) -> dict[str, Any]:
     makes PBO not evaluable; the reason names every failed condition so a
     low-fold cycle is not reported as a failed statistical test.
     """
+    if isinstance(min_folds, bool) or not isinstance(min_folds, int) or min_folds < 2:
+        raise ValueError(f"min_folds must be an integer >= 2, got {min_folds!r}")
     folds = int(folds)
-    min_folds = int(min_folds)
     reasons: list[str] = []
     if folds < 4:
         reasons.append("fewer than 4 folds")
@@ -657,12 +659,15 @@ def _statistical_audit(
         "total_return": _safe_float(summary.get("total_return")),
         "bootstrap_ci_low": _safe_float(bootstrap.get("ci_low")),
         "bootstrap_ci_high": _safe_float(bootstrap.get("ci_high")),
-        "deflated_sharpe": _safe_float(dsr.get("dsr")),
-        "pbo": _safe_float(pbo.get("pbo")),
+        "deflated_sharpe": dsr.get("dsr") if dsr.get("evaluated") else None,
+        "pbo": pbo.get("pbo") if pbo.get("evaluated") else None,
         "pbo_eligible": bool(pbo.get("pbo_eligible", pbo.get("evaluated", False))),
         "pbo_evaluated": bool(pbo.get("evaluated", False)),
         "pbo_reason": pbo.get("reason"),
-        "multiple_testing_rejected": candidate_id in multiple_testing.get("rejected_holm_bh", []),
+        # Null rejected after adjustment = significant = passes MT; the
+        # candidate is MT-rejected when NOT significant. Pass 2 overwrites
+        # with the full-family verdict including evaluability.
+        "multiple_testing_rejected": candidate_id not in multiple_testing.get("rejected_holm_bh", []),
         "multiple_testing_n_tests": multiple_testing.get("n_tests"),
         "limits": {"min_validation_dsr": min_dsr, "max_pbo": max_pbo},
         "pass": bool(
@@ -712,6 +717,8 @@ def _verify_resume_bundle(
         "evidence/fold_results.jsonl",
         "evidence/coverage_rejections.json",
         "evidence/candidate_metrics.jsonl",
+        "evidence/candidate_fold_results.jsonl",
+        "evidence/variant_fold_results.jsonl",
         "evidence/events.jsonl",
     )
     missing = [name for name in required if not (output_root / name).is_file()]
@@ -750,6 +757,8 @@ def _verify_resume_bundle(
     for name in (
         "evidence/fold_results.jsonl",
         "evidence/candidate_metrics.jsonl",
+        "evidence/candidate_fold_results.jsonl",
+        "evidence/variant_fold_results.jsonl",
         "evidence/events.jsonl",
     ):
         try:
@@ -763,12 +772,14 @@ def _verify_resume_bundle(
         except (OSError, UnicodeDecodeError):
             return f"{name} is unreadable"
         if not lines:
-            # A genuine zero-candidate cycle (all coverage-rejected)
-            # produces empty candidate_metrics; anything else empty is
-            # not a bundle a completed cycle can produce.
-            if name == "evidence/candidate_metrics.jsonl" and not candidates_payload[
-                "candidates"
-            ]:
+            # Genuine emptiness is narrow: candidate_fold_results is empty
+            # only when no hypothesis selected a variant in any fold.
+            # Anything else empty is not a bundle a completed cycle can
+            # produce (tombstones keep candidate_metrics non-empty).
+            if name == "evidence/candidate_fold_results.jsonl" and not any(
+                entry.get("selected_variants")
+                for entry in candidates_payload["candidates"]
+            ):
                 continue
             return f"{name} is empty; a genuine completed cycle cannot produce it"
         for line in lines:
@@ -873,8 +884,10 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         data_audit = _data_audit(panel, folds, quality)
         manifest["folds"] = folds
         manifest["data_audit"] = data_audit
-        pbo_status = _pbo_status(len(folds), int(config["min_folds"]))
+        pbo_status = _pbo_status(len(folds), config["min_folds"])
         manifest["pbo_status"] = pbo_status
+        for warning in pbo_status["warnings"]:
+            warnings.warn(warning, UserWarning, stacklevel=2)
         manifest["validation"] = {
             "pbo": pbo_status,
             "folds_requested": int(config["folds"]),
@@ -916,6 +929,11 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             hypothesis.id: [] for hypothesis in hypotheses
         }
         chosen_by_hypothesis: dict[str, str] = {}
+        # Per-variant OOS return moments across folds, for the cross-trial
+        # Sharpe variance DSR requires (T9): variant_id -> [n, sum, sumsq,
+        # folds_valid]. Only complete-coverage variants enter the variance.
+        variant_moments: dict[str, list[float]] = {}
+        baseline_by_fold: dict[int, dict[str, Any]] = {}
 
         # Standardized fold execution: every variant is run on train and test,
         # the train objective selects the variant, and only the test fold is
@@ -952,6 +970,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             )
             if baseline_metrics.get("valid"):
                 baseline_fold_records.append(baseline_metrics)
+                baseline_by_fold[int(fold["fold_id"])] = baseline_metrics
 
             valid = {
                 variant_id: metrics
@@ -1006,10 +1025,17 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                         f"variant {variant_id} has no hypothesis mapping during fold evidence"
                     )
                 is_chosen = chosen_by_hypothesis.get(hypothesis_id) == variant_id
+                moments = variant_moments.setdefault(variant_id, [0.0, 0.0, 0.0, 0.0])
+                returns = [float(value) for value in metrics.get("test_returns", [])]
+                moments[0] += len(returns)
+                moments[1] += sum(returns)
+                moments[2] += sum(value * value for value in returns)
+                moments[3] += 1
                 candidate_fold_records[hypothesis_id].append(
                     {
                         "fold_id": fold["fold_id"],
                         "variant_id": variant_id,
+                        "train_sharpe": _safe_float(metrics.get("train_sharpe")),
                         "effective_test_start": int(metrics.get("effective_test_start", fold["test_start"])),
                         "effective_test_end": int(metrics["effective_test_end"]),
                         "effective_train_start": int(metrics.get("effective_train_start", fold["train_start"])),
@@ -1034,6 +1060,49 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         coverage_rejections: dict[str, str] = {}
         fold_sharpes_for_testing: dict[str, list[float]] = {}
         fold_sharpes_for_pbo: dict[str, list[float]] = {}
+
+        def _tombstone(hypothesis, reason, selected_records):
+            """Candidate record for an attempted hypothesis that failed
+            coverage (T7). It is preserved, counted in the multiple-testing
+            family with p=1.0, recorded in the registry as REJECTED, and
+            can never be promoted. Evidence fields are explicitly null /
+            unevaluable rather than absent."""
+            return {
+                "candidate_id": hypothesis.candidate_id,
+                "hypothesis_id": hypothesis.id,
+                "title": hypothesis.title,
+                "family": hypothesis.family,
+                "statement": hypothesis.statement,
+                "math": hypothesis.math,
+                "rationale": hypothesis.rationale,
+                "falsification": hypothesis.falsification,
+                "selected_variants": [
+                    str(record["variant_id"]) for record in selected_records
+                ],
+                "selection_frequency": {},
+                "fold_sharpes": [],
+                "oos_returns": [],
+                "summary": None,
+                "bootstrap": {"evaluated": False},
+                "dsr": {"evaluated": False, "dsr": None, "reason": reason},
+                "pbo": {"evaluated": False, "pbo": None, "reason": reason},
+                "stress": {"valid": False, "sharpe": None, "total_return": None,
+                           "max_drawdown": None, "error": reason},
+                "regime": {"evaluated": False, "reason": reason, "regimes": []},
+                "risk": {"passed": False, "reason": reason},
+                "adversarial": {"survived": False, "reason": reason},
+                "statistical": {"pass": False, "reason": reason},
+                "parameter_sensitivity": {"evaluated": False, "reason": reason},
+                "lifecycle": "REJECTED",
+                "rejection_stage": "coverage",
+                "rejection_reason": f"Coverage rejected: {reason}",
+                "rank": None,
+                "limitations": [
+                    "Coverage-rejected before evidence construction; preserved "
+                    "for multiple-testing accounting (T7).",
+                ],
+                "registry_run_id": None,
+            }
         all_fold_ids = {int(fold["fold_id"]) for fold in folds}
         folds_by_id = {int(fold["fold_id"]): fold for fold in folds}
         for hypothesis in hypotheses:
@@ -1041,16 +1110,21 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             selected_records = [record for record in records if record.get("selected")]
             if not selected_records:
                 coverage_rejections[hypothesis.id] = "no valid fold selection"
+                candidates.append(
+                    _tombstone(hypothesis, "no valid fold selection", selected_records)
+                )
                 continue
             selected_records = sorted(selected_records, key=lambda record: int(record["fold_id"]))
             selected_fold_ids = {int(record["fold_id"]) for record in selected_records}
             missing_folds = sorted(all_fold_ids - selected_fold_ids)
             if missing_folds or len(selected_records) != len(all_fold_ids):
-                coverage_rejections[hypothesis.id] = (
+                reason = (
                     "incomplete fold coverage: missing folds "
                     + ", ".join(str(fold_id) for fold_id in missing_folds)
                     + f"; selected {len(selected_records)}/{len(all_fold_ids)}"
                 )
+                coverage_rejections[hypothesis.id] = reason
+                candidates.append(_tombstone(hypothesis, reason, selected_records))
                 continue
             oos_returns: list[float] = []
             fold_sharpes: list[float] = []
@@ -1096,9 +1170,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 fold_sharpes.append(fold_sharpe)
             if coverage_error is not None:
                 coverage_rejections[hypothesis.id] = coverage_error
+                candidates.append(
+                    _tombstone(hypothesis, coverage_error, selected_records)
+                )
                 continue
             if not oos_returns:
                 coverage_rejections[hypothesis.id] = "no out-of-sample returns"
+                candidates.append(
+                    _tombstone(hypothesis, "no out-of-sample returns", selected_records)
+                )
                 continue
             fold_sharpes_for_testing[hypothesis.id] = fold_sharpes
             fold_sharpes_for_pbo[hypothesis.id] = fold_sharpes
@@ -1111,29 +1191,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             )
             summary = summary_bundle["summary"]
             bootstrap = summary_bundle["bootstrap"]
-            dsr = stats_lib.deflated_sharpe_ratio(
-                _safe_float(summary.get("sharpe")) / math.sqrt(PERIODS_PER_YEAR),
-                n_observations=int(len(oos_returns)),
-                n_trials=len(variants),
-                skew=_safe_float(summary.get("skewness")),
-                kurtosis=_safe_float(summary.get("kurtosis")),
-            )
-            pbo: dict[str, Any] = dict(
-                stats_lib.probability_of_backtest_overfitting(
-                    fold_sharpes_for_pbo, n_groups=4
-                )
-            )
-            pbo.update(
-                {
-                    "folds": len(folds),
-                    "min_folds": int(config["min_folds"]),
-                    "pbo_min_folds": 4,
-                    "pbo_eligible": bool(pbo_status["eligible"]),
-                }
-            )
-            if not pbo_status["eligible"]:
-                pbo["evaluated"] = False
-                pbo["reason"] = pbo_status["reason"] or "PBO not evaluable"
+            # DSR, PBO, and the statistical audit are cycle-level (T4/T9):
+            # PBO is computed once on the complete-coverage family and DSR
+            # needs the cross-trial variance across all variants, so both
+            # are filled in pass 2 with identical cycle statistics for
+            # every candidate. Placeholders fail closed until then.
+            dsr: dict[str, Any] = {"evaluated": False, "dsr": None,
+                                   "reason": "pending cycle-level pass"}
+            pbo: dict[str, Any] = {"evaluated": False, "pbo": None,
+                                   "reason": "pending cycle-level pass"}
 
             # Cost stress uses the same walk-forward selection, re-run at
             # doubled explicit costs for each selected fold.
@@ -1219,17 +1285,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             adversarial = _adversarial_audit(
                 summary, stress, {str(i): value for i, value in enumerate(fold_sharpes)}, sensitivity, limits
             )
-            statistical = _statistical_audit(
-                summary,
-                bootstrap,
-                dsr,
-                pbo,
-                {"rejected_holm_bh": []},
-                hypothesis.id,
-                limits,
-            )
-            # Multiple testing is cross-candidate and needs all summaries, so
-            # it is filled after all candidates have fold evidence.
+            # Statistical audit needs cycle-level DSR/PBO/multiple-testing;
+            # filled in pass 2. Placeholder fails closed.
+            statistical = {"pass": False, "reason": "pending cycle-level pass"}
             candidate = {
                 "candidate_id": hypothesis.candidate_id,
                 "hypothesis_id": hypothesis.id,
@@ -1254,6 +1312,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "statistical": statistical,
                 "parameter_sensitivity": sensitivity,
                 "lifecycle": "IN_VALIDATION",
+                "rejection_stage": None,
                 "rejection_reason": None,
                 "limitations": [
                     "Synthetic/public 1-hour data; no intraday order book or depth.",
@@ -1264,40 +1323,146 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             }
             candidates.append(candidate)
 
-        # Multiple testing across the candidate set, using each candidate's
-        # per-fold walk-forward selected Sharpe.
-        if candidates:
-            mt = stats_lib.multiple_testing(
-                {candidate["hypothesis_id"]: candidate["fold_sharpes"] for candidate in candidates},
-                alpha=0.05,
-                min_folds=int(config["min_folds"]),
+        # ---- Pass 2: cycle-level statistics (T4/T7/T9) ----
+        # PBO once, on the complete-coverage family only; the identical
+        # dict goes to every candidate, tombstones included. Computing it
+        # inside the per-hypothesis loop (the previous behavior) gave the
+        # first candidates a different, unevaluable statistic than later
+        # ones for the same cycle.
+        complete_ids = [
+            candidate["hypothesis_id"]
+            for candidate in candidates
+            if candidate.get("rejection_stage") != "coverage"
+        ]
+        cycle_pbo: dict[str, Any] = dict(
+            stats_lib.probability_of_backtest_overfitting(
+                fold_sharpes_for_pbo, n_groups=4
+            )
+        )
+        cycle_pbo.update(
+            {
+                "folds": len(folds),
+                "min_folds": config["min_folds"],
+                "pbo_min_folds": 4,
+                "pbo_eligible": bool(pbo_status["eligible"]),
+                "n_strategies_attempted": len(candidates),
+                "n_strategies_evaluated": len(complete_ids),
+            }
+        )
+        if not pbo_status["eligible"]:
+            cycle_pbo["evaluated"] = False
+            cycle_pbo["pbo"] = None
+            cycle_pbo["reason"] = pbo_status["reason"] or "PBO not evaluable"
+        elif not cycle_pbo.get("evaluated"):
+            cycle_pbo["reason"] = (
+                f"{cycle_pbo.get('reason')}: {len(complete_ids)} of "
+                f"{len(candidates)} attempted hypotheses have complete "
+                "fold coverage"
+            )
+        for candidate in candidates:
+            candidate["pbo"] = dict(cycle_pbo)
+
+        # Cross-trial Sharpe variance for DSR (T9): per-variant per-bar
+        # Sharpe over complete-coverage variants, variance across them.
+        # Fewer than 3 such variants -> DSR unevaluable for every
+        # candidate; no fabricated fallback.
+        variant_sharpes: list[float] = []
+        for variant_id, (n, total, total_sq, folds_valid) in variant_moments.items():
+            if folds_valid != len(folds) or n < 2:
+                continue
+            mean = total / n
+            variance = (total_sq - n * mean * mean) / (n - 1)
+            if variance > 0:
+                variant_sharpes.append(mean / math.sqrt(variance))
+        if len(variant_sharpes) >= 3:
+            trial_sr_variance: float | None = float(
+                np.var(variant_sharpes, ddof=1)
             )
         else:
-            mt = {
-                "method": "no candidates",
-                "alpha": 0.05,
-                "p_values": {},
-                "holm_p": {},
-                "bh_q": {},
-                "rejected_holm_bh": [],
-                "n_tests": 0.0,
-                "evaluated": False,
-            }
-        mt_evaluated = bool(mt.get("evaluated", True))
+            trial_sr_variance = None
+        dsr_trial_info = {
+            "n_trials": len(variants),
+            "n_variants_in_variance": len(variant_sharpes),
+            "trial_sr_variance": trial_sr_variance,
+            "trial_sr_sd": (
+                math.sqrt(trial_sr_variance)
+                if trial_sr_variance is not None
+                else None
+            ),
+            "note": (
+                "n_trials is the declared variant count (effective "
+                "independent trials unknown; variants are correlated). "
+                "Candidate OOS returns are a walk-forward-selected "
+                "composite, not a single BLP trial; DSR is a screening "
+                "statistic under iid assumptions."
+            ),
+        }
+        limits = {
+            "min_fold_sharpe": float(config["min_fold_sharpe"]),
+            "max_parameter_sensitivity": float(config["max_parameter_sensitivity"]),
+            "min_validation_dsr": float(config["min_validation_dsr"]),
+            "max_pbo": float(config["max_pbo"]),
+            "max_drawdown": float(config["max_drawdown"]),
+            "max_cvar_95": float(config["max_cvar_95"]),
+            "min_worst_bar": float(config["min_worst_bar"]),
+            "min_stress_sharpe": float(config["min_stress_sharpe"]),
+        }
+        for candidate in candidates:
+            if candidate.get("rejection_stage") == "coverage":
+                continue
+            summary = candidate["summary"]
+            candidate["dsr"] = dict(
+                stats_lib.deflated_sharpe_ratio(
+                    _safe_float(summary.get("sharpe")) / math.sqrt(PERIODS_PER_YEAR),
+                    n_observations=int(len(candidate["oos_returns"])),
+                    n_trials=len(variants),
+                    skew=_safe_float(summary.get("skewness")),
+                    kurtosis=_safe_float(summary.get("kurtosis")),
+                    sr_variance=trial_sr_variance,
+                )
+            )
+            candidate["dsr"]["n_variants_in_variance"] = len(variant_sharpes)
+            candidate["statistical"] = _statistical_audit(
+                summary,
+                candidate["bootstrap"],
+                candidate["dsr"],
+                candidate["pbo"],
+                {"rejected_holm_bh": []},
+                candidate["hypothesis_id"],
+                limits,
+            )
+
+        # Multiple testing over the complete attempted family (T7):
+        # coverage-rejected tombstones enter with p=1.0 and count in
+        # n_tests. An unevaluable candidate fails only itself.
+        mt = stats_lib.multiple_testing(
+            {candidate["hypothesis_id"]: candidate["fold_sharpes"] for candidate in candidates},
+            alpha=0.05,
+            min_folds=config["min_folds"],
+        )
         mt_not_evaluated = set(mt.get("not_evaluated", []))
         for candidate in candidates:
             candidate["multiple_testing"] = mt
-            candidate["statistical"]["multiple_testing_evaluated"] = mt_evaluated
-            candidate["statistical"]["multiple_testing_not_evaluated"] = candidate["hypothesis_id"] in mt_not_evaluated
+            if candidate.get("rejection_stage") == "coverage":
+                continue
+            candidate_not_evaluated = candidate["hypothesis_id"] in mt_not_evaluated
+            candidate["statistical"]["multiple_testing_evaluated"] = (
+                not candidate_not_evaluated
+            )
+            candidate["statistical"]["multiple_testing_not_evaluated"] = (
+                candidate_not_evaluated
+            )
             candidate["statistical"]["multiple_testing_rejected"] = (
-                candidate["hypothesis_id"] in mt.get("rejected_holm_bh", [])
-                or not mt_evaluated
+                candidate["hypothesis_id"] not in mt.get("rejected_holm_bh", [])
+                or candidate_not_evaluated
             )
             candidate["statistical"]["multiple_testing_n_tests"] = mt.get("n_tests")
             candidate["statistical"]["pass"] = bool(
                 candidate["statistical"]["pass"]
                 and not candidate["statistical"]["multiple_testing_rejected"]
             )
+            if candidate.get("rejection_stage") == "coverage":
+                continue
             pbo_evaluable = bool(candidate["pbo"].get("evaluated", False))
             pbo_reason = candidate["pbo"].get("reason") or "PBO not evaluable"
             validation = bool(
@@ -1320,7 +1485,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 reasons.extend(
                     label
                     for label, condition in (
-                        ("multiple testing not evaluable", bool(mt.get("evaluated", True))),
+                        ("multiple testing not evaluable", not candidate_not_evaluated),
                         ("risk limits", candidate["risk"]["passed"]),
                         ("adversarial challenge", candidate["adversarial"]["survived"]),
                         ("DSR evaluated", bool(candidate["dsr"].get("evaluated"))),
@@ -1335,6 +1500,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 ):
                     reasons.append(str(sensitivity_reason))
                 candidate["lifecycle"] = "REJECTED"
+                candidate["rejection_stage"] = "validation"
                 candidate["rejection_reason"] = (
                     "Independent validation failed: " + "; ".join(reasons)
                 )
@@ -1347,6 +1513,84 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             else:
                 candidate["lifecycle"] = "CONDITIONALLY_ACCEPTED"
                 candidate["rejection_reason"] = None
+
+        # T6 evidence tables: selected row per hypothesis x fold, and every
+        # attempted variant x fold including invalid rows with their errors.
+        # The legacy fold_results (one global winner per fold) is unchanged.
+        candidate_fold_results: list[dict[str, Any]] = []
+        variant_fold_results: list[dict[str, Any]] = []
+        for hypothesis in hypotheses:
+            for record in sorted(
+                candidate_fold_records.get(hypothesis.id, []),
+                key=lambda r: (int(r["fold_id"]), str(r["variant_id"])),
+            ):
+                fold_id = int(record["fold_id"])
+                baseline_metrics = baseline_by_fold.get(fold_id, {})
+                row = {
+                    "hypothesis_id": hypothesis.id,
+                    "candidate_id": hypothesis.candidate_id,
+                    "variant_id": record["variant_id"],
+                    "fold_id": fold_id,
+                    "valid": True,
+                    "error": None,
+                    "selected": bool(record.get("selected")),
+                    "global_selected": bool(record.get("global_selected")),
+                    "train_sharpe": record.get("train_sharpe"),
+                    "test_sharpe": record.get("test_sharpe"),
+                    "test_total_return": record.get("test_total_return"),
+                    "test_max_drawdown": record.get("test_max_drawdown"),
+                    "test_trades": record.get("test_trades"),
+                    "effective_train_start": record.get("effective_train_start"),
+                    "effective_test_start": record.get("effective_test_start"),
+                    "effective_test_end": record.get("effective_test_end"),
+                    "baseline_test_sharpe": (
+                        _safe_float(baseline_metrics.get("test_sharpe"))
+                        if baseline_metrics.get("valid")
+                        else None
+                    ),
+                }
+                variant_fold_results.append(row)
+                if record.get("selected"):
+                    candidate_fold_results.append(row)
+            for invalid in invalid_variant_folds.get(hypothesis.id, []):
+                variant_fold_results.append(
+                    {
+                        "hypothesis_id": hypothesis.id,
+                        "candidate_id": hypothesis.candidate_id,
+                        "variant_id": invalid["variant_id"],
+                        "fold_id": int(invalid["fold_id"]),
+                        "valid": False,
+                        "error": invalid["error"],
+                        "selected": False,
+                        "global_selected": False,
+                        "train_sharpe": None,
+                        "test_sharpe": None,
+                        "test_total_return": None,
+                        "test_max_drawdown": None,
+                        "test_trades": None,
+                        "effective_train_start": None,
+                        "effective_test_start": None,
+                        "effective_test_end": None,
+                        "baseline_test_sharpe": None,
+                    }
+                )
+        variant_fold_results.sort(
+            key=lambda r: (r["hypothesis_id"], r["fold_id"], str(r["variant_id"]))
+        )
+        candidate_fold_results.sort(
+            key=lambda r: (r["hypothesis_id"], r["fold_id"])
+        )
+        hypothesis_lifecycle = {
+            "attempted": len(candidates),
+            "complete_coverage": len(complete_ids),
+            "coverage_rejected": len(candidates) - len(complete_ids),
+            "by_lifecycle": {
+                lifecycle: sum(
+                    1 for c in candidates if c["lifecycle"] == lifecycle
+                )
+                for lifecycle in sorted({c["lifecycle"] for c in candidates})
+            },
+        }
 
         # Rank by a transparent, pre-declared composite: DSR first, then
         # net OOS Sharpe, then drawdown quality.  Rejection is not a rank.
@@ -1400,7 +1644,12 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     },
                     metrics=metrics,
                     dataset=panel,
-                    status="COMPLETED",
+                    status=(
+                        "REJECTED"
+                        if candidate.get("rejection_stage") == "coverage"
+                        else "COMPLETED"
+                    ),
+                    recorded_by="apex-tournament",
                     notes=candidate["rejection_reason"] or candidate["lifecycle"],
                     seed=config["seed"],
                 )
@@ -1414,11 +1663,11 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "hypothesis_id": candidate["hypothesis_id"],
                 "title": candidate["title"],
                 "lifecycle": candidate["lifecycle"],
-                "dsr": _safe_float(candidate["dsr"].get("dsr")),
+                "dsr": candidate["dsr"].get("dsr"),
                 "sharpe": _safe_float(candidate["summary"].get("sharpe")),
                 "total_return": _safe_float(candidate["summary"].get("total_return")),
                 "max_drawdown": _safe_float(candidate["summary"].get("max_drawdown")),
-                "pbo": _safe_float(candidate["pbo"].get("pbo")),
+                "pbo": candidate["pbo"].get("pbo"),
                 "stress_sharpe": _safe_float(candidate["stress"].get("sharpe")),
             }
             for candidate in sorted(
@@ -1437,6 +1686,11 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 },
                 "folds": folds,
                 "fold_results": fold_results,
+                "candidate_fold_results": candidate_fold_results,
+                "variant_fold_results": variant_fold_results,
+                "hypothesis_lifecycle": hypothesis_lifecycle,
+                "cycle_pbo": cycle_pbo,
+                "dsr_trials": dsr_trial_info,
                 "coverage_rejections": coverage_rejections,
                 "baseline_fold_records": baseline_fold_records,
                 "candidates": candidates,
@@ -1498,6 +1752,12 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         )
         evidence_dir = output_root / "evidence"
         _atomic_write_jsonl(evidence_dir / "fold_results.jsonl", fold_results)
+        _atomic_write_jsonl(
+            evidence_dir / "candidate_fold_results.jsonl", candidate_fold_results
+        )
+        _atomic_write_jsonl(
+            evidence_dir / "variant_fold_results.jsonl", variant_fold_results
+        )
         _atomic_write_json(evidence_dir / "coverage_rejections.json", coverage_rejections)
         _atomic_write_jsonl(evidence_dir / "candidate_metrics.jsonl", candidates)
 
@@ -1560,12 +1820,24 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "title": candidate["title"],
                     "lifecycle": candidate["lifecycle"],
                     "rank": candidate.get("rank"),
-                    "dsr": _safe_float(candidate["dsr"].get("dsr")),
-                    "sharpe": _safe_float(candidate["summary"].get("sharpe")),
-                    "total_return": _safe_float(candidate["summary"].get("total_return")),
-                    "max_drawdown": _safe_float(candidate["summary"].get("max_drawdown")),
-                    "pbo": _safe_float(candidate["pbo"].get("pbo")),
-                    "stress_sharpe": _safe_float(candidate["stress"].get("sharpe")),
+                    "dsr": candidate["dsr"].get("dsr"),
+                    "sharpe": (
+                        _safe_float(candidate["summary"].get("sharpe"))
+                        if candidate["summary"]
+                        else None
+                    ),
+                    "total_return": (
+                        _safe_float(candidate["summary"].get("total_return"))
+                        if candidate["summary"]
+                        else None
+                    ),
+                    "max_drawdown": (
+                        _safe_float(candidate["summary"].get("max_drawdown"))
+                        if candidate["summary"]
+                        else None
+                    ),
+                    "pbo": candidate["pbo"].get("pbo"),
+                    "stress_sharpe": candidate["stress"].get("sharpe"),
                     "rejection_reason": candidate["rejection_reason"],
                     "registry_run_id": candidate.get("registry_run_id"),
                 }

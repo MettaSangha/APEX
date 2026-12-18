@@ -583,3 +583,70 @@ def test_best_run_all_status_pool_excludes_unverified_validated(tmp_path):
     with ExperimentRegistry(path) as registry:
         assert registry.best_run(experiment, status=None).run_id == completed
         assert registry.best_run(experiment) is None
+
+
+def test_best_run_never_returns_rejected_or_failed(tmp_path):
+    registry = ExperimentRegistry(tmp_path / "registry.sqlite3")
+    experiment_id = registry.create_experiment(name="tombstone-pool")
+    registry.record_run(
+        experiment_id, config={"c": 1}, metrics={"sharpe": 9.9}, dataset=_panel(), status="REJECTED",
+        recorded_by="apex-tournament",
+    )
+    registry.record_run(
+        experiment_id, config={"c": 2}, metrics={"sharpe": 8.8}, dataset=_panel(), status="FAILED",
+        recorded_by="apex-tournament",
+    )
+    assert registry.best_run(experiment_id, status=None) is None
+    completed_id = registry.record_run(
+        experiment_id, config={"c": 3}, metrics={"sharpe": 0.5}, dataset=_panel(), status="COMPLETED",
+        recorded_by="apex-tournament",
+    )
+    best = registry.best_run(experiment_id, status=None)
+    assert best is not None and best.run_id == completed_id
+    # Explicitly requesting the status still returns those runs.
+    rejected = registry.best_run(experiment_id, status="REJECTED")
+    assert rejected is not None and rejected.status == "REJECTED"
+    registry.close()
+
+
+def test_best_run_excludes_legacy_lowercase_statuses(tmp_path):
+    # Pre-A6 registries stored status strings verbatim; lowercase legacy
+    # rows must not leak into selection pools or skip evidence checks.
+    import sqlite3
+
+    path = tmp_path / "registry.sqlite3"
+    registry = ExperimentRegistry(path)
+    experiment_id = registry.create_experiment(name="legacy-pool")
+    completed_id = registry.record_run(
+        experiment_id, config={"c": 1}, metrics={"sharpe": 0.5},
+        dataset=_panel(), status="COMPLETED", recorded_by="apex-tournament",
+    )
+    registry.close()
+    conn = sqlite3.connect(path)
+    columns = [
+        row[1] for row in conn.execute("PRAGMA table_info(runs)").fetchall()
+    ]
+    template = conn.execute("SELECT * FROM runs").fetchone()
+    base = dict(zip(columns, template))
+    for run_id, status, sharpe in (
+        ("legacy-rejected", "rejected", 99.0),
+        ("legacy-validated", " validated ", 98.0),
+    ):
+        row = dict(base)
+        row.update(
+            run_id=run_id, status=status,
+            metrics_json='{"sharpe": %s}' % sharpe, recorded_by=None,
+            identity_hash=run_id,
+        )
+        conn.execute(
+            f"INSERT INTO runs ({', '.join(columns)}) "
+            f"VALUES ({', '.join('?' * len(columns))})",
+            [row[column] for column in columns],
+        )
+    conn.commit()
+    conn.close()
+    registry = ExperimentRegistry(path)
+    best = registry.best_run(experiment_id, status=None)
+    assert best is not None and best.run_id == completed_id
+    assert registry.best_run(experiment_id) is None
+    registry.close()

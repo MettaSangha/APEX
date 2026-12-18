@@ -193,6 +193,12 @@ def _forged_bundle(tmp_path, cycle_id, *, candidates_payload, fold_lines, covera
     (root / "evidence" / "coverage_rejections.json").write_text(coverage, encoding="utf-8")
     (root / "evidence" / "candidate_metrics.jsonl").write_text(metrics_lines, encoding="utf-8")
     (root / "evidence" / "events.jsonl").write_text(events_lines, encoding="utf-8")
+    (root / "evidence" / "candidate_fold_results.jsonl").write_text(
+        '{"hypothesis_id": "FORGED"}\n', encoding="utf-8"
+    )
+    (root / "evidence" / "variant_fold_results.jsonl").write_text(
+        '{"hypothesis_id": "FORGED"}\n', encoding="utf-8"
+    )
     return config
 
 

@@ -794,6 +794,21 @@ class ExperimentRegistry:
         status: str | None = "VALIDATED",
     ) -> RunRecord | None:
         runs = self.list_runs(experiment_id, status=status)
+
+        def _normalized(run: RunRecord) -> str:
+            # Pre-A6 registries stored status strings verbatim, so legacy
+            # rows may carry lowercase/whitespace variants. Pool decisions
+            # must hold against realistic legacy data, not only canonical
+            # statuses.
+            return str(run.status).strip().upper()
+
+        if status is None:
+            # "Best" must never be a failed or rejected attempt (coverage
+            # tombstones are recorded REJECTED, T7). They enter the pool
+            # only when that status is explicitly requested.
+            runs = [
+                run for run in runs if _normalized(run) not in {"REJECTED", "FAILED"}
+            ]
         # Legacy registries can contain self-declared VALIDATED rows from
         # before evidence linkage was enforced. In any selection pool that
         # includes promotion-eligible statuses (the default, or status=None
@@ -801,7 +816,7 @@ class ExperimentRegistry:
         # their recorder is named, exactly as at promotion time.
         verified = []
         for run in runs:
-            if run.status not in PROMOTION_ELIGIBLE_STATUSES:
+            if _normalized(run) not in PROMOTION_ELIGIBLE_STATUSES:
                 verified.append(run)
                 continue
             if not run.recorded_by or not run.recorded_by.strip():
