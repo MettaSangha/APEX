@@ -11,10 +11,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -104,39 +105,81 @@ def _jsonable(value: Any) -> Any:
     return value
 
 
-def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write text durably and atomically: tmp file, fsync, rename, dir fsync.
+
+    A crash leaves either the old file or the complete new file, never a
+    truncated one; fsync makes "written" mean durable across power loss.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(_jsonable(payload), indent=2, sort_keys=True), encoding="utf-8")
-    temporary.replace(path)
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    directory_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+
+
+def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
+    _atomic_write_text(
+        path, json.dumps(_jsonable(payload), indent=2, sort_keys=True)
+    )
+
+
+def _atomic_write_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
+    _atomic_write_text(
+        path,
+        "".join(json.dumps(_jsonable(row), sort_keys=True) + "\n" for row in rows),
+    )
+
+
+#: Config fields that define a cycle's identity. Resume binds to these so a
+#: same-id/different-config request never silently returns stale results.
+_CYCLE_IDENTITY_FIELDS = (
+    "cycle",
+    "bars",
+    "symbols",
+    "timeframe",
+    "seed",
+    "folds",
+    "min_test_bars",
+    "embargo",
+    "bootstrap_n",
+    "bootstrap_block",
+    "min_fold_sharpe",
+    "max_parameter_sensitivity",
+    "min_folds",
+    "cost_stress_multiplier",
+    "min_validation_dsr",
+    "max_pbo",
+    "max_drawdown",
+    "max_cvar_95",
+    "min_worst_bar",
+    "min_stress_sharpe",
+    "fold_bounds",
+    "data_path",
+    "experiment_name",
+)
 
 
 def _cycle_id(config: Mapping[str, Any]) -> str:
     if config.get("cycle_id"):
         return str(config["cycle_id"])
+    # experiment_name binds resume (below) but does not rename cycles:
+    # derived ids stay stable for existing output directories.
     stable = {
-        "cycle": config["cycle"],
-        "bars": config["bars"],
-        "symbols": config["symbols"],
-        "timeframe": config["timeframe"],
-        "seed": config["seed"],
-        "folds": config["folds"],
-        "min_test_bars": config["min_test_bars"],
-        "embargo": config["embargo"],
-        "bootstrap_n": config["bootstrap_n"],
-        "bootstrap_block": config["bootstrap_block"],
-        "min_fold_sharpe": config["min_fold_sharpe"],
-        "max_parameter_sensitivity": config["max_parameter_sensitivity"],
-        "min_folds": config.get("min_folds"),
-        "cost_stress_multiplier": config.get("cost_stress_multiplier"),
-        "min_validation_dsr": config.get("min_validation_dsr"),
-        "max_pbo": config.get("max_pbo"),
-        "max_drawdown": config.get("max_drawdown"),
-        "max_cvar_95": config.get("max_cvar_95"),
-        "min_worst_bar": config.get("min_worst_bar"),
-        "min_stress_sharpe": config.get("min_stress_sharpe"),
-        "fold_bounds": config.get("fold_bounds"),
-        "data_path": config.get("data_path"),
+        field: config.get(field)
+        for field in _CYCLE_IDENTITY_FIELDS
+        if field != "experiment_name"
     }
     digest = hashlib.sha256(json.dumps(stable, sort_keys=True).encode()).hexdigest()[:16]
     return f"APEX-{config['cycle']:03d}-{digest}"
@@ -634,6 +677,110 @@ def _statistical_audit(
     }
 
 
+def _verify_resume_bundle(
+    output_root: Path,
+    existing: Mapping[str, Any],
+    cycle_id: str,
+    config: Mapping[str, Any],
+) -> str | None:
+    """Return a rejection reason, or None if the bundle may be resumed.
+
+    Resume trusts nothing it has not verified: status, cycle binding,
+    config binding, and every evidence file parsed with shape checks. A
+    hand-crafted COMPLETED manifest with dummy evidence is a fresh
+    attempt, never a replayed truth.
+    """
+    if existing.get("status") != "COMPLETED":
+        return f"existing manifest status is {existing.get('status')!r}, not COMPLETED"
+    if existing.get("cycle_id") != cycle_id:
+        return "existing manifest is for a different cycle"
+    recorded_config = existing.get("config")
+    if not isinstance(recorded_config, Mapping):
+        return "existing manifest has no recorded config to bind against"
+    mismatched = [
+        field
+        for field in _CYCLE_IDENTITY_FIELDS
+        if _jsonable(recorded_config.get(field)) != _jsonable(config.get(field))
+    ]
+    if mismatched:
+        return (
+            "existing manifest config differs from requested config on: "
+            + ", ".join(mismatched)
+        )
+    required = (
+        "candidates.json",
+        "evidence/fold_results.jsonl",
+        "evidence/coverage_rejections.json",
+        "evidence/candidate_metrics.jsonl",
+        "evidence/events.jsonl",
+    )
+    missing = [name for name in required if not (output_root / name).is_file()]
+    if missing:
+        return "COMPLETED manifest but evidence missing: " + ", ".join(missing)
+    try:
+        candidates_payload = json.loads(
+            (output_root / "candidates.json").read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return "COMPLETED manifest but candidates.json does not parse"
+    if not isinstance(candidates_payload, Mapping):
+        return "candidates.json is not a mapping"
+    if candidates_payload.get("cycle_id") != cycle_id:
+        return "candidates.json belongs to a different cycle"
+    if not isinstance(candidates_payload.get("candidates"), list):
+        return "candidates.json has no candidate list"
+    if not all(
+        isinstance(entry, Mapping) for entry in candidates_payload["candidates"]
+    ):
+        return "candidates.json candidate entries are not mappings"
+    if _jsonable(existing.get("candidates")) != _jsonable(
+        candidates_payload["candidates"]
+    ):
+        return "manifest candidates contradict candidates.json"
+    try:
+        coverage = json.loads(
+            (output_root / "evidence/coverage_rejections.json").read_text(
+                encoding="utf-8"
+            )
+        )
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return "evidence/coverage_rejections.json does not parse"
+    if not isinstance(coverage, Mapping):
+        return "evidence/coverage_rejections.json is not a mapping"
+    for name in (
+        "evidence/fold_results.jsonl",
+        "evidence/candidate_metrics.jsonl",
+        "evidence/events.jsonl",
+    ):
+        try:
+            lines = [
+                line
+                for line in (output_root / name)
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if line.strip()
+            ]
+        except (OSError, UnicodeDecodeError):
+            return f"{name} is unreadable"
+        if not lines:
+            # A genuine zero-candidate cycle (all coverage-rejected)
+            # produces empty candidate_metrics; anything else empty is
+            # not a bundle a completed cycle can produce.
+            if name == "evidence/candidate_metrics.jsonl" and not candidates_payload[
+                "candidates"
+            ]:
+                continue
+            return f"{name} is empty; a genuine completed cycle cannot produce it"
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                return f"{name} contains unparseable rows"
+            if not isinstance(row, Mapping):
+                return f"{name} contains non-mapping rows"
+    return None
+
+
 def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Run a full APEX research cycle and return a compact, serializable result.
 
@@ -644,13 +791,42 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     cycle_id = _cycle_id(config)
     output_root = Path(str(config["output_dir"])) / cycle_id
     manifest_path = output_root / "manifest.json"
-    if manifest_path.exists() and config.get("resume") and not config.get("force"):
+
+    # Resume only a verified completion: the manifest must say COMPLETED
+    # for this cycle and the evidence it claims must actually exist and
+    # parse. Anything else is a fresh attempt, with the reason recorded —
+    # a hand-crafted or crash-orphaned manifest is never replayed as truth.
+    previous_attempts: list[dict[str, Any]] = []
+    resume_rejected_reason: str | None = None
+    if manifest_path.exists():
         try:
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if existing.get("status") == "completed":
-                return {**existing, "resumed": True}
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            existing = None
+            resume_rejected_reason = "existing manifest is unreadable"
+        if existing is not None and not isinstance(existing, dict):
+            existing = None
+            resume_rejected_reason = "existing manifest is not a mapping"
+        if isinstance(existing, dict):
+            prior = existing.get("previous_attempts")
+            if isinstance(prior, list):
+                previous_attempts.extend(
+                    entry for entry in prior if isinstance(entry, dict)
+                )
+            previous_attempts.append(
+                {
+                    "status": existing.get("status"),
+                    "failure_reason": existing.get("failure_reason"),
+                    "started_at": existing.get("started_at"),
+                    "completed_at": existing.get("completed_at"),
+                }
+            )
+            if config.get("resume") and not config.get("force"):
+                resume_rejected_reason = _verify_resume_bundle(
+                    output_root, existing, cycle_id, config
+                )
+                if resume_rejected_reason is None:
+                    return {**existing, "resumed": True}
 
     manifest: dict[str, Any] = {
         "cycle_id": cycle_id,
@@ -659,12 +835,22 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         "config": _jsonable(config),
         "cycle": config["cycle"],
         "completed_at": None,
+        # Failure history is preserved across reruns, never overwritten.
+        "previous_attempts": previous_attempts,
     }
+    if resume_rejected_reason is not None and config.get("resume"):
+        manifest["resume_rejected_reason"] = resume_rejected_reason
     output_root.mkdir(parents=True, exist_ok=True)
+    # If this first write fails there is nowhere to record the failure;
+    # the exception propagates and no state claims otherwise.
     _atomic_write_json(manifest_path, manifest)
 
-    registry = ExperimentRegistry(config["registry_path"])
+    registry: ExperimentRegistry | None = None
     try:
+        # Registry construction is inside the failure handler: a constructor
+        # failure produces a FAILED manifest with the reason, never a
+        # manifest stuck at RUNNING.
+        registry = ExperimentRegistry(config["registry_path"])
         try:
             experiment = registry.get_experiment(config["experiment_name"])
             experiment_id = str(experiment["id"])
@@ -1242,8 +1428,6 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
 
         manifest.update(
             {
-                "status": "COMPLETED",
-                "completed_at": _utc_now(),
                 "data": {
                     "source_type": panel.provenance.get("source_type"),
                     "source": panel.provenance.get("source"),
@@ -1299,7 +1483,10 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "next_objective": "The highest-leverage next step is a purged walk-forward study on a frozen, versioned public dataset with a pre-registered out-of-sample window and a second independent cost/liquidity model.",
             }
         )
-        _atomic_write_json(output_root / "manifest.json", manifest)
+        # Evidence first, COMPLETED last. The final manifest write is the
+        # single commit point: a crash before it leaves an honest RUNNING
+        # manifest (plus possibly complete evidence), never a COMPLETED
+        # manifest claiming evidence that does not exist.
         _atomic_write_json(
             output_root / "candidates.json",
             {
@@ -1310,18 +1497,51 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             },
         )
         evidence_dir = output_root / "evidence"
-        evidence_dir.mkdir(parents=True, exist_ok=True)
-        with (evidence_dir / "fold_results.jsonl").open("w", encoding="utf-8") as handle:
-            for row in fold_results:
-                handle.write(json.dumps(_jsonable(row), sort_keys=True) + "\n")
+        _atomic_write_jsonl(evidence_dir / "fold_results.jsonl", fold_results)
         _atomic_write_json(evidence_dir / "coverage_rejections.json", coverage_rejections)
-        with (evidence_dir / "candidate_metrics.jsonl").open("w", encoding="utf-8") as handle:
-            for candidate in candidates:
-                handle.write(json.dumps(_jsonable(candidate), sort_keys=True) + "\n")
-        with (evidence_dir / "events.jsonl").open("w", encoding="utf-8") as handle:
-            for event in manifest["agent_activity"]:
-                handle.write(json.dumps(_jsonable({"event": "agent_activity", **event}), sort_keys=True) + "\n")
-            handle.write(json.dumps(_jsonable({"event": "cycle_completed", "cycle_id": cycle_id}), sort_keys=True) + "\n")
+        _atomic_write_jsonl(evidence_dir / "candidate_metrics.jsonl", candidates)
+
+        # COMPLETED must imply the evidence persisted, registry included.
+        # A candidate whose registry run could not be recorded fails the
+        # cycle (evidence above is already durable; the handler writes the
+        # FAILED manifest naming the candidates).
+        registry_failures = [
+            f"{candidate['candidate_id']}: {candidate['registry_error']}"
+            for candidate in candidates
+            if candidate.get("registry_error")
+        ]
+        if registry_failures:
+            raise BacktestError(
+                "registry persistence failed for "
+                + "; ".join(registry_failures)
+            )
+
+        _atomic_write_jsonl(
+            evidence_dir / "events.jsonl",
+            [
+                {"event": "agent_activity", **event}
+                for event in manifest["agent_activity"]
+            ],
+        )
+        manifest["status"] = "COMPLETED"
+        manifest["completed_at"] = _utc_now()
+        _atomic_write_json(manifest_path, manifest)
+        # Only now may the event log claim completion. The manifest write
+        # above is the commit point; this annotation is best-effort and
+        # must never un-commit a genuine completion. Failure leaves
+        # COMPLETED + parseable events without the final annotation:
+        # honest, with the manifest authoritative.
+        try:
+            _atomic_write_jsonl(
+                evidence_dir / "events.jsonl",
+                [
+                    {"event": "agent_activity", **event}
+                    for event in manifest["agent_activity"]
+                ]
+                + [{"event": "cycle_completed", "cycle_id": cycle_id}],
+            )
+        except OSError:
+            pass
 
         return {
             "cycle_id": cycle_id,
@@ -1365,6 +1585,34 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             _atomic_write_json(manifest_path, manifest)
         except OSError:
             pass
+        try:
+            events_path = output_root / "evidence" / "events.jsonl"
+            if events_path.is_file():
+                rows = []
+                try:
+                    lines = events_path.read_text(encoding="utf-8").splitlines()
+                except UnicodeDecodeError:
+                    lines = []
+                for line in lines:
+                    if not line.strip():
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(row, dict) and row.get("event") != "cycle_completed":
+                        rows.append(row)
+                rows.append(
+                    {
+                        "event": "cycle_failed",
+                        "cycle_id": cycle_id,
+                        "failure_reason": manifest["failure_reason"],
+                    }
+                )
+                _atomic_write_jsonl(events_path, rows)
+        except OSError:
+            pass
         raise
     finally:
-        registry.close()
+        if registry is not None:
+            registry.close()
