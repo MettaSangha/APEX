@@ -8,7 +8,7 @@ reproduction/acceptance criterion and a commit only after evidence.
 1. **Architecture/risk/execution/API audit — COMPLETED.** Findings are in
    `AUDIT_FINDINGS.md`. A1/A2/A3/A4 fixed; Wave 0 (2026-12-18) closed A6
    and A10. Still open: A5, A7, A8, A9, A11. A3 is at `617612b` (168/2,
-   historical; current suite 272/2 at `fdf1819`).
+   historical; current suite 273/2 at `fdf1819`).
 
 2. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 fixed;
    Wave 0 closed T4/T5/T6/T7/T8/T9 with independent adversarial review.

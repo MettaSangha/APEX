@@ -104,7 +104,7 @@ and API stages, with operations and monitoring still maturing.
 ## Current maturity
 
 The core research and paper-execution paths are implemented and covered by
-272 passing tests (2 skipped) at `fdf1819`. Wave 0 hardening (A10, A6, T5,
+273 passing tests (2 skipped) at `fdf1819`. Wave 0 hardening (A10, A6, T5,
 T8, T4/T7/T9/T6) is closed with independent adversarial ACCEPT verdicts;
 A5, A7, A8, A9, A11 remain open (see `AUDIT_FINDINGS.md`). APEX is not
 profitability-validated and not live-trading-ready. The full autonomous institution is not yet built: continuous
