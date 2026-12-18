@@ -4,6 +4,18 @@ The registry is intentionally boring and local: SQLite plus canonical JSON. A
 run record captures the exact configuration, dataset provenance, code version,
 metrics, and attempt number. Records are never updated in place; a new attempt
 gets a new run id. Promotion is a separate, explicit, approved action.
+
+Promotion trust boundary: a promotion-eligible status (VALIDATED and peers)
+can only be recorded with linked validation evidence — a passing validation
+record naming a validator, a timestamp, and the run id of an existing
+COMPLETED run in the same experiment — and promotion re-verifies that linkage
+and requires an approver distinct from whoever recorded the run. Evidence
+linkage and separation of duties are enforced by this code. Approver and
+validator identities are attested strings, not authentication: a local
+registry cannot authenticate a human, and this module does not claim to.
+Likewise, code enforces that the evidence run exists, is COMPLETED, belongs
+to the same experiment, and matches any recorded hash pin; whether that run
+semantically validates this one remains a human attestation.
 """
 
 from __future__ import annotations
@@ -43,6 +55,30 @@ class RunAlreadyExists(RegistryError):
 
 class InvalidPromotion(RegistryError):
     """Raised when a promotion violates the registry's explicit rules."""
+
+
+#: Every run status the registry will record. Anything else is refused so a
+#: typo or invented status cannot enter the lifecycle record.
+RUN_STATUSES = frozenset(
+    {"COMPLETED", "FAILED", "REJECTED", "VALIDATED", "PROMOTABLE", "READY_FOR_PROMOTION"}
+)
+
+#: Statuses that may be promoted. Recording one requires linked validation
+#: evidence (see ExperimentRegistry._validate_validation_evidence).
+PROMOTION_ELIGIBLE_STATUSES = frozenset({"VALIDATED", "PROMOTABLE", "READY_FOR_PROMOTION"})
+
+_VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
+
+_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"), None)
+
+
+def _identity_key(value: str) -> str:
+    """Normalize an attested identity for separation-of-duties comparison.
+
+    Separation enforces distinct strings, not distinct humans (see module
+    docstring); normalization just removes the cheapest disguises.
+    """
+    return value.translate(_ZERO_WIDTH).strip().casefold()
 
 
 def utcnow() -> str:
@@ -144,6 +180,7 @@ class RunRecord:
     parent_run_id: str | None
     attempt: int
     identity_hash: str
+    recorded_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -164,6 +201,7 @@ class RunRecord:
             "parent_run_id": self.parent_run_id,
             "attempt": self.attempt,
             "identity_hash": self.identity_hash,
+            "recorded_by": self.recorded_by,
         }
 
     def __getitem__(self, key: str) -> Any:
@@ -270,7 +308,8 @@ class ExperimentRegistry:
                 seed INTEGER,
                 parent_run_id TEXT REFERENCES runs(run_id),
                 attempt INTEGER NOT NULL,
-                identity_hash TEXT NOT NULL
+                identity_hash TEXT NOT NULL,
+                recorded_by TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_runs_experiment
@@ -295,6 +334,14 @@ class ExperimentRegistry:
             );
             """
         )
+        # Migration: registries created before recorded_by existed gain the
+        # column with NULLs. Legacy rows keep recorded_by NULL and therefore
+        # cannot be promoted (fail closed) until re-recorded with provenance.
+        columns = {
+            row["name"] for row in self._conn.execute("PRAGMA table_info(runs)").fetchall()
+        }
+        if "recorded_by" not in columns:
+            self._conn.execute("ALTER TABLE runs ADD COLUMN recorded_by TEXT")
         self._conn.commit()
 
     def close(self) -> None:
@@ -376,6 +423,7 @@ class ExperimentRegistry:
         parent_run_id: str | None = None,
         run_id: str | None = None,
         created_at: str | None = None,
+        recorded_by: str | None = None,
     ) -> str:
         """Record an immutable run and return its run id.
 
@@ -388,13 +436,46 @@ class ExperimentRegistry:
 
         if not isinstance(config, Mapping):
             raise RegistryError("config must be a mapping")
-        if run_id is not None and not str(run_id).strip():
-            raise RegistryError("run_id must be non-empty when provided")
+        if not isinstance(experiment_id, str) or not experiment_id.strip():
+            raise RegistryError("experiment_id must be a non-empty string")
+        if run_id is not None and (not isinstance(run_id, str) or not run_id.strip()):
+            raise RegistryError("run_id must be a non-empty string when provided")
+        if parent_run_id is not None and (
+            not isinstance(parent_run_id, str) or not parent_run_id.strip()
+        ):
+            raise RegistryError("parent_run_id must be a non-empty string when provided")
+        if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
+            raise RegistryError("seed must be an integer when provided")
+        if not isinstance(status, str) or status.strip().upper() not in RUN_STATUSES:
+            raise RegistryError(
+                f"unknown run status {status!r}; expected one of {sorted(RUN_STATUSES)}"
+            )
+        status = status.strip().upper()
+        if recorded_by is not None:
+            if not isinstance(recorded_by, str):
+                raise RegistryError("recorded_by must be a string")
+            recorded_by = recorded_by.strip() or None
         experiment = self.get_experiment(experiment_id)
         experiment_id = str(experiment["id"])
 
         config_dict = _jsonable(dict(config))
         metrics_dict = _validate_metrics(metrics)
+        if status in PROMOTION_ELIGIBLE_STATUSES:
+            # A promotion-eligible status is a claim of independent
+            # validation. It is refused unless the claim carries linked,
+            # verifiable evidence and a recorder identity (A6).
+            if recorded_by is None:
+                raise RegistryError(
+                    f"status {status} requires recorded_by: who recorded this "
+                    "validated run must be named so promotion can enforce "
+                    "separation from the approver"
+                )
+            self._validate_validation_evidence(
+                metrics_dict,
+                experiment_id=experiment_id,
+                own_run_id=run_id,
+                recorded_by=recorded_by,
+            )
         dataset_dict, dataset_fingerprint = _normalize_dataset(dataset)
         code_version = str(code_version or detect_code_version())
 
@@ -429,20 +510,66 @@ class ExperimentRegistry:
             ).fetchone()
             attempt = int(row["attempt"]) + 1
 
+        try:
+            self._insert_run(
+                run_id=run_id,
+                experiment_id=experiment_id,
+                created_at=created_at,
+                status=status,
+                config_dict=config_dict,
+                config_hash=config_hash,
+                dataset_dict=dataset_dict,
+                dataset_fingerprint=dataset_fingerprint,
+                code_version=code_version,
+                metrics_dict=metrics_dict,
+                metrics_hash=metrics_hash,
+                notes=notes,
+                seed=seed,
+                parent_run_id=parent_run_id,
+                attempt=attempt,
+                identity_hash=identity_hash,
+                recorded_by=recorded_by,
+            )
+        except sqlite3.Error as exc:
+            self._conn.rollback()
+            raise RegistryError(f"run could not be recorded: {exc}") from exc
+        return run_id
+
+    def _insert_run(
+        self,
+        *,
+        run_id: str,
+        experiment_id: str,
+        created_at: str | None,
+        status: str,
+        config_dict: dict[str, Any],
+        config_hash: str,
+        dataset_dict: dict[str, Any],
+        dataset_fingerprint: str,
+        code_version: str,
+        metrics_dict: dict[str, Any],
+        metrics_hash: str,
+        notes: str,
+        seed: int | None,
+        parent_run_id: str | None,
+        attempt: int,
+        identity_hash: str,
+        recorded_by: str | None,
+    ) -> None:
         self._conn.execute(
             """
             INSERT INTO runs(
                 run_id, experiment_id, created_at, status, config_json,
                 config_hash, dataset_json, dataset_fingerprint, code_version,
                 metrics_json, metrics_hash, notes, seed, parent_run_id,
-                attempt, identity_hash
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                attempt, identity_hash, recorded_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 run_id,
                 experiment_id,
                 created_at or utcnow(),
-                str(status),
+                status,
                 _canonical(config_dict),
                 config_hash,
                 _canonical(dataset_dict),
@@ -455,17 +582,106 @@ class ExperimentRegistry:
                 parent_run_id,
                 attempt,
                 identity_hash,
+                recorded_by,
             ),
         )
         self._conn.execute(
             "INSERT INTO events(run_id, event, payload_json, created_at) "
             "VALUES (?, 'run_recorded', ?, ?)",
-            (run_id, _canonical({"status": str(status), "attempt": attempt}), utcnow()),
+            (
+                run_id,
+                _canonical(
+                    {"status": status, "attempt": attempt, "recorded_by": recorded_by}
+                ),
+                utcnow(),
+            ),
         )
         self._conn.commit()
-        return run_id
+
+    def _validate_validation_evidence(
+        self,
+        metrics: Mapping[str, Any],
+        *,
+        experiment_id: str,
+        own_run_id: str | None,
+        recorded_by: str | None = None,
+    ) -> dict[str, Any]:
+        """Verify linked validation evidence or raise RegistryError.
+
+        The evidence must be a mapping in metrics["validation"] with a
+        passing status, a named validator, a timestamp, and evidence_ref
+        pointing at an existing COMPLETED run in the same experiment.
+        Absent or malformed evidence fails closed; it is never skipped.
+        """
+        validation = metrics.get("validation")
+        if not isinstance(validation, Mapping):
+            raise RegistryError(
+                "promotion-eligible status requires metrics['validation'] to be "
+                "a mapping with status, validator, evidence_ref, validated_at"
+            )
+        status = validation.get("status")
+        if not isinstance(status, str) or status.strip().upper() not in _VALIDATION_PASS_STATUSES:
+            raise RegistryError(
+                f"validation status {status!r} is not a passing result "
+                f"(expected one of {sorted(_VALIDATION_PASS_STATUSES)})"
+            )
+        validator = validation.get("validator")
+        if not isinstance(validator, str) or not validator.strip():
+            raise RegistryError("validation evidence requires a named validator")
+        if recorded_by is not None and _identity_key(validator) == _identity_key(recorded_by):
+            raise RegistryError(
+                "validator must differ from recorded_by: self-validation is "
+                "not independent validation"
+            )
+        validated_at = validation.get("validated_at")
+        if not isinstance(validated_at, str) or not validated_at.strip():
+            raise RegistryError("validation evidence requires validated_at")
+        try:
+            parsed_at = datetime.fromisoformat(
+                validated_at.strip().replace("Z", "+00:00")
+            )
+        except ValueError as exc:
+            raise RegistryError(
+                f"validated_at {validated_at!r} is not an ISO-8601 timestamp"
+            ) from exc
+        if parsed_at.tzinfo is None or parsed_at.utcoffset() is None:
+            raise RegistryError("validated_at must include a timezone (use Z or +00:00)")
+        evidence_ref = validation.get("evidence_ref")
+        if not isinstance(evidence_ref, str) or not evidence_ref.strip():
+            raise RegistryError(
+                "validation evidence requires evidence_ref: the run_id of the "
+                "COMPLETED run that constitutes the validation evidence"
+            )
+        evidence_ref = evidence_ref.strip()
+        if own_run_id is not None and evidence_ref == str(own_run_id).strip():
+            raise RegistryError("validation evidence cannot reference the run itself")
+        row = self._conn.execute(
+            "SELECT experiment_id, status, metrics_hash FROM runs WHERE run_id = ?",
+            (evidence_ref,),
+        ).fetchone()
+        if row is None:
+            raise RegistryError(
+                f"validation evidence_ref {evidence_ref!r} does not exist in this registry"
+            )
+        if str(row["experiment_id"]) != experiment_id:
+            raise RegistryError(
+                "validation evidence_ref belongs to a different experiment; "
+                "evidence must validate this experiment's run"
+            )
+        if str(row["status"]) != "COMPLETED":
+            raise RegistryError(
+                f"validation evidence run status is {row['status']!r}, not COMPLETED"
+            )
+        pinned = validation.get("evidence_metrics_hash")
+        if pinned is not None and str(pinned) != str(row["metrics_hash"]):
+            raise RegistryError(
+                "validation evidence_metrics_hash does not match the evidence run"
+            )
+        return dict(validation)
 
     def get_run(self, run_id: str) -> RunRecord:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise RegistryError("run_id must be a non-empty string")
         row = self._conn.execute(
             "SELECT * FROM runs WHERE run_id = ?", (run_id,)
         ).fetchone()
@@ -492,6 +708,7 @@ class ExperimentRegistry:
             parent_run_id=row["parent_run_id"],
             attempt=int(row["attempt"]),
             identity_hash=row["identity_hash"],
+            recorded_by=row["recorded_by"] if "recorded_by" in row.keys() else None,
         )
 
     def list_runs(
@@ -502,6 +719,15 @@ class ExperimentRegistry:
         status: str | None = None,
         limit: int | None = None,
     ) -> list[RunRecord]:
+        for name, value in (
+            ("experiment_id", experiment_id),
+            ("experiment_name", experiment_name),
+            ("status", status),
+        ):
+            if value is not None and not isinstance(value, str):
+                raise RegistryError(f"{name} must be a string when provided")
+        if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int)):
+            raise RegistryError("limit must be an integer when provided")
         clauses: list[str] = []
         params: list[Any] = []
         if experiment_id is not None:
@@ -546,6 +772,7 @@ class ExperimentRegistry:
             parent_run_id=row["parent_run_id"],
             attempt=int(row["attempt"]),
             identity_hash=row["identity_hash"],
+            recorded_by=row["recorded_by"] if "recorded_by" in row.keys() else None,
         )
 
     # ------------------------------------------------------------------
@@ -567,6 +794,29 @@ class ExperimentRegistry:
         status: str | None = "VALIDATED",
     ) -> RunRecord | None:
         runs = self.list_runs(experiment_id, status=status)
+        # Legacy registries can contain self-declared VALIDATED rows from
+        # before evidence linkage was enforced. In any selection pool that
+        # includes promotion-eligible statuses (the default, or status=None
+        # for all), such rows count only if their evidence verifies and
+        # their recorder is named, exactly as at promotion time.
+        verified = []
+        for run in runs:
+            if run.status not in PROMOTION_ELIGIBLE_STATUSES:
+                verified.append(run)
+                continue
+            if not run.recorded_by or not run.recorded_by.strip():
+                continue
+            try:
+                self._validate_validation_evidence(
+                    run.metrics,
+                    experiment_id=run.experiment_id,
+                    own_run_id=run.run_id,
+                    recorded_by=run.recorded_by,
+                )
+            except RegistryError:
+                continue
+            verified.append(run)
+        runs = verified
         if not runs:
             return None
 
@@ -585,26 +835,53 @@ class ExperimentRegistry:
         approved_by: str,
         approval_ref: str,
         reason: str = "",
-        require_validation: bool = True,
     ) -> Promotion:
-        if not approved_by or not str(approved_by).strip():
+        """Promote a validated run. There is no validation bypass.
+
+        Enforcement: the run must carry a promotion-eligible status, its
+        linked validation evidence is re-verified against current registry
+        state, and the approver must differ from whoever recorded the run.
+        Attestation: approved_by/approval_ref are recorded claims, not
+        authenticated identity (see module docstring).
+        """
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise InvalidPromotion("run_id must be a non-empty string")
+        if not isinstance(approved_by, str) or not approved_by.strip():
             raise InvalidPromotion("approved_by is required")
-        if not approval_ref or not str(approval_ref).strip():
+        if not isinstance(approval_ref, str) or not approval_ref.strip():
             raise InvalidPromotion("approval_ref is required")
         run = self.get_run(run_id)
-        if require_validation and run.status not in {"VALIDATED", "PROMOTABLE", "READY_FOR_PROMOTION"}:
+        if run.status not in PROMOTION_ELIGIBLE_STATUSES:
             raise InvalidPromotion(
                 f"run status {run.status!r} is not promotion-eligible; record the run "
-                "as VALIDATED only after independent validation"
+                "as VALIDATED only after independent validation with linked evidence"
             )
-        if require_validation:
-            validation = run.metrics.get("validation")
-            if isinstance(validation, Mapping) and str(validation.get("status", "")).upper() not in {
-                "PASS",
-                "PASSED",
-                "OK",
-            }:
-                raise InvalidPromotion("run metrics do not contain a passing validation result")
+        try:
+            validation = self._validate_validation_evidence(
+                run.metrics,
+                experiment_id=run.experiment_id,
+                own_run_id=run.run_id,
+                recorded_by=run.recorded_by,
+            )
+        except RegistryError as exc:
+            raise InvalidPromotion(
+                f"run validation evidence does not verify: {exc}"
+            ) from exc
+        if _identity_key(str(validation.get("validator", ""))) == _identity_key(approved_by):
+            raise InvalidPromotion(
+                "validator must differ from approved_by: the approver cannot "
+                "also be the validator"
+            )
+        if not run.recorded_by or not run.recorded_by.strip():
+            raise InvalidPromotion(
+                "run has no recorded_by provenance; legacy or unattributed runs "
+                "cannot be promoted — re-record with recorded_by and linked evidence"
+            )
+        if _identity_key(approved_by) == _identity_key(run.recorded_by):
+            raise InvalidPromotion(
+                "self-approval is not permitted: approved_by must differ from "
+                f"recorded_by ({run.recorded_by!r})"
+            )
         existing = self._conn.execute(
             "SELECT run_id FROM promotions WHERE run_id = ?", (run_id,)
         ).fetchone()
@@ -617,30 +894,36 @@ class ExperimentRegistry:
             reason=str(reason),
             created_at=utcnow(),
         )
-        self._conn.execute(
-            "INSERT INTO promotions(run_id, approved_by, approval_ref, reason, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (
-                promotion.run_id,
-                promotion.approved_by,
-                promotion.approval_ref,
-                promotion.reason,
-                promotion.created_at,
-            ),
-        )
-        self._conn.execute(
-            "INSERT INTO events(run_id, event, payload_json, created_at) "
-            "VALUES (?, 'promoted', ?, ?)",
-            (
-                run_id,
-                _canonical(promotion.__dict__),
-                promotion.created_at,
-            ),
-        )
-        self._conn.commit()
+        try:
+            self._conn.execute(
+                "INSERT INTO promotions(run_id, approved_by, approval_ref, reason, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    promotion.run_id,
+                    promotion.approved_by,
+                    promotion.approval_ref,
+                    promotion.reason,
+                    promotion.created_at,
+                ),
+            )
+            self._conn.execute(
+                "INSERT INTO events(run_id, event, payload_json, created_at) "
+                "VALUES (?, 'promoted', ?, ?)",
+                (
+                    run_id,
+                    _canonical(promotion.__dict__),
+                    promotion.created_at,
+                ),
+            )
+            self._conn.commit()
+        except sqlite3.Error as exc:
+            self._conn.rollback()
+            raise InvalidPromotion(f"promotion could not be recorded: {exc}") from exc
         return promotion
 
     def is_promoted(self, run_id: str) -> bool:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise RegistryError("run_id must be a non-empty string")
         return (
             self._conn.execute(
                 "SELECT 1 FROM promotions WHERE run_id = ?", (run_id,)
@@ -649,6 +932,8 @@ class ExperimentRegistry:
         )
 
     def promotion(self, run_id: str) -> Promotion | None:
+        if not isinstance(run_id, str) or not run_id.strip():
+            raise RegistryError("run_id must be a non-empty string")
         row = self._conn.execute(
             "SELECT * FROM promotions WHERE run_id = ?", (run_id,)
         ).fetchone()

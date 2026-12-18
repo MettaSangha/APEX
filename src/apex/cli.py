@@ -64,6 +64,12 @@ def build_parser() -> argparse.ArgumentParser:
     reg_run.add_argument("--seed", type=int, default=None)
     reg_run.add_argument("--parent", default=None)
     reg_run.add_argument("--run-id", default=None)
+    reg_run.add_argument(
+        "--recorded-by",
+        default=None,
+        help="Who is recording this run (required for VALIDATED status; "
+        "promotion approver must differ)",
+    )
     reg_run.add_argument("--db", default=None)
 
     reg_record = registry_sub.add_parser("record", help="Record an immutable run")
@@ -76,6 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
     reg_record.add_argument("--seed", type=int, default=None)
     reg_record.add_argument("--parent", default=None)
     reg_record.add_argument("--run-id", default=None)
+    reg_record.add_argument(
+        "--recorded-by",
+        default=None,
+        help="Who is recording this run (required for VALIDATED status; "
+        "promotion approver must differ)",
+    )
     reg_record.add_argument("--db", default=None)
 
     reg_list = registry_sub.add_parser("list", help="List runs")
@@ -255,6 +267,7 @@ def _cmd_registry(args: argparse.Namespace) -> int:
                 seed=args.seed,
                 parent_run_id=args.parent,
                 run_id=args.run_id,
+                recorded_by=args.recorded_by,
             )
         print(json.dumps({"ok": True, "run_id": run_id}, sort_keys=True))
         return 0
@@ -286,6 +299,7 @@ def _cmd_registry(args: argparse.Namespace) -> int:
                 seed=args.seed,
                 parent_run_id=args.parent,
                 run_id=args.run_id,
+                recorded_by=args.recorded_by,
             )
         print(json.dumps({"ok": True, "run_id": run_id}, sort_keys=True))
         return 0
