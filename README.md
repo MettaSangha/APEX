@@ -5,6 +5,12 @@ market data. It builds point-in-time features, runs purged walk-forward
 validation, backtests timestamp-safe strategies, and records reproducible runs
 in a local registry. It does not place live orders and has no credential fields.
 
+APEX is a research-integrity platform, not a trading system. It is **not
+profitability-validated** and **not live-trading-ready**: no strategy in this
+repository has demonstrated a monetizable edge, statistical outputs are
+screening statistics (see Statistical limitations), and live trading is
+disabled by design.
+
 ## Safety boundary
 
 - Binance.US spot only.
@@ -41,11 +47,13 @@ apex research --config config.example.toml --out reports/research.json
 
 `apex research` fetches public bars from Binance.US into `data/apex.sqlite3`,
 builds features and labels, and runs a purged chronological split plus
-walk-forward folds. It never uses future data in a training row.
+walk-forward folds. Features and labels are constructed point-in-time and splits are purged with
+embargoes so training rows do not use future data; this is a design invariant
+covered by regression tests, not a proof over every possible code path.
 
 ## What is implemented
 
-- **Data:** verified public bar ingestion, local SQLite store, range completeness
+- **Data:** public bar ingestion with completeness checks, local SQLite store, range completeness
   checks, and synthetic test bars.
 - **Backtesting:** event-driven next-open execution, cost model with fees, spread,
   slippage, and square-root impact; risk caps; rebalancing tolerance; equal-weight
@@ -57,31 +65,71 @@ walk-forward folds. It never uses future data in a training row.
 - **Validation:** multiple-testing corrections, deflated Sharpe, probability of
   backtest overfitting, and stationary bootstrap confidence intervals.
 - **Risk:** drawdown/recovery analysis, historical VaR/expected shortfall,
-  exposure limits, correlation stress, and regime stress.
+  exposure limits (known defect A5: renormalization can exceed `max_weight`;
+  see `KNOWN_ISSUES.md`), correlation stress, and regime stress.
 - **Portfolio:** equal-weight and risk-parity allocation, target rebalancing,
   turnover limits, cost-aware accounting, and portfolio constraints.
 - **Paper execution:** simulated order lifecycle, limit/market fills, fees and
   slippage, positions/cash, and reconciliation. No live path exists.
-- **API/dashboard:** local read-only REST surface and embedded dashboard served
-  by `apex api`.
+- **API/dashboard:** REST surface and embedded dashboard served by `apex api`,
+  loopback by default. Known defects A9/A11: read endpoints can create
+  registry state on a missing registry, `--host` is unrestricted, and there is
+  no authentication or origin checking. **Do not expose the API beyond
+  loopback.** It is not yet read-only in effect.
 
 ## Repository layout
 
 ```text
 src/apex/
   backtest/   execution, signals, panel, costs, risk metrics
-  config.py   fail-closed TOML validation and safety assertions
+  config.py   strict fail-closed TOML validation and safety assertions
+              (enforcement vs malformed files/ordinary construction;
+              not an in-process security boundary)
   data/       public adapter, pipeline, local SQLite store
   research/   features, labels, datasets, purged splits, model report
+  tournament/ hypothesis tournament: two-pass cycle pipeline, statistics
   registry.py experiment and run records
   validation.py statistical validation and multiple-testing
   risk_engine.py tail, exposure, correlation, and regime risk
   portfolio.py allocation and constrained rebalancing
   paper/      simulated order lifecycle and ledger reconciliation
-  api.py      local read-only API and dashboard
+  api.py      local API and dashboard (see A9/A11 caveats above)
   cli.py      documented commands
 tests/        unit, regression, integration, and end-to-end tests
 ```
+
+## Research tournament
+
+`src/apex/tournament/` runs hypothesis tournaments: 6 hypotheses, 19 variants,
+embargoed walk-forward folds, per-fold train-Sharpe variant selection, and
+candidate lifecycle gates. The cycle is two-pass. Pass 1 builds per-hypothesis
+evidence; a hypothesis that fails fold coverage becomes a **tombstone**
+candidate — preserved in the manifest, compact result, and registry (status
+REJECTED), rank null, evidence explicitly null/unevaluable, unpromotable.
+Pass 2 computes cycle-level statistics once:
+
+- **PBO** (probability of backtest overfitting) is computed once on the
+  complete-coverage family; every candidate carries the identical result with
+  attempted/evaluated counts. Unevaluable PBO is `null`, never a float that
+  reads as a pass.
+- **Multiple testing** covers the complete attempted family: tombstones enter
+  at p=1.0 and count in `n_tests`. Raw p-values are one-sided Student-t across
+  folds; an unevaluable candidate fails only itself.
+- **Deflated Sharpe (Bailey & López de Prado)** uses SR0 from measured
+  cross-trial variance across complete-coverage variants; without it DSR is
+  unevaluable. `n_trials=19` is a declared convention (see limitations).
+- **Parameter sensitivity** is within-fold dispersion across variants at an
+  unchanged threshold; incomplete non-selected variants are recorded with
+  their errors, not silently dropped or allowed to veto.
+- **Fold evidence (T6):** `candidate_fold_results` (selected row per
+  hypothesis × fold) and `variant_fold_results` (every attempted variant ×
+  fold, including invalid rows with verbatim errors) are recorded in the
+  manifest and mirrored to evidence JSONL.
+- **Atomic completion:** evidence is written durably first and the COMPLETED
+  manifest last as the single commit point. Resume verifies status, cycle and
+  config binding, and every evidence file before trusting a prior cycle;
+  failed or interrupted cycles cannot be resumed as successful, and failure
+  history is preserved across reruns.
 
 ## Reproducibility
 
@@ -89,8 +137,15 @@ Every registry run stores a canonical configuration hash, dataset provenance
 (including the panel fingerprint and store path), code version, timestamp, and
 immutable metrics. `run_id` is a SHA-256 digest of the identity inputs, so the
 same run cannot silently overwrite an earlier record. Promotion is a separate
-explicit action; it requires an approver and an approval reference and never
-happens automatically from a favorable metric.
+explicit action and never happens automatically from a favorable metric. A
+promotion-eligible (VALIDATED-family) run must carry evidence-linked
+validation: a named validator, a timestamp, and an `evidence_ref` resolving to
+an existing COMPLETED run in the same experiment, plus a named recorder.
+Promotion re-verifies the evidence against current registry state and requires
+approver, recorder, and validator to be distinct. These identities are
+attested strings, **not authenticated humans** — separation of duties is
+enforced over names, and attestation is not authentication. Direct database
+access is outside the registry boundary.
 
 ## Testing
 
@@ -100,8 +155,35 @@ pytest -q
 
 The suite covers regressions in multi-asset signals, benchmark construction,
 equity-curve indexing, rebalancing tolerance, validation math, risk calculations,
-portfolio accounting, paper fills/reconciliation, API responses, and a synthetic
-end-to-end workflow.
+portfolio accounting, paper fills/reconciliation, API responses, tournament
+statistics and completion integrity, and a synthetic end-to-end workflow.
+Current result at `fdf1819`: **273 passed, 2 skipped** (the skips are opt-in
+network integration tests). The full suite takes roughly 15 minutes because
+tournament cycle tests run real walk-forward cycles.
+
+## Statistical limitations
+
+- **DSR and PBO are screening statistics, not proof of edge or
+  profitability.** Passing them means a result survived specific
+  multiple-testing and overfitting screens under stated assumptions; it does
+  not establish a tradable edge.
+- **Variants are correlated**, so the effective number of independent trials
+  is unknown. `n_trials=19` (the declared variant count) is a convention, not
+  a measurement.
+- Candidate out-of-sample returns are a **walk-forward-selected composite**,
+  not a single Bailey–López de Prado trial; DSR's iid and independent-trials
+  assumptions are approximations.
+- PBO (CSCV) operates on per-fold annualized Sharpes of unequal fold lengths
+  with a fixed group count — an approximation, documented in code.
+- **Survivorship/missingness:** incomplete variants are recorded with errors
+  and incomplete hypotheses are preserved as tombstones, but missingness is
+  not calibrated or corrected; it is evidence to inspect, not a solved
+  problem.
+- **Evidence provenance:** resume verification establishes internal
+  consistency of an evidence bundle, not authenticity. A fully
+  self-consistent forged bundle would still resume; closing that requires
+  signing or a registry cross-check.
+- Thresholds are pre-declared and were not tuned against evaluation data.
 
 ## Limitations
 
@@ -110,4 +192,12 @@ simplified and do not model queue position, exchange downtime, partial liquidity
 or real market impact. Research reports describe the configured sample and
 feature set; they are not investment advice. Statistical outputs assume the
 documented null models and should be read alongside the raw returns and fold
-diagnostics.
+diagnostics. Open defects A5/A7/A8/A9/A11 are tracked in `KNOWN_ISSUES.md`;
+APEX is not profitability-validated and not live-trading-ready.
+
+## Historical evidence
+
+`reports/` contains pre-hardening evidence bundles preserved as historical
+records. Their PBO, DSR, and multiple-testing values were produced by
+statistical code later found defective and corrected; they are superseded
+and must not be cited as current validation. See `reports/README.md`.

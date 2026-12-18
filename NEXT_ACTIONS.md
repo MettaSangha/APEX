@@ -6,11 +6,12 @@ reproduction/acceptance criterion and a commit only after evidence.
 ## P0 — Audit evidence (completed; findings tracked)
 
 1. **Architecture/risk/execution/API audit — COMPLETED.** Findings are in
-   `AUDIT_FINDINGS.md`. A1/A2/A3/A4 are fixed; A5-A11 remain open. Read-only;
-   no file modifications. A3 is at `617612b` (168/2).
+   `AUDIT_FINDINGS.md`. A1/A2/A3/A4 fixed; Wave 0 (2026-12-18) closed A6
+   and A10. Still open: A5, A7, A8, A9, A11. A3 is at `617612b` (168/2,
+   historical; current suite 273/2 at `fdf1819`).
 
-2. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
-   T4-T9 remain open. Read-only; no file modifications.
+2. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 fixed;
+   Wave 0 closed T4/T5/T6/T7/T8/T9 with independent adversarial review.
 
 3. **Bounded tournament reproduction — DONE.**
    - 600 bars, 2 symbols, 1h, seed 20261204, folds 2, `min_test_bars=100`,
@@ -57,14 +58,15 @@ reproduction/acceptance criterion and a commit only after evidence.
    only performance charts.
 10. **Independent risk approval workflow** — separate from generation and
     backtesting; no self-approval.
-11. **PBO not-evaluable governance (T4).** Add an explicit config warning when
-    `folds < 4` or `folds < min_folds`, and a rejection reason that says PBO
-    is not evaluable. Acceptance: 2/3-fold cycles fail closed with the
-    specific reason; no false promotion.
-12. **Traceability/governance gaps T5-T9 and process/low items A5-A11.**
-    Work from `AUDIT_FINDINGS.md`; prioritize T5 (parameter sensitivity),
-    T6/T7 (per-hypothesis fold evidence and rejected hypotheses), and T8
-    (atomic manifest completion). Acceptance: focused tests, full suite, docs.
+11. **PBO not-evaluable governance (T4) — DONE** (`7d2ecce`, `fdf1819`).
+    Cycle-level PBO, null when unevaluable, `min_folds` validated,
+    cycle-start warning; review ACCEPT.
+12. **Traceability/governance gaps T5-T9 — DONE** (Wave 0, see
+    `AUDIT_FINDINGS.md`). Remaining process/low items: A5 (exposure caps),
+    A7 (ledger schema uniqueness), A8 (dead `action` branch), A9
+    (read-only API state creation), A11 (API exposure). Acceptance for each:
+    reproduction, focused tests, full suite, independent adversarial
+    review, docs. No threshold changes without separate authorization.
 
 ## Update rule
 

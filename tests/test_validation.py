@@ -138,9 +138,13 @@ def test_bootstrap_sharpe_interval_rejects_bad_inputs() -> None:
 
 
 def test_deflated_sharpe_probability_is_bounded_and_shrinks_with_trials() -> None:
-    returns = np.array([0.01, 0.012, 0.008, 0.011, 0.009, 0.013, 0.01, 0.011])
+    rng = np.random.default_rng(3)
+    returns = rng.normal(0.001, 0.01, size=200)
     one_trial = deflated_sharpe_ratio(returns, n_trials=1)
-    many_trials = deflated_sharpe_ratio(returns, n_trials=50)
+    many_trials = deflated_sharpe_ratio(returns, n_trials=50, sr_variance=0.02**2)
+    # Cross-trial variance is required for the BLP benchmark (T9).
+    with pytest.raises(ValueError):
+        deflated_sharpe_ratio(returns, n_trials=50)
     assert 0.0 <= one_trial <= 1.0
     assert 0.0 <= many_trials <= 1.0
     assert many_trials <= one_trial

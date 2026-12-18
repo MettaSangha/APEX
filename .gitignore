@@ -18,3 +18,9 @@ reports/*.json
 reports/*.md
 !docs/BASELINE_AUDIT.md
 .DS_Store
+
+# Local configuration (use config.example.toml as the template)
+config.toml
+*.sqlite3-shm
+*.sqlite3-wal
+!reports/README.md

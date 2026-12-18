@@ -94,3 +94,41 @@ def test_assert_binanceus_spot_rejects_other() -> None:
 
     with pytest.raises(SafetyViolation):
         assert_binanceus_spot(Cfg())
+
+
+def test_assert_safety_rejects_coerced_booleans() -> None:
+    """A10: safety checks use identity, not bool() coercion.
+
+    public_only="false" and live_enabled=0 previously passed assert_safety
+    because bool("false") is True and bool(0) is False.
+    """
+    from apex.safety import assert_paper_only, assert_safety
+
+    class Cfg:
+        class exchange:
+            id = "binanceus"
+            market_type = "spot"
+            public_only = "false"
+
+        class paper:
+            mode = "paper"
+            live_enabled = 0
+
+    with pytest.raises(SafetyViolation):
+        assert_binanceus_spot(Cfg())
+    with pytest.raises(SafetyViolation):
+        assert_paper_only(Cfg())
+    with pytest.raises(SafetyViolation):
+        assert_safety(Cfg())
+
+    class GoodCfg:
+        class exchange:
+            id = "binanceus"
+            market_type = "spot"
+            public_only = True
+
+        class paper:
+            mode = "paper"
+            live_enabled = False
+
+    assert_safety(GoodCfg())

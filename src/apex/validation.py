@@ -234,78 +234,53 @@ def deflated_sharpe_ratio(
     *,
     annualize: bool = False,
     return_probability: bool = True,
+    sr_variance: float | None = None,
 ) -> float | tuple[float, float]:
     """Deflated Sharpe Ratio probability for a selected strategy.
 
-    Parameters
-    ----------
-    returns:
-        Per-period return observations for the selected strategy.
-    n_trials:
-        Number of independent trials (strategies/configs) that were tested.
-        This is the number that enters the multiple-testing haircut; passing
-        the number of *benchmarks* instead of trials understates the penalty.
-    periods_per_year:
-        Used only when ``annualize=True`` to annualize the observed SR before
-        the deflation calculation.  Default is per-period, the standard
-        formulation.
-    return_probability:
-        If false, return the deflated z-score instead of the probability.
-
-    The formula is the standard DSR with the skewness/kurtosis correction and
-    the expected maximum Sharpe ratio under the null of ``N`` zero-mean
-    trials.  It does not require returns to be normally distributed.
+    Delegates to the single Bailey & Lopez de Prado implementation in
+    ``apex.tournament.stats`` (T9 unification). ``sr_variance`` is the
+    variance of Sharpe estimates across trials; it is required when
+    ``n_trials > 1`` because the expected-maximum benchmark cannot be
+    formed without the dispersion selection searched over. Substituting
+    the selected strategy's own estimation variance (the previous
+    behavior) is not the BLP quantity and is no longer offered.
     """
+    from .tournament.stats import deflated_sharpe_ratio as _blp_dsr
+
     values = _clean(returns)
     n_obs = int(values.size)
-    if n_obs < 2:
-        raise ValueError("at least two returns are required")
+    if n_obs < 30:
+        raise ValueError("at least 30 returns are required for DSR")
     if n_trials < 1:
         raise ValueError("n_trials must be >= 1")
     if periods_per_year <= 0 or not math.isfinite(float(periods_per_year)):
         raise ValueError("periods_per_year must be positive and finite")
-
-    per_period_sr = float(np.mean(values) / np.std(values, ddof=1))
+    std = float(np.std(values, ddof=1))
+    if std <= 0:
+        raise ValueError("returns have zero variance")
+    sr = float(np.mean(values) / std)
     if annualize:
-        per_period_sr = per_period_sr / math.sqrt(float(periods_per_year))
-    sr = per_period_sr
-
+        sr = sr / math.sqrt(float(periods_per_year))
     skew = float(pd.Series(values).skew())
     if not math.isfinite(skew):
         skew = 0.0
     kurt = float(pd.Series(values).kurt())
     if not math.isfinite(kurt):
         kurt = 0.0
-    # Excess kurtosis as used by the DSR formula.
-    kurt4 = kurt + 3.0
-
-    variance_of_sr = (
-        (1.0 - skew * sr + 0.25 * (kurt4 - 1.0) * sr * sr)
-        / float(n_obs - 1)
+    result = _blp_dsr(
+        sr,
+        n_observations=n_obs,
+        n_trials=n_trials,
+        skew=skew,
+        kurtosis=kurt + 3.0,
+        sr_variance=sr_variance,
     )
-    variance_of_sr = max(float(variance_of_sr), 0.0)
-    denominator = math.sqrt(max(1.0 - skew * sr + 0.25 * (kurt4 - 1.0) * sr * sr, 1e-300))
-
-    if n_trials == 1:
-        expected_max = 0.0
-    else:
-        # E[max] of N standard normals, approximated by the widely used
-        # Lo (2002) / Bailey-LdP formula with the Euler-Mascheroni constant.
-        euler_gamma = 0.5772156649015329
-        z1 = _normal_ppf(1.0 - 1.0 / float(n_trials))
-        z2 = _normal_ppf(1.0 - 1.0 / (float(n_trials) * math.e))
-        expected_max = math.sqrt(max(variance_of_sr, 0.0)) * (
-            (1.0 - euler_gamma) * z1 + euler_gamma * z2
-        )
-
-    if denominator <= 1e-15:
-        z_score = 0.0 if sr <= expected_max else math.inf
-    else:
-        z_score = (sr - expected_max) * math.sqrt(float(n_obs - 1)) / denominator
-    probability = _normal_cdf(z_score)
+    if not result["evaluated"]:
+        raise ValueError(str(result["reason"]))
     if return_probability:
-        return float(min(1.0, max(0.0, probability)))
-    return float(z_score)
+        return float(result["dsr"])
+    return float(result["z"])
 
 
 def deflated_sharpe_ratio_zscore(
@@ -314,6 +289,7 @@ def deflated_sharpe_ratio_zscore(
     periods_per_year: float = 252.0,
     *,
     annualize: bool = False,
+    sr_variance: float | None = None,
 ) -> float:
     """Return the DSR z-score rather than its normal CDF value."""
     return float(
@@ -323,6 +299,7 @@ def deflated_sharpe_ratio_zscore(
             periods_per_year=periods_per_year,
             annualize=annualize,
             return_probability=False,
+            sr_variance=sr_variance,
         )
     )
 

@@ -1,17 +1,25 @@
 # APEX v2 — Baseline Audit and Workspace Verification
 
-**Audit UTC:** 2026-12-04T03:24:35Z  
-**Repository:** `C:\Users\metta\Desktop\APEX`  
-**Branch:** `main`  
+> **Historical document (2026-12-04).** This records the pre-implementation
+> scaffold audit. It does not describe the current system: research,
+> backtest, tournament, and paper-execution paths have since been
+> implemented, and Wave 0 hardening closed at `fdf1819` (273 passed, 2
+> skipped). See `README.md`, `ARCHITECTURE.md`, and `AUDIT_FINDINGS.md`
+> for current state. Local paths and cross-workspace details from the
+> original audit have been scrubbed for publication; the audit facts are
+> otherwise preserved.
+
+**Audit UTC:** 2026-12-04T03:24:35Z
+**Branch:** `main`
 **Baseline commit:** the commit that adds this document (verify with `git log -1 --oneline`)
 
 ## 1. Scope and ordering
 
-The user ordered: workspace verification and baseline audit **before implementation**. This baseline covers the repository scaffold, configuration validation, the public-only safety boundary, and smoke tests. It does **not** yet contain real research, backtest, or paper-trading execution paths. Those are next, behind the same safety contract.
+Workspace verification and baseline audit were ordered **before implementation**. This baseline covers the repository scaffold, configuration validation, the public-only safety boundary, and smoke tests. At that time it did **not** yet contain real research, backtest, or paper-trading execution paths. Those were built subsequently, behind the same safety contract.
 
 Explicit constraints:
 
-- Do not modify `C:\Users\metta\Desktop\PIOS` or the legacy `trading_engine`.
+- Do not modify unrelated local workspaces or legacy code outside this repository.
 - Binance.US spot only.
 - Public data only; no credentials.
 - No live execution; paper trading only.
@@ -88,17 +96,19 @@ The baseline audit prerequisite was therefore satisfied before the first commit,
 - The pytest conftest blocks socket connections for non-integration tests, so the baseline cannot silently require a network.
 - The Binance.US data adapter is a scaffold: it constructs a `ccxt.binanceus` spot exchange and exposes only the allowed public methods, but it is not yet wired into research, backtest, or paper execution.
 
-## 5. Cross-workspace facts (read-only; no writes made)
+## 5. Environment facts (read-only; no writes made)
 
-- `C:\Users\metta\Desktop\PIOS`: git repo, branch `main`, 287 tracked files (252 `.py`), 2 commits; HEAD ≈ 2026-11-29. Three pre-existing local CRLF-only edits remain in `99_SYSTEM/integrity_reports/integrity_2026-12-02.md`; they were not touched and must not be committed here.
-- Legacy `trading_engine`: `legacy/trading_engine/core/trading_engine.py` is a ~60-line stub whose `run()` says “not implemented”; the repo has 2 commits and no real trading logic. Untouched.
-- Disk: `C:` 255 GB total, 236 GB used, 19 GB free (93% used). Raw data and ledgers must stay outside git and growth must be monitored.
-
-Pre-implementation Binance.US probe (run outside the repo): `ccxt.binanceus` with `options.defaultType='spot'` and public base `https://api.binance.us/api/v3` returned 5 hourly BTC/USD rows. `BTC/USD` is the supported symbol format; `BTC-USD` returns `BadSymbol`. This is a FACT from the probe, not a claim about future data availability.
+Cross-workspace and local-machine details from the original audit are
+omitted from the public record. The relevant retained fact: a
+pre-implementation Binance.US probe (run outside the repo) with
+`ccxt.binanceus`, `options.defaultType='spot'`, and public base
+`https://api.binance.us/api/v3` returned 5 hourly BTC/USD rows. `BTC/USD`
+is the supported symbol format; `BTC-USD` returns `BadSymbol`. This is a
+FACT from the probe, not a claim about future data availability.
 
 ## 6. What is intentionally absent
 
-No real strategy, no model training, no historical download, no backtest execution, no paper orders, no ledger writes, and no independent adversarial review have been completed yet. Those are the next increments. The first implementation increment is the data layer with an allowlist and a real network smoke test marked `integration`.
+At baseline time: no real strategy, no model training, no historical download, no backtest execution, no paper orders, no ledger writes, and no independent adversarial review had been completed. Those were the next increments and have since been implemented and reviewed; see current docs.
 
 ## 7. Verification status
 

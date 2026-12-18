@@ -1,6 +1,6 @@
 # Audit findings — read-only audits
 
-- Delegation: `deleg_aeffb5ee` (two leaf agents: architecture/risk/paper/API;
+- Two independent read-only audit passes (architecture/risk/paper/API;
   tournament/strategy/statistics).
 - Date: 2026-12-04. Both audits were read-only; they modified no files and did
   not run servers or long cycles.
@@ -37,23 +37,59 @@ A3 is implemented as a tombstone contract, not a purge:
 
 The broker exposes `persisted` on each `Rejection`: `True` when the rejection has a durable order tombstone, `False` for transient requests (malformed/hold, conflict, non-terminal duplicate, or terminal-commit failure). The ledger, not the in-memory list, is the source of truth.
 
-## Confirmed open (prioritized)
+## Findings register (status as of Wave 0 closure, 2026-12-18)
+
+## Wave 0 hardening — closed (2026-12-18)
+
+Wave 0 closed the findings below. Each item was implemented with regression
+tests and accepted only after independent adversarial review (most were
+rejected at least once before acceptance). Full suite at `fdf1819`:
+**273 passed, 2 skipped**. Thresholds were not changed.
+
+| ID | Finding | Status | Commit |
+|---|---|---|---|
+| A10 | Config booleans coerced without type checks; direct `Config` construction bypassed validation; credential-like keys and non-finite values loaded | Closed, review ACCEPT | `f6383fd`, `2120a48` |
+| A6 | Registry promotion accepted self-declared `VALIDATED` without evidence or separation of duties | Closed, review ACCEPT | `f0847c9` |
+| T5 | Parameter-sensitivity gate vetoed a hypothesis if any variant was invalid in any fold; pooled dispersion conflated fold and parameter variance | Closed, review ACCEPT | `6eabc33` |
+| T8 | Manifest marked `COMPLETED` before evidence writes; resume never resumed and replayed unverified claims; registry failures swallowed | Closed, review ACCEPT (3 passes) | `076b8a2` |
+| T4 | PBO computed per-hypothesis on hypotheses processed so far; unevaluable PBO exposed as a float; `min_folds` unvalidated | Closed, review ACCEPT | `7d2ecce`, `fdf1819` |
+| T7 | Coverage-rejected hypotheses vanished from candidates/registry and the multiple-testing family; normal CDF claimed as t-test; one unevaluable candidate vetoed the cycle; MT gate inverted | Closed, review ACCEPT | `7d2ecce`, `fdf1819` |
+| T9 | DSR ignored cross-trial variance, fabricated it from SR², deflated a single trial, clamped non-positive variance into a pass; second divergent DSR implementation | Closed, review ACCEPT | `7d2ecce`, `fdf1819` |
+| T6 | Manifest `fold_results` showed one global winner per fold; invalid variant-folds discarded | Closed, review ACCEPT | `fdf1819` |
+
+Residual risks from Wave 0, explicit: registry identities are attested
+strings, not authenticated humans (attestation is not authentication);
+resume verification establishes internal consistency of evidence, not
+authenticity (a fully self-consistent forged bundle still resumes);
+DSR/PBO are screening statistics (see statistical limitations in
+`README.md`); survivorship exposure from incomplete variants is recorded,
+not solved.
+
+Still open after Wave 0: **A5** (exposure limits can exceed `max_weight`
+after renormalization), **A7** (ledger fills table has no
+`UNIQUE(order_id)`; direct SQL / second instance can double-count),
+**A8** (dead `action` branch in order parsing), **A9** (read-only API
+GET creates registry state), **A11** (API `--host` unrestricted, no
+auth/origin checks). APEX remains paper-only, not profitability-validated,
+and not live-trading-ready.
+
+## Original register (statuses updated in place)
 
 | ID | Finding | Severity | Status | Next |
 |---|---|---|---|---|
 | A3 | Rejected orders persist as statusless accepted orders; rejections live only in the in-memory broker list | Medium | Fixed (`617612b`) | Tombstone contract, migration guard, ledger guards, restart/conflict/rollback tests, 168/2 verified; no remaining A3 action. |
-| T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Open | Explicit config warning and PBO-not-evaluable rejection reason |
-| T5 | Parameter-sensitivity gate vetoes a hypothesis if any variant is invalid in any fold, even when selected variants cover every fold | Medium latent | Open | Gate on selected variants/complete coverage |
-| T6 | Manifest `fold_results` shows the global winner, not the per-hypothesis selected variants | Low-medium | Open | Add per-hypothesis fold table |
-| T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Open | Emit rejected lifecycle records |
-| T8 | Manifest marked `COMPLETED` before evidence writes; registry creation outside the failure handler | Process | Open | Atomic completion/cleanup |
-| T9 | DSR `sr_variance` fallback; pooled per-fold variants; `n_trials=16` | Low methodological | Unverified | Document approximation or pass observed variance |
+| T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Closed (`7d2ecce`, `fdf1819`) | Cycle-level PBO on complete-coverage family, null when unevaluable, `min_folds` validated, cycle-start warning; review ACCEPT. |
+| T5 | Parameter-sensitivity gate vetoes a hypothesis if any variant is invalid in any fold, even when selected variants cover every fold | Medium latent | Closed (`6eabc33`) | Within-fold dispersion at unchanged 0.75 threshold; incomplete variants recorded, not vetoing; review ACCEPT. Residual: survivorship/MNAR and mean dilution recorded, not solved. |
+| T6 | Manifest `fold_results` shows the global winner, not the per-hypothesis selected variants | Low-medium | Closed (`fdf1819`) | `candidate_fold_results` + `variant_fold_results` (incl. invalid rows with errors) in manifest and evidence JSONL; legacy `fold_results` unchanged; review ACCEPT. |
+| T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Closed (`7d2ecce`, `fdf1819`) | Tombstone candidates in full MT family (p=1.0), REJECTED registry runs, Student-t raw p, per-candidate verdicts, inverted gate corrected; review ACCEPT. |
+| T8 | Manifest marked `COMPLETED` before evidence writes; registry creation outside the failure handler | Process | Closed (`076b8a2`) | Evidence-first atomic completion, verified resume, failure history preserved; review ACCEPT (3 passes). Residual: internal consistency, not authenticity. |
+| T9 | DSR `sr_variance` fallback; pooled per-fold variants; `n_trials=16` | Low methodological | Closed (`7d2ecce`, `fdf1819`) | BLP SR0 from measured cross-trial variance, `n_trials=19` declared convention, validation.py unified; review ACCEPT. |
 | A5 | `enforce_exposure_limits` can exceed `max_weight` after renormalization | Low | Open | Reorder clip/normalize or document |
-| A6 | Registry promotion accepts a self-declared `VALIDATED` status without validation evidence or approver authentication | Low | Open | Add validation evidence/approval gate |
+| A6 | Registry promotion accepts a self-declared `VALIDATED` status without validation evidence or approver authentication | Low | Closed (`f0847c9`) | Evidence-linked VALIDATED, named recorder, approver/recorder/validator distinct, re-verification at promotion; review ACCEPT. Residual: attested strings, not authenticated humans. |
 | A7 | Direct `ledger.record_fill` can double-count; fills table has no `UNIQUE(order_id)` | Low | Open | Add constraint/guard |
 | A8 | `order_from_any` has a dead `action` branch | Low | Open | Fix condition |
 | A9 | `GET /api/runs` creates schema/WAL state on a missing registry | Process | Open | Read-only API registry or document |
-| A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Open | Add type checks/`__post_init__` |
+| A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Closed (`f6383fd`, `2120a48`) | Strict fail-closed validation at load and construction; review ACCEPT. Residual: not an in-process security boundary. |
 | A11 | Local API has no auth/origin check; `--host` is unrestricted | Low/UNVERIFIED | Open | Bind loopback/auth docs |
 
 ## Verified good
@@ -72,7 +108,10 @@ The broker exposes `persisted` on each `Rejection`: `True` when the rejection ha
 
 ## Not verified
 
-- HTTP API behavior, concurrent registry inserts, and direct `Config`
-  construction; no servers were started per audit constraints.
-- T5 end-to-end rejection; the real `_cycle_id` resume branch; T9 DSR
-  sensitivity.
+Historical note (2026-12-04 audit): HTTP API behavior, concurrent registry
+inserts, and direct `Config` construction were not verified then; neither
+were T5 end-to-end rejection, the real `_cycle_id` resume branch, or T9 DSR
+sensitivity. Wave 0 subsequently verified direct `Config` construction
+(A10), T5, resume (T8), and DSR (T9) with regression tests and independent
+adversarial review. HTTP behavior (A9/A11) and concurrent registry inserts
+(A7) remain open.
