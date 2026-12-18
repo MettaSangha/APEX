@@ -186,6 +186,26 @@ concern.
   legacy/new schemas; low-level `record_order` no-ops on a same-payload
   terminal row (documented, does not resurrect it).
 
+### 12. assess_quality window blindness
+
+- Before: `assess_quality` had no requested-window/expected-row count, so an
+  8-bar trailing frame for a 10-bar request could report `passed=True`.
+- After: an optional `expected_rows` total-row contract (NumPy integers
+  included) fails closed on partial/trailing/extra frames; bool/non-integral/
+  negative values fail closed. `Panel.quality()` remains window-blind by
+  design; `build_panel` refuses silent drops.
+- Regressions: `tests/test_backtest_regressions.py::
+  test_assess_quality_fails_closed_on_partial_window` and
+  `::test_assess_quality_expected_rows_contract_edges`.
+- Verification: focused 2 passed; module 17 passed; full suite exit 0
+  (240 collected, 2 live-network skipped, 238 passed). Independent review:
+  approve with notes; no blocking change. Commits `114fac7` (fix) and
+  `5f83b59` (hardening).
+- Residual: the check is a row count, not a window identity; a same-length
+  wrong window can pass. Closing that needs start/end/fingerprint plumbing;
+  the engine/backtest `Panel.quality()` remains window-blind by design
+  (pre-existing; `build_panel` refuses silent drops).
+
 ## Worktree isolation evidence
 
 A linked worktree proof was run at `054ce6e`: `apex_wt_verify` on
@@ -204,8 +224,12 @@ not in main.
 - The 2-fold/600-bar stall is not reproduced in a bounded 27.31s run; the
   900-bar 1996 reproduction also completed with all candidates rejected. The
   earlier 90s kill may have been a different config or resource contention.
-- The `assess_quality` window-blindness remains an open lead. The
-  Monday-opened 1w rejection is fixed by `b420636`.
+- The `assess_quality` window-blindness lead is closed by `114fac7`/`5f83b59`
+  with the `expected_rows` total-row contract and regressions. Residual: the
+  check is a row count, not a window identity; a same-length wrong window can
+  pass. The engine/backtest `Panel.quality()` remains window-blind by design
+  (pre-existing; `build_panel` refuses silent drops). The Monday-opened 1w
+  rejection is fixed by `b420636`.
 - The 5000-bar 6-fold harness is DONE: run1/run2 COMPLETED, substantive
   comparison equal, raw differences only volatile metadata; see section 10.
   Its evidence is committed at `793dd00`.

@@ -22,10 +22,18 @@ reproduction/acceptance criterion and a commit only after evidence.
 
 ## P1 — Close the data leads
 
-4. **`assess_quality` window completeness.**
-   - Reproduce an 8-bar frame for a 10-bar request; add an expected-rows/window
-     parameter or equivalent; ensure a partial frame fails closed.
-   - Acceptance: focused test, full suite, no silent partial frames.
+4. **`assess_quality` window completeness — DONE** (`114fac7` fix, `5f83b59`
+   hardening).
+   - `assess_quality` accepts an optional `expected_rows` total-row contract
+     (NumPy integers included); partial/trailing/extra frames fail closed;
+     bool/non-integral/negative values fail closed.
+   - Regressions: `test_assess_quality_fails_closed_on_partial_window`,
+     `test_assess_quality_expected_rows_contract_edges`; module 17/17; full
+     suite 240 collected / 2 skipped / 238 passed.
+   - Residual: the check is a row count, not a window identity; a same-length
+     wrong window can pass. The engine/backtest `Panel.quality()` remains
+     window-blind by design (pre-existing; `build_panel` refuses silent drops).
+   - Independent review: approve with notes; no blocking change.
 
 5. **Monday-opened 1w series — DONE** (`b420636`).
    - The weekly grid now uses Monday 00:00 UTC; positive, negative, `load_range`,
