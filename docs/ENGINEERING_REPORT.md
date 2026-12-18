@@ -4,7 +4,7 @@
 > skipped).** Preserved as a dated record; it does not describe the
 > current system. Wave 0 hardening subsequently closed A10, A6, T5, T8,
 > T4/T7/T9/T6 with independent adversarial review; current suite is
-> **272 passed, 2 skipped** at `fdf1819`. Statistical descriptions below
+> **273 passed, 2 skipped** at `fdf1819`. Statistical descriptions below
 > predate the corrected PBO/DSR/multiple-testing implementation, and
 > A5/A7/A8/A9/A11 remain open. See `README.md` and `AUDIT_FINDINGS.md`.
 > Local paths have been scrubbed for publication.

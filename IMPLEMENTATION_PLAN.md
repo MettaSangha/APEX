@@ -6,7 +6,7 @@ passing results.
 
 > **Status update (2026-12-18).** Wave 0 hardening is complete: A10, A6,
 > T5, T8, T4/T7/T9/T6 closed with independent adversarial ACCEPT verdicts,
-> suite **272 passed, 2 skipped** at `fdf1819`. Open findings: A5, A7, A8,
+> suite **273 passed, 2 skipped** at `fdf1819`. Open findings: A5, A7, A8,
 > A9, A11 (see `AUDIT_FINDINGS.md`). The phase text below is preserved as
 > the historical plan; statuses and counts in it are dated records, not
 > current state. APEX remains paper-only, not profitability-validated, and
@@ -21,7 +21,7 @@ passing results.
 
 Status (historical): data fail-closed fix `f5c7f26` complete; 1996 evidence
 bundle `bc74a0f` committed; 132 passed / 2 skipped at that time. Current:
-272 passed / 2 skipped at `fdf1819`.
+273 passed / 2 skipped at `fdf1819`.
 
 Exit criteria: source clean apart from the intended change; focused and full
 suites green; evidence recorded; no unverified claim.

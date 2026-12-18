@@ -44,7 +44,7 @@ The broker exposes `persisted` on each `Rejection`: `True` when the rejection ha
 Wave 0 closed the findings below. Each item was implemented with regression
 tests and accepted only after independent adversarial review (most were
 rejected at least once before acceptance). Full suite at `fdf1819`:
-**272 passed, 2 skipped**. Thresholds were not changed.
+**273 passed, 2 skipped**. Thresholds were not changed.
 
 | ID | Finding | Status | Commit |
 |---|---|---|---|

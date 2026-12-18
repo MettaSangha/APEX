@@ -3,7 +3,7 @@
 Last updated: 2026-12-18
 Branch: `main`
 Last code commit: `fdf1819` — "fix(tournament): two-pass cycle statistics,
-tombstones, fold evidence (T4/T7/T6)". Current full suite: **272 passed,
+tombstones, fold evidence (T4/T7/T6)". Current full suite: **273 passed,
 2 skipped** at `fdf1819`. Wave 0 (A10 `f6383fd`/`2120a48`, A6 `f0847c9`,
 T5 `6eabc33`, T8 `076b8a2`, T4/T7/T9/T6 `7d2ecce`/`fdf1819`) was accepted
 only after independent adversarial review of each item.
@@ -34,7 +34,7 @@ Command:
 PYTHONPATH=src pytest -q -o addopts=
 ```
 
-Current full run at `fdf1819`: **272 passed, 2 skipped**. Historical:
+Current full run at `fdf1819`: **273 passed, 2 skipped**. Historical:
 last full run at `617612b` was **168 passed, 2 skipped** (45.75s, rc 0).
 Earlier runs: `721c3bd` — 146/2 (26.50s, rc 0, pre-A3); `f5c7f26` — 132/2
 (25.08s); `bc74a0f` — 132/2 (28.71s, evidence-only commit); `b420636` —

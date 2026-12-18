@@ -157,7 +157,7 @@ The suite covers regressions in multi-asset signals, benchmark construction,
 equity-curve indexing, rebalancing tolerance, validation math, risk calculations,
 portfolio accounting, paper fills/reconciliation, API responses, tournament
 statistics and completion integrity, and a synthetic end-to-end workflow.
-Current result at `fdf1819`: **272 passed, 2 skipped** (the skips are opt-in
+Current result at `fdf1819`: **273 passed, 2 skipped** (the skips are opt-in
 network integration tests). The full suite takes roughly 15 minutes because
 tournament cycle tests run real walk-forward cycles.
 

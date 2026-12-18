@@ -7,7 +7,7 @@ with dated labels.
 ## Unreleased — Wave 0 hardening (local, pending publication)
 
 Research-integrity hardening, each item independently adversarially
-reviewed before acceptance. Suite: 272 passed, 2 skipped.
+reviewed before acceptance. Suite: 273 passed, 2 skipped.
 
 - **A10** (`f6383fd`, `2120a48`): strict fail-closed config validation at
   load and construction; non-boolean safety flags rejected; credential-like

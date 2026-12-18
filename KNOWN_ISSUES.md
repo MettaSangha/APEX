@@ -43,14 +43,14 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   migrate to `rejected` without re-classifying post-migration accepted rows;
   `record_fill` refuses duplicate/mismatched fills; malformed engine
   candidates keep unique rejection IDs. Commit `617612b`. Full suite 168/2
-  at that commit (historical; current 272/2 at `fdf1819`).
+  at that commit (historical; current 273/2 at `fdf1819`).
 - **Wave 0 hardening (fixed, 2026-12-18).** A10 strict config validation
   (`f6383fd`, `2120a48`), A6 evidence-linked promotion with separation of
   duties (`f0847c9`), T5 within-fold parameter sensitivity (`6eabc33`), T8
   atomic completion and verified resume (`076b8a2`), T4/T7/T9/T6 two-pass
   cycle statistics, tombstones, and fold evidence (`7d2ecce`, `fdf1819`).
   Each accepted only after independent adversarial review. Full suite
-  **272 passed, 2 skipped** at `fdf1819`. Residuals: attestation is not
+  **273 passed, 2 skipped** at `fdf1819`. Residuals: attestation is not
   authentication; evidence internal consistency is not authenticity;
   DSR/PBO are screening statistics; survivorship recorded, not solved.
 

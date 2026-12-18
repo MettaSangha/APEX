@@ -4,7 +4,7 @@ Last updated: 2026-12-18
 Branch: `main`
 Last verified commit: `fdf1819` — "fix(tournament): two-pass cycle
 statistics, tombstones, fold evidence (T4/T7/T6)". Full suite at
-`fdf1819`: **272 passed, 2 skipped**. Wave 0 hardening (A10, A6, T5, T8,
+`fdf1819`: **273 passed, 2 skipped**. Wave 0 hardening (A10, A6, T5, T8,
 T4/T7/T9/T6) is closed with independent adversarial ACCEPT verdicts; see
 `AUDIT_FINDINGS.md`. Still open: A5, A7, A8, A9, A11.
 
@@ -42,7 +42,7 @@ capital allocation, and no verified performance claims.
   local API/dashboard surface (A9/A11 open: not yet read-only in effect).
 - **Tournament** — `run_cycle`, `make_folds`, candidate lifecycle/rejection
   reasons, fold coverage, and a committed 1996 evidence bundle.
-- **Verification** — current full suite: **272 passed, 2 skipped** at
+- **Verification** — current full suite: **273 passed, 2 skipped** at
   `fdf1819`. Historical results, valid for their commits: **168 passed, 2
   skipped** (45.75s) at `617612b` (A3); `721c3bd` 146/2 (26.50s); focused
   `tests/test_data.py` 20 passed (4.78s); `b420636` 136/2, `f5c7f26`
@@ -86,7 +86,7 @@ capital allocation, and no verified performance claims.
 
 ## Next highest-priority action
 
-Wave 0 is closed at `fdf1819` (272/2). Next engineering items are the open
+Wave 0 is closed at `fdf1819` (273/2). Next engineering items are the open
 findings A5, A7, A8, A9, A11, each requiring reproduction, regression tests,
 full suite, and independent adversarial review. The `assess_quality`
 window-completeness lead remains. Historical verification (A3 at `617612b`,

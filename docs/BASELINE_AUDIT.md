@@ -3,7 +3,7 @@
 > **Historical document (2026-12-04).** This records the pre-implementation
 > scaffold audit. It does not describe the current system: research,
 > backtest, tournament, and paper-execution paths have since been
-> implemented, and Wave 0 hardening closed at `fdf1819` (272 passed, 2
+> implemented, and Wave 0 hardening closed at `fdf1819` (273 passed, 2
 > skipped). See `README.md`, `ARCHITECTURE.md`, and `AUDIT_FINDINGS.md`
 > for current state. Local paths and cross-workspace details from the
 > original audit have been scrubbed for publication; the audit facts are
