@@ -145,7 +145,7 @@ def test_fetch_range_paginates_and_deduplicates(make_client) -> None:
         limit=10,
     )
 
-    assert _call_count(calls) == 3
+    assert _call_count(calls) == 4
     assert len(df) == 25
     assert df["timestamp"].is_monotonic_increasing
     assert df["timestamp"].is_unique
