@@ -14,8 +14,10 @@ Implementation commits:
 - `3e247d0f3ae66ba4fa494f1e6be8c54174750b1b` — `feat(data): add process-isolated exchange gateway and client`
 - `bdc4ee0cd3d9c77fd891332bef13fb54a946dd00` — `fix(safety): remove leaky in-process public exchange view`
 - `7f81d235a583b28adb82d747435512d79eb11e40` — `fix(gateway): reject credential-like exchange options`
+- `e8c598e...` — `fix(data/gateway): strict data validation and lifecycle/circuit integration` (C4 + adapter lifecycle/circuit integration)
+- `9e6efb2...` — `fix(gateway): process-tree supervision, env allowlist, size limits, and C6 regressions` (C1/C2/C8 + circuit breaker module/C6 tests)
 
-This ledger is a separate documentation commit on the same branch.
+This ledger and `docs/security/gateway-hardening.md` are a separate documentation commit on the same branch. The remediation commits are local and have not been pushed; no PR was opened/merged.
 
 ## Architecture
 
@@ -75,7 +77,7 @@ The client starts the child on construction, sends `hello`, and validates the re
 - **Not** protection against OS-level compromise, arbitrary code execution, or a malicious child process. Process isolation limits accidental exposure of the exchange object; it is not a sandbox, seccomp profile, container, or hardware isolation boundary.
 - **Not** protection if `gateway_command` is supplied with untrusted input. It is a trusted test/extension hook; production uses the default `python -m apex.data.gateway` command.
 - **Not** protection against denial of service from a child that consumes resources; request timeouts and retries bound a single call, but a malicious local process can still consume resources.
-- **Not** a claim of thread safety for concurrent requests/close on one client. The connection serializes requests with a lock; callers should not share one client across threads without external synchronization.
+- **Not** a claim that the client is a general-purpose thread-safe queue. Concurrent calls are supported and tested (8 threads, one child); the connection serializes requests and the client lifecycle state machine serializes connection management. Close during an in-flight call fails closed. Multi-client ordering/accounting still needs external synchronization.
 - **Not** a replacement for OS credential management. The child has no API keys by construction, but if the host or child environment is compromised, that is outside this boundary.
 
 ## Test evidence
@@ -120,6 +122,7 @@ Not done / remaining:
 - OS-level sandboxing/seccomp/container isolation is not implemented; process isolation only.
 - Large-payload/load testing and formal concurrency/thread-safety hardening are not completed.
 - Remote-error classification and gateway metrics/alerting are basic; production monitoring is a follow-up.
+- C5 nonce/generation protection is not implemented and is outside the trusted-child model; the breaker/spawn registries are process-local, not distributed; custom size limits require a matching child build.
 - No live trading, order execution, credentials, or private endpoints were added or enabled.
 
 ## Push verification
@@ -129,3 +132,19 @@ Not done / remaining:
 - Implementation hardening commit `7f81d235a583b28adb82d747435512d79eb11e40` is the latest implementation commit.
 - This ledger update is a docs-only commit after the hardening commit; the earlier push-verification note (`25810d8`) predates the hardening commit. The branch was pushed and `git ls-remote` was used to verify the remote head.
 - No pull request was opened or merged; no live trading, credentials, private endpoints, or order submission were enabled.
+
+## Remediation C1–C8 (2026-12-17)
+
+Full matrix, trusted-child/nonce-generation assessment, size-limit alignment, and residual risks: `docs/security/gateway-hardening.md`.
+
+- C1: explicit child env allowlist/rebuilt `PATH`; `test_child_environment_is_allowlisted`.
+- C2: Windows Job Object kill-on-job-close/`AssignProcessToJobObject`, POSIX process-group fallback; tree/abrupt tests.
+- C3/C7: client lifecycle state machine/single-flight/finalizer/close-fails-closed; concurrent/close/respawn tests.
+- C4: strict numerics/timestamps/rows, pagination gap/continuity/completeness, `on_gap` modes, grid alignment, typed trade/order-book schemas; 12 `test_data_integrity.py` tests + `test_data.py`.
+- C5: trusted-child model documented; nonce/generation assessed (per-connection ids only; no anti-replay token); residual outside the trusted-child model.
+- C6: process-local breaker with bounded backoff/cooldown, `is_open`/recovery probes, crash-count retention, spawn-rate limiter; repeated-crash/spawn-storm tests.
+- C8: 64 KiB/64 MiB defaults aligned, pre-write rejection, oversized-request regression; custom child-limit caveat documented.
+
+Verification: full suite twice after the final edits, exit 0 both times, 238 collected (2 skipped live-network, 236 passed); `test_lifecycle.py` 9 passed; `test_data.py` + `test_data_integrity.py` 39 passed; `py_compile` exit 0; no orphaned test/helper processes; clean Git status after committing. Code/test commits: `e8c598e` (data/gateway validation/lifecycle/circuit integration) and `9e6efb2` (gateway process safety/env/size/C6 regressions), local only. This ledger/docs commit is the documentation record; its SHA is the final HEAD.
+
+Residual: process isolation is not an OS sandbox; the child is trusted; nonce/generation protection is not implemented; breaker/spawn are process-local; custom size limits need a matching child; live network/large-payload/formal concurrency remain unverified. No live trading/orders/credentials/private endpoints.
