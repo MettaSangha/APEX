@@ -5,6 +5,11 @@
 **Branch:** `main`  
 **Baseline commit:** the commit that adds this document (verify with `git log -1 --oneline`)
 
+> **Historical baseline snapshot — not current.** This audit covers the
+> original repository scaffold at 2026-12-04 and a different repository state;
+> it is not the cleanroom PR #5. Current cleanroom evidence is in
+> `docs/CURRENT_PR5.md`, `docs/DEVELOPMENT_LEDGER.md`, and the PR #5 body.
+
 ## 1. Scope and ordering
 
 The user ordered: workspace verification and baseline audit **before implementation**. This baseline covers the repository scaffold, configuration validation, the public-only safety boundary, and smoke tests. It does **not** yet contain real research, backtest, or paper-trading execution paths. Those are next, behind the same safety contract.

@@ -4,6 +4,15 @@ Status labels: **Verified** = reproduced and fixed or confirmed good;
 **Lead** = audit-reported, not independently reproduced; **Unconfirmed** =
 suspected but not demonstrated; **Process** = governance/operational gap.
 
+> **Historical snapshot — not current.** This file records the original
+> `C:/Users/metta/Desktop/APEX` worktree at commit `617612b` (branch
+> `fix/a3-order-lifecycle`). The cleanroom PR #5 is the current work; its
+> verification is in `docs/CURRENT_PR5.md`, `docs/DEVELOPMENT_LEDGER.md`, and
+> the PR #5 body. Historical counts such as 168/2 and 240/238 are not the
+> current cleanroom result. Cleanroom PR #5 supersedes the assess_quality /
+> `Panel.quality` entries below: `Panel.quality` now supports
+> `expected_rows`/`expected_timeframe` (see `docs/CURRENT_PR5.md`).
+
 ## Verified and fixed
 
 - **Gapped local range read (fixed).** `load_range` returned 9 bars for a

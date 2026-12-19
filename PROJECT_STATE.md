@@ -9,6 +9,15 @@ Prior verified: `721c3bd` (engine dedupe), `d92c92d` (order-ID fingerprint),
   `793dd00` (larger 6-fold reproducibility), `b420636` (1w grid),
   `7a38aab` (harness), `bc74a0f` (1996 evidence), `f5c7f26` (load_range)
 
+> **Historical snapshot — not current.** This file records the original
+> `C:/Users/metta/Desktop/APEX` worktree at commit `617612b` (branch
+> `fix/a3-order-lifecycle`). The cleanroom PR #5 is the current work; its
+> verification is in `docs/CURRENT_PR5.md`, `docs/DEVELOPMENT_LEDGER.md`, and
+> the PR #5 body. Historical counts such as 168/2 are not the current
+> cleanroom result. Cleanroom PR #5 supersedes the assess_quality /
+> `Panel.quality` entries below: `Panel.quality` now supports
+> `expected_rows`/`expected_timeframe` (see `docs/CURRENT_PR5.md`).
+
 ## Current phase
 
 Foundational hardening and evidence collection. APEX is a local, paper-trading-only

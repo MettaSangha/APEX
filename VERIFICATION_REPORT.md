@@ -13,6 +13,15 @@ Last evidence commit: `c0056d1` — “Add bounded 600-bar/2-fold tournament
   repro evidence”
 Last documentation commit: `9e9d2c1`
 
+> **Historical snapshot — not current.** This file records the original
+> `C:/Users/metta/Desktop/APEX` worktree at commit `617612b` (branch
+> `fix/a3-order-lifecycle`). The cleanroom PR #5 is the current work; its
+> verification is in `docs/CURRENT_PR5.md`, `docs/DEVELOPMENT_LEDGER.md`, and
+> the PR #5 body. Historical counts such as 168/2 and 240/238 are not the
+> current cleanroom result. Cleanroom PR #5 supersedes the assess_quality /
+> `Panel.quality` entries below: `Panel.quality` now supports
+> `expected_rows`/`expected_timeframe` (see `docs/CURRENT_PR5.md`).
+
 ## Full-suite results
 
 Command:

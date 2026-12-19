@@ -5,6 +5,8 @@
 **Baseline:** `8f991459ae9c540959f124b9efac80f3e64a8441`  
 **Scope:** Clean-room repository only. The original `C:\Users\metta\Desktop\APEX` was not modified. No live trading, credentials, private endpoints, order submission, PR merge, or history rewrite.
 
+> **Current status (2026-12-19):** PR #5 is open on `security/process-isolated-exchange`; local full suite **268 passed / 2 skipped** in two consecutive clean runs; the CI workflow has been added; the final HEAD SHA and 3.11/3.12 CI results are recorded in the PR #5 body after the push/run. The 2026-12-17/18 sections below are historical snapshots (212/2, 238/2, 240/238); current evidence is in `docs/CURRENT_PR5.md`.
+
 ## Status
 
 Implemented and verified on a feature branch. The production data path now uses a child-process gateway that owns the CCXT exchange and exposes a strict JSON-RPC allowlist. The in-process `PublicExchangeView` / `enforce_public_only` helpers were removed because they retained the raw exchange and allowed recovery through attribute access or introspection.
@@ -17,7 +19,7 @@ Implementation commits:
 - `e8c598e...` — `fix(data/gateway): strict data validation and lifecycle/circuit integration` (C4 + adapter lifecycle/circuit integration)
 - `9e6efb2...` — `fix(gateway): process-tree supervision, env allowlist, size limits, and C6 regressions` (C1/C2/C8 + circuit breaker module/C6 tests)
 
-This ledger and `docs/security/gateway-hardening.md` are a separate documentation commit on the same branch. The remediation commits are local and have not been pushed; no PR was opened/merged.
+This ledger and `docs/security/gateway-hardening.md` are documentation records on the same branch. As of the 2026-12-17 record, the remediation commits were local and not pushed and no PR was opened. As of 2026-12-19, PR #5 is open and the branch has been pushed; merge is not authorized/performed. The final HEAD/CI results are in the PR #5 body; current evidence is in `docs/CURRENT_PR5.md`.
 
 ## Architecture
 
@@ -91,6 +93,8 @@ exit code: 0
 
 The two skipped tests are live Binance.US network integration tests (`APEX_ALLOW_NETWORK=1` not set). The default suite includes the new gateway, parent-client, data, and safety tests.
 
+**Current full default suite (2026-12-19, before the final docs commit):** **268 passed, 2 skipped, exit 0** in two consecutive clean runs (147.20s and 142.91s). The current verification record is `docs/CURRENT_PR5.md`.
+
 Targeted coverage:
 
 - `tests/test_data.py` — gateway-backed normalization, invalid OHLC, duplicate timestamps, transient retry, permanent-error no-retry, pagination/conflict detection, invalid ranges/bad symbols, empty schema, private-method blocking, process-handle residual, close/respawn, default child hello, store behavior.
@@ -125,13 +129,19 @@ Not done / remaining:
 - C5 nonce/generation protection is not implemented and is outside the trusted-child model; the breaker/spawn registries are process-local, not distributed; custom size limits require a matching child build.
 - No live trading, order execution, credentials, or private endpoints were added or enabled.
 
-## Push verification
+## Push verification (historical 2026-12-17)
 
 - `git push -u origin security/process-isolated-exchange` succeeded.
 - The earlier ledger commit `18e6b995d8a36e15c77ecb434a1b330e58acc912` was verified at remote head `18e6b995d8a36e15c77ecb434a1b330e58acc912`.
-- Implementation hardening commit `7f81d235a583b28adb82d747435512d79eb11e40` is the latest implementation commit.
+- Implementation hardening commit `7f81d235a583b28adb82d747435512d79eb11e40` is the latest implementation commit at that time.
 - This ledger update is a docs-only commit after the hardening commit; the earlier push-verification note (`25810d8`) predates the hardening commit. The branch was pushed and `git ls-remote` was used to verify the remote head.
-- No pull request was opened or merged; no live trading, credentials, private endpoints, or order submission were enabled.
+- No pull request was opened or merged at that time; no live trading, credentials, private endpoints, or order submission were enabled.
+
+## Push/PR status (2026-12-19)
+
+- PR #5 is OPEN on `security/process-isolated-exchange`; merge authorization is NOT GRANTED and no merge was performed.
+- The remediation branch was pushed; the exact final HEAD SHA and 3.11/3.12 CI results are recorded in the PR #5 body after the run. This docs commit is the documentation record; the PR body carries the final SHA/CI.
+- `main` and the dirty main worktree were not entered, modified, staged, or cleaned. No force push, history rewrite, live trading, credentials, private endpoints, or order submission.
 
 ## Remediation C1–C8 (2026-12-17)
 
@@ -152,3 +162,13 @@ Residual: process isolation is not an OS sandbox; the child is trusted; nonce/ge
 ## PYTHONPATH isolation fix (2026-12-18)
 
 Clean full suite alone: exit 0 (238 collected, 2 skipped live-network, 236 passed). The two PYTHONPATH regression tests fail pre-fix (untrusted `sitecustomize` marker written; `_child_environment()` TypeError) and pass post-fix. The default gateway command now runs with `-P`; the focused `-P` command/order test and hostile-cwd shadowing probe pass, and the clean full suite remains exit 0. Independent review was interrupted after the PYTHONPATH regression check with no final verdict; the clean full suite is the parent's verification. Residual: a custom `gateway_command` without `-P`, editable/zip installs, SSL_CERT_FILE trust-store, and parent-env trust noted in the C1 row remain open; `-P`/cwd hardening is complete for the default command.
+
+## API contract fixes (2026-12-19)
+
+- `Panel.quality` now accepts `expected_rows` (total-row contract for the covered window; integral/NumPy integers; bool/negative/non-integral fail closed) and `expected_timeframe` (must match the panel timeframe). Window indices/symbols remain the identity; row counts alone are not window identity. `run_backtest` still reports the effective run window via start/end and symbols. Regressions in `tests/test_backtest_regressions.py`.
+- `PublicMarketDataClient` rejects the removed in-process `exchange` and ccxt `options` constructor arguments with `SafetyViolation` and a migration note; use `gateway_command=...` for a trusted child. Keyword and positional `exchange` calls and the `options` keyword are covered by tests in `tests/test_data.py`. This is intentionally fail-closed: restoring either parameter would reintroduce the in-process object or forward options to the isolated child.
+- The `docs/CURRENT_PR5.md` record, the PR #5 body, and the CI workflow are the current verification path; older ledger counts remain historical.
+
+## Current verification summary
+
+Local full suite: **268 passed, 2 skipped, exit 0**, two consecutive clean runs (147.20s, 142.91s). Focused suites: `test_backtest_regressions.py` 25/25, `test_data.py` 27/27, `test_gateway_child.py` 38/38, cwd test 1/1. `py_compile` exit 0; `git diff --check` clean. Python 3.11/3.12 CI results and the final branch HEAD SHA are in the PR #5 body after the push/run. No merge; no live trading/credentials/private endpoints/orders.

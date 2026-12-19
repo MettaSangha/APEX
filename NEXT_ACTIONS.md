@@ -3,6 +3,15 @@
 Priority order depends on the next verified gate. Each action needs a
 reproduction/acceptance criterion and a commit only after evidence.
 
+> **Historical snapshot — not current.** This file records the original
+> `C:/Users/metta/Desktop/APEX` worktree at commit `617612b` (branch
+> `fix/a3-order-lifecycle`). The cleanroom PR #5 is the current work; its
+> verification is in `docs/CURRENT_PR5.md`, `docs/DEVELOPMENT_LEDGER.md`, and
+> the PR #5 body. Historical counts such as 240/238 are not the current
+> cleanroom result. Cleanroom PR #5 supersedes the assess_quality /
+> `Panel.quality` entries below: `Panel.quality` now supports
+> `expected_rows`/`expected_timeframe` (see `docs/CURRENT_PR5.md`).
+
 ## P0 — Audit evidence (completed; findings tracked)
 
 1. **Architecture/risk/execution/API audit — COMPLETED.** Findings are in
