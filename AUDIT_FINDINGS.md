@@ -93,7 +93,10 @@ validation evidence on synthetic, conflicting, malformed, or unknown
 provenance (explicit synthetic markers in any form within the
 documented normalization contract, nested and homoglyph included;
 keys/values folded for Unicode NFKC, accents, zero-width characters,
-camelCase, case/separators, and confusable homoglyphs; ambiguous/
+camelCase, case/separators, and a defined confusable-homoglyph subset
+(non-ASCII structured keys/values outside path-like/free-text fields
+fail closed; promotion-eligible provenance must match the recognized
+key/value-shape allowlist schema); ambiguous/
 conflicting/duplicate source declarations fail closed at every gate;
 every provenance string value scanned
 under any key except free-text `notes`/`description`; substring

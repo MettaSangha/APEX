@@ -151,8 +151,7 @@ and review approval — explicit synthetic markers in any form within
 the documented normalization contract fail closed at recording,
 evidence qualification, promotion, and best-run selection. Matching
 folds keys and values (Unicode NFKC, accents, zero-width characters,
-camelCase, case/separators, Cyrillic/Greek confusable homoglyphs) and
-scans every
+camelCase, case/separators, confusable homoglyphs) and scans every
 string value in the provenance structure under any key, except
 free-text `notes`/`description` strings; a synthetic-bearing key with
 any value that is not an explicit false form (empty containers
@@ -166,7 +165,16 @@ closed), governs recording, evidence qualification, promotion,
 best-run selection, tournament lifecycle capping, and resume-claim
 refusal; no path reinterprets provenance downstream. The free-text
 allowlist is narrow: only `notes`/`description` strings (or lists of
-strings) are exempt from the synthetic scan. Promotion thresholds have
+strings) are exempt from the synthetic scan. Promotion-eligible
+provenance must additionally match a recognized schema: structured
+keys outside the documented allowlist, wrong value shapes, duplicate
+normalized keys with differing values, non-ASCII keys, and non-ASCII
+string values outside path-like fields (`path`/`store_path`/`source`)
+and free text are ineligible, as is any `mixed`/`unknown` token in a
+string value outside free text. Confusable folding covers a defined
+subset; the schema and non-ASCII rules — not the homoglyph list — are
+the boundary, so exotic lookalikes in structured fields fail closed
+regardless of resemblance. Promotion thresholds have
 immutable policy floors — configuration may tighten them, never weaken them.
 These identities are
 attested strings, **not authenticated humans** — separation of duties is

@@ -147,13 +147,30 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 #    real_market_data) or structured source+fingerprint. Ordinary
 #    COMPLETED/REJECTED recording is unaffected; historical records
 #    are preserved and fail closed at promotion gates.
-# 9. Resume claims: only claim-bearing keys are inspected
-#    (lifecycle/life_cycle/status/state/promotion values normalizing
-#    to paper_trading, including list/set forms and promotion
-#    to/target forms; truthy keys whose tokens contain paper +
-#    trading/trade in any spelling, e.g. eligibleForPaperTrading,
-#    canPaperTrade). Free text mentioning PAPER_TRADING (e.g.
-#    lifecycle_cap_reason, promotion_requirements) is not a claim.
+# 9. Resume claims: a string value normalizing exactly to
+#    paper_trading anywhere in the manifest (except free-text
+#    reason/requirements/notes fields) is a claim, whatever key it
+#    sits under (promotion_status, stage, promotion.next,
+#    status.value...); lifecycle/status-claim fields must carry a
+#    known schema value, anything else refuses resume; truthy keys
+#    whose tokens contain paper + trading/trade in any spelling
+#    (eligibleForPaperTrading, canPaperTrade) are claims. Free text
+#    mentioning PAPER_TRADING (e.g. lifecycle_cap_reason,
+#    promotion_requirements) is not a claim.
+# 10. Whitelist eligibility (schema): promotion-eligible provenance
+#    must match the recognized schema in _PROVENANCE_SCHEMA below —
+#    the structured keys and value shapes inventoried from in-repo
+#    producers (panel provenance, load_panel local_file/synthetic
+#    merges, CLI dataset-from-report). Any structured key outside
+#    the allowlist, at any depth (except symbol-keyed count maps
+#    and free-text strings), any wrong value shape, any duplicate
+#    normalized key with differing values, any non-ASCII key, and
+#    any non-ASCII string value outside path-like fields
+#    (path/store_path/source) and free text is ineligible. Any
+#    string value outside free text containing a mixed/unknown
+#    token (substring after folding, separators included) is
+#    ambiguous and ineligible. Ordinary COMPLETED/REJECTED
+#    recording is preserved regardless.
 # ---------------------------------------------------------------------------
 
 _ZERO_WIDTH = dict.fromkeys(
@@ -211,6 +228,59 @@ _CONFUSABLES = str.maketrans(
         "\u2113": "l",  # ℓ
         "\u028f": "y",  # ʏ
         "\u0274": "n",  # ɴ
+        "\u0131": "i",  # ı
+        "\u03f2": "c",  # ϲ Greek lunate sigma
+        "\u04ef": "y",  # ү Cyrillic u
+        "\u014b": "n",  # ŋ
+        "\u0167": "t",  # ŧ
+        "\u0127": "h",  # ħ
+        "\u057d": "s",  # ս Armenian seh
+        "\u0254": "o",  # ɔ
+        "\u025b": "e",  # ɛ
+        "\u0263": "y",  # ɣ
+        "\u028b": "v",  # ʋ
+        "\u0282": "s",  # ʂ
+        "\u0290": "z",  # ʐ
+        "\u0256": "d",  # ɖ
+        "\u0253": "b",  # ɓ
+        "\u0257": "d",  # ɗ
+        "\u0188": "c",  # ƈ
+        "\u0192": "f",  # ƒ
+        "\u0260": "g",  # ɠ
+        "\u019a": "l",  # ƚ
+        "\u0271": "m",  # ɱ
+        "\u0272": "n",  # ɲ
+        "\u0275": "o",  # ɵ
+        "\u019f": "o",  # Ɵ
+        "\u0288": "t",  # ʈ
+        "\u0289": "u",  # ʉ
+        "\u028c": "v",  # ʌ
+        "\u01b4": "y",  # ƴ
+        "\u0292": "z",  # ʒ
+        "\u0561": "a",  # ա Armenian
+        "\u0565": "e",  # ե
+        "\u0578": "n",  # ո
+        "\u0585": "o",  # օ
+        "\u0581": "g",  # ց
+        "\u0570": "h",  # հ
+        "\u057a": "p",  # պ
+        "\u057f": "t",  # տ
+        "\u0571": "z",  # ձ
+        "\u04bd": "h",  # ҽ Cyrillic
+        "\u0454": "e",  # є
+        "\u0457": "i",  # ї
+        "\u0491": "g",  # ґ
+        "\u0452": "h",  # ђ
+        "\u0459": "h",  # љ
+        "\u045a": "h",  # њ
+        "\u045b": "h",  # ћ
+        "\u045f": "x",  # џ
+        "\u03f3": "j",  # ϳ
+        "\u03f1": "p",  # ϱ
+        "\u03f0": "k",  # ϰ
+        "\u03f4": "o",  # ϴ
+        "\u03f5": "e",  # ϵ
+        "\u03f6": "e",  # ϶
     }
 )
 
@@ -272,6 +342,19 @@ def _normalized_value(value: Any) -> str:
     return "_".join(_text_tokens(value))
 
 
+def _joined_marker_forms(value: str) -> list[str]:
+    """Alphanumeric stream(s) for marker substring matching.
+
+    Schwa (ə) visually impersonates both a and e (pəper_trading,
+    synthətic), so both foldings are checked; every other confusable
+    has a single skeleton mapping in _CONFUSABLES.
+    """
+    joined = "".join(_text_tokens(value))
+    if "\u0259" not in joined:
+        return [joined]
+    return [joined.replace("\u0259", "a"), joined.replace("\u0259", "e")]
+
+
 #: Explicit false forms for a synthetic/eligible marker. Anything else
 #: explicit — including empty containers and the empty string — is
 #: ambiguous and fails closed.
@@ -316,6 +399,72 @@ _DUPLICATE_CHECKED_KEYS = frozenset(
     }
 )
 
+#: Whitelist schema for promotion-eligible provenance (contract §10).
+#: Keys inventoried from in-repo producers: panel provenance
+#: (backtest/panel.py), load_panel merges (tournament/research.py),
+#: CLI dataset-from-report (cli.py), plus declaration-extra keys
+#: accepted as legitimate in prior review rounds. Any structured key
+#: outside this allowlist, at any depth, makes provenance ineligible
+#: (ordinary COMPLETED recording is preserved). Values are shape
+#: tags validated in _provenance_decision.
+_PROVENANCE_SCHEMA = {
+    # Canonical declarations.
+    "source_type": "source_type",
+    "data_source": "source_type",
+    "source": "path_string",
+    "origin": "string",
+    "sources": "sources",
+    "fingerprint": "optional_string",
+    "synthetic": "marker",
+    "is_synthetic": "marker",
+    "synthetic_flag": "marker",
+    # Declaration extras: string values, token-scanned; type-shaped
+    # keys must additionally carry a recognized source type.
+    "data_origin": "string",
+    "dataset_source": "string",
+    "source_name": "string",
+    "origin_source": "string",
+    "provider": "string",
+    "feed": "string",
+    "vendor": "string",
+    "channel": "string",
+    "generator": "string",
+    "venue": "string",
+    "kind": "type_string",
+    "provenance_type": "type_string",
+    "origin_type": "type_string",
+    "origin_kind": "type_string",
+    "feed_type": "type_string",
+    # Panel / file provenance.
+    "symbols": "string_list",
+    "symbol": "optional_string",
+    "rows": "optional_int",
+    "rows_by_symbol": "symbol_counts",
+    "aligned_rows": "optional_int",
+    "timeframe": "optional_string",
+    "start_ms": "optional_int",
+    "end_ms": "optional_int",
+    "alignment": "string",
+    "dropped_rows": "symbol_counts",
+    "path": "path_string",
+    "store_path": "optional_path_string",
+    "source_sha256": "string",
+    "first_timestamp": "optional_timestamp",
+    "last_timestamp": "optional_timestamp",
+    # Nested containers and free text.
+    "provenance": "container",
+    "dataset": "container",
+    "notes": "free_text",
+    "description": "free_text",
+}
+
+#: Keys whose string values may contain non-ASCII (legitimate unicode
+#: file paths), provided no synthetic/mixed/unknown marker resemblance
+#: after folding. Every other non-ASCII key or string value outside
+#: free text fails closed: confusable coverage is a subset, so the
+#: schema — not the homoglyph list — is the boundary.
+_PATH_LIKE_KEYS = frozenset({"path", "store_path", "source"})
+
 
 def _synthetic_flag_is_truthy(value: Any) -> bool:
     """Fail-closed truthiness for an explicit ``synthetic`` marker.
@@ -357,8 +506,9 @@ def _indicates_synthetic(value: Any) -> bool:
     """
     if not isinstance(value, str):
         return False
-    alphanumeric = "".join(_text_tokens(value))
-    return "synthetic" in alphanumeric
+    return any(
+        "synthetic" in form for form in _joined_marker_forms(value)
+    )
 
 
 def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = None) -> bool:
@@ -409,9 +559,9 @@ def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = Non
             return True
         # A key that itself declares synthetic origin with a truthy
         # value, e.g. {"syntheticdata": true} after concatenation.
-        if "synthetic" in "".join(key_tokens) and _synthetic_flag_is_truthy(
-            value
-        ):
+        if isinstance(key, str) and any(
+            "synthetic" in form for form in _joined_marker_forms(key)
+        ) and _synthetic_flag_is_truthy(value):
             return True
         # Every string value is scanned, under any key, except
         # free-text notes/description strings.
@@ -473,6 +623,18 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
     malformed: list[str] = []
     conflicts: list[str] = []
 
+    def _scan_string(value: str, key_name: str) -> None:
+        """Ambiguous-token and non-ASCII scan for one string value."""
+        forms = _joined_marker_forms(value)
+        if any("mixed" in form or "unknown" in form for form in forms):
+            conflicts.append(
+                f"{key_name} declaration {value!r} is ambiguous"
+            )
+        if not value.isascii() and key_name not in _PATH_LIKE_KEYS:
+            malformed.append(
+                f"{key_name} contains non-ASCII outside a path-like field"
+            )
+
     def declare_source(value: Any, key_name: str) -> None:
         if not isinstance(value, str):
             malformed.append(f"{key_name} is not a string")
@@ -487,6 +649,85 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
             )
         else:
             declared_sources.add(normalized)
+
+    def _check_shape(key_name: str, value: Any) -> None:
+        """Whitelist value-shape validation (contract \u00a710)."""
+        shape = _PROVENANCE_SCHEMA[key_name]
+        if shape == "marker":
+            return  # truthiness handled by the synthetic scan
+        if shape == "free_text":
+            if isinstance(value, str) or (
+                isinstance(value, (list, tuple))
+                and all(isinstance(item, str) for item in value)
+            ):
+                return
+            return  # structured free text is walked and schema-checked
+        if shape == "container":
+            if not isinstance(value, (Mapping, list, tuple)):
+                malformed.append(f"{key_name} is not a mapping")
+            return
+        if shape == "sources":
+            if not isinstance(value, (list, tuple)) or not all(
+                isinstance(item, (str, Mapping)) for item in value
+            ):
+                malformed.append("sources is not a list of declarations")
+            else:
+                for item in value:
+                    if isinstance(item, str):
+                        declare_source(item, "sources")
+                        _scan_string(item, "sources")
+            return
+        if shape == "symbol_counts":
+            if not isinstance(value, Mapping) or not all(
+                isinstance(k, str)
+                and isinstance(v, int)
+                and not isinstance(v, bool)
+                for k, v in value.items()
+            ):
+                malformed.append(f"{key_name} is not a symbol-to-count mapping")
+            else:
+                for symbol in value:
+                    _scan_string(symbol, key_name)
+            return
+        if shape == "string_list":
+            if not isinstance(value, (list, tuple)) or not all(
+                isinstance(item, str) for item in value
+            ):
+                malformed.append(f"{key_name} is not a list of strings")
+            else:
+                for item in value:
+                    _scan_string(item, key_name)
+            return
+        if shape == "optional_int":
+            if value is not None and (
+                not isinstance(value, int) or isinstance(value, bool)
+            ):
+                malformed.append(f"{key_name} is not an integer")
+            return
+        if shape == "optional_timestamp":
+            if value is not None and not isinstance(value, (str, int)):
+                malformed.append(f"{key_name} is not a timestamp")
+            elif isinstance(value, str):
+                _scan_string(value, key_name)
+            return
+        # Remaining shapes are string-valued.
+        if value is None and shape.startswith("optional_"):
+            return
+        if not isinstance(value, str) or (
+            shape in {"source_type", "type_string"} and not value.strip()
+        ):
+            malformed.append(f"{key_name} is not a non-empty string")
+            return
+        _scan_string(value, key_name)
+        if shape == "source_type":
+            declared_source_types.add(_normalized_value(value))
+        elif shape == "type_string":
+            if _normalized_value(value) not in _RECOGNIZED_SOURCE_TYPES:
+                conflicts.append(
+                    f"{key_name} declaration {value!r} is not a recognized type"
+                )
+        if key_name in {"source", "origin"}:
+            declare_source(value, key_name)
 
     def walk(node: Any, depth: int, seen: set) -> None:
         if depth > 10:
@@ -504,48 +745,41 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
         if id(node) in seen:
             return
         seen.add(id(node))
-        # Duplicate keys that normalize to the same provenance key
-        # (source/Source) with differing values are a conflict:
-        # the verdict must not depend on insertion or JSON
-        # serialization order. Duplicates that agree are fine.
+        # Duplicate keys that normalize to the same key (source/Source,
+        # data_origin/DataOrigin) with differing values are a
+        # conflict, for every key: the verdict must not depend on
+        # insertion or JSON serialization order. Duplicates that
+        # agree are fine.
         seen_keys: dict[str, str] = {}
         for key, value in node.items():
             normalized_key = _normalized_key(key)
-            if normalized_key in _DUPLICATE_CHECKED_KEYS or (
-                "synthetic" in "".join(normalized_key.split("_"))
-            ):
-                try:
-                    canonical = _canonical(value)
-                except (TypeError, ValueError):
-                    canonical = repr(value)
-                previous = seen_keys.setdefault(normalized_key, canonical)
-                if previous != canonical:
-                    conflicts.append(
-                        f"duplicate {normalized_key} declarations conflict"
-                    )
+            try:
+                canonical = _canonical(value)
+            except (TypeError, ValueError):
+                canonical = repr(value)
+            previous = seen_keys.setdefault(normalized_key, canonical)
+            if previous != canonical:
+                conflicts.append(
+                    f"duplicate {normalized_key} declarations conflict"
+                )
         for key, value in node.items():
             normalized_key = _normalized_key(key)
-            if normalized_key in {"source_type", "data_source"}:
-                if not isinstance(value, str) or not value.strip():
-                    malformed.append(f"{normalized_key} is not a non-empty string")
-                else:
-                    # Folded token form: localFile / LOCAL-FILE /
-                    # "local file" all declare local_file.
-                    declared_source_types.add(_normalized_value(value))
-            elif normalized_key in {"source", "origin"}:
-                declare_source(value, normalized_key)
-            elif normalized_key in {"provenance", "dataset"}:
-                if not isinstance(value, (Mapping, list, tuple)):
-                    malformed.append(f"{normalized_key} is not a mapping")
-            elif normalized_key == "sources":
-                if not isinstance(value, (list, tuple)) or not all(
-                    isinstance(item, (str, Mapping)) for item in value
-                ):
-                    malformed.append("sources is not a list of declarations")
-                else:
-                    for item in value:
-                        if isinstance(item, str):
-                            declare_source(item, "sources")
+            # Whitelist schema: non-ASCII keys, non-string keys, and
+            # structured keys outside the allowlist are ineligible,
+            # at any depth. Symbol-keyed count maps are shape-checked
+            # as a unit and not walked as provenance mappings.
+            if not isinstance(key, str) or not key.isascii():
+                malformed.append(f"provenance key {key!r} is not ASCII text")
+                continue
+            if normalized_key not in _PROVENANCE_SCHEMA:
+                malformed.append(
+                    f"provenance key {normalized_key!r} is outside the "
+                    "recognized schema"
+                )
+                continue
+            _check_shape(normalized_key, value)
+            if _PROVENANCE_SCHEMA[normalized_key] == "symbol_counts":
+                continue
             if isinstance(value, (Mapping, list, tuple)):
                 walk(value, depth + 1, seen)
 
@@ -604,22 +838,64 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
     )
 
 
+#: Free-text manifest fields that may mention PAPER_TRADING without
+#: claiming it (reasons/requirements prose generated by the cycle).
+_MANIFEST_FREE_TEXT_KEYS = frozenset(
+    {
+        "notes",
+        "description",
+        "lifecycle_cap_reason",
+        "promotion_requirements",
+        "rejection_reason",
+        "resume_rejected_reason",
+        "failure_reason",
+    }
+)
+
+#: Known lifecycle/status schema values a genuine tournament manifest
+#: can carry in lifecycle-claim fields. Anything else in those fields
+#: refuses resume (fresh attempt), including paper-trading variants.
+_KNOWN_LIFECYCLE_VALUES = frozenset(
+    {
+        "rejected",
+        "conditionally_accepted",
+        "approved_for_review",
+        "in_validation",
+        "completed",
+        "failed",
+        "running",
+    }
+)
+
+#: Keys whose string value must be a known lifecycle schema value.
+_LIFECYCLE_CLAIM_KEYS = frozenset(
+    {
+        "lifecycle",
+        "life_cycle",
+        "lifecycle_status",
+        "promotion_status",
+        "current_status",
+        "target_status",
+    }
+)
+
+
 def _manifest_claims_paper_trading(
     node: Any, _depth: int = 0, _seen: set | None = None
 ) -> bool:
     """Canonical resume-claim decision under the contract above (§9).
 
-    True when a manifest structure claims paper-trading status:
-    lifecycle/life_cycle/status/state/promotion values normalizing
-    to paper_trading in any spelling (paper-trading, "paper
-    trading", paperTrading, fullwidth, zero-width, homoglyph),
-    including list/set forms and promotion to/target forms; or a
-    truthy key whose folded tokens contain paper + trading/trade
-    (paper_trading_eligible, eligibleForPaperTrading, canPaperTrade)
-    in any spelling, nested at any depth. Free text mentioning
-    PAPER_TRADING (e.g. lifecycle_cap_reason, promotion_requirements)
-    is not a claim. Tournament resume consumes this decision and
-    does not reinterpret manifest claims itself.
+    True when a manifest structure claims paper-trading status, in
+    any structured position: a string value normalizing exactly to
+    paper_trading under any key (promotion_status, stage,
+    promotion.next, status.value...) except free-text reason fields;
+    a lifecycle-claim field carrying anything but a known schema
+    value; a status/state/stage/promotion value containing the
+    paper+trading token pair; or a truthy key whose folded tokens
+    contain paper + trading/trade (paper_trading_eligible,
+    eligibleForPaperTrading, canPaperTrade, confusable spellings).
+    Free text mentioning PAPER_TRADING is not a claim. Tournament
+    resume consumes this decision and does not reinterpret claims.
     """
     if _depth > 20:
         return True
@@ -643,24 +919,41 @@ def _manifest_claims_paper_trading(
     for key, value in node.items():
         normalized_key = _normalized_key(key)
         key_tokens = normalized_key.split("_") if normalized_key else []
-        if normalized_key in {
-            "lifecycle",
-            "life_cycle",
-            "status",
-            "state",
-            "promotion",
-        } and _value_claims_paper_trading(value):
-            return True
+        if normalized_key not in _MANIFEST_FREE_TEXT_KEYS:
+            # Exact paper_trading value anywhere structured is a
+            # claim, whatever key carries it.
+            if _value_claims_paper_trading(value):
+                return True
+            # Lifecycle-claim fields must match the known schema.
+            if normalized_key in _LIFECYCLE_CLAIM_KEYS and isinstance(
+                value, str
+            ):
+                if _normalized_value(value) not in _KNOWN_LIFECYCLE_VALUES:
+                    return True
+            # Status/stage/promotion values containing the
+            # paper+trading pair (paper_trading_pending...) claim it.
+            if (
+                normalized_key in {"status", "state", "stage", "promotion"}
+                or normalized_key.endswith("_status")
+                or normalized_key.endswith("_stage")
+            ) and isinstance(value, str):
+                if any(
+                    "papertrading" in form or "papertrade" in form
+                    for form in _joined_marker_forms(value)
+                ):
+                    return True
         # Any truthy paper+trading/trade key is an eligibility claim,
         # whatever its exact spelling or word order.
-        joined_key = "".join(key_tokens)
+        key_forms = _joined_marker_forms(key) if isinstance(key, str) else []
         if (
             (
                 "paper" in key_tokens
                 and ("trading" in key_tokens or "trade" in key_tokens)
             )
-            or "papertrading" in joined_key
-            or "papertrade" in joined_key
+            or any(
+                "papertrading" in form or "papertrade" in form
+                for form in key_forms
+            )
         ) and _synthetic_flag_is_truthy(value):
             return True
         if isinstance(value, (Mapping, list, tuple, set, frozenset)) and (
@@ -671,17 +964,17 @@ def _manifest_claims_paper_trading(
 
 
 def _value_claims_paper_trading(value: Any, _depth: int = 0) -> bool:
-    """True when a lifecycle/status/promotion value claims paper trading.
+    """True when a value claims paper trading, in any structured form.
 
-    String, list/set, and promotion-mapping (to/target/status/...)
-    forms, all under the canonical folding (homoglyphs included).
+    Exact paper_trading string (canonical folding, confusables
+    included), list/set forms, and nested mapping forms under any
+    key (promotion.next, status.value, ...).
     """
     if _depth > 20:
         return True
     if isinstance(value, str):
-        return (
-            _normalized_value(value) == "paper_trading"
-            or "".join(_text_tokens(value)) == "papertrading"
+        return _normalized_value(value) == "paper_trading" or any(
+            form == "papertrading" for form in _joined_marker_forms(value)
         )
     if isinstance(value, (list, tuple, set, frozenset)):
         return any(
@@ -689,9 +982,7 @@ def _value_claims_paper_trading(value: Any, _depth: int = 0) -> bool:
         )
     if isinstance(value, Mapping):
         return any(
-            _normalized_key(key)
-            in {"to", "target", "status", "lifecycle", "life_cycle", "state",
-                "destination"}
+            _normalized_key(key) not in _MANIFEST_FREE_TEXT_KEYS
             and _value_claims_paper_trading(item, _depth + 1)
             for key, item in value.items()
         )

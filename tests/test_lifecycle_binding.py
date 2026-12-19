@@ -1234,10 +1234,10 @@ _REREVIEW4_INELIGIBLE_DATASETS = (
         {"source_type": "local_file", "source": "fixture.csv",
          "provenance": {"nested": {"source_type": "local_file"}}},
         # Wrong value shapes for allowlisted keys.
-        {"source_type": "local_file", "source": "fixture.csv", "rows": "100"},
+        {"source_type": "local_file", "source": "fixture.csv", "aligned_rows": "100"},
         {"source_type": "local_file", "source": "fixture.csv",
-         "symbols": "AAA/USD"},
-        {"source_type": "local_file", "source": "fixture.csv", "timeframe": 123},
+         "symbol": 123},
+        {"source_type": "local_file", "source": "fixture.csv", "alignment": 123},
         {"source_type": "local_file", "source": "fixture.csv",
          "rows_by_symbol": {"AAA/USD": "100"}},
     ]
@@ -1266,9 +1266,9 @@ _REREVIEW4_INELIGIBLE_DATASETS = (
         {"source_type": "local_file", "source": "fixture.csv",
          "venue": "binance\u00fc"},
         {"source_type": "local_file", "source": "fixture.csv",
-         "timeframe": "1h\u00fc"},
+         "alignment": "intersection\u00fc"},
         {"source_type": "local_file", "source": "fixture.csv",
-         "symbols": ["AAA\u00fc/USD"]},
+         "symbol": "AAA\u00fc/USD"},
     ]
 )
 

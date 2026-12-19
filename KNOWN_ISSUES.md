@@ -64,8 +64,12 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   promotion-eligible status/evidence on synthetic, conflicting,
   malformed, or unknown provenance in any declared form within the
   documented normalization contract (matching folds Unicode/
-  camelCase/case/separator/confusable-homoglyph variants, ambiguous/
-  conflicting/duplicate source declarations fail closed, and scans all
+  camelCase/case/separator/confusable-homoglyph variants (defined
+  subset; non-ASCII structured keys/values outside path-like and
+  free-text fields fail closed regardless), ambiguous/
+  conflicting/duplicate declarations fail closed, promotion-eligible
+  provenance must match the recognized key/value-shape allowlist
+  schema, and scans all
   provenance string values except free-text `notes`/`description`;
   substring matches outside free text fail closed, so a filename
   containing "synthetic" is treated as synthetic). Historical

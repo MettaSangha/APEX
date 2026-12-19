@@ -25,7 +25,9 @@ with dated labels.
   preserved and fail closed at promotion and best-run selection.
   Marker matching folds keys and values (Unicode NFKC, accents,
   zero-width characters, camelCase, case/separators, confusable
-  homoglyphs), scans every
+  homoglyph subset; non-ASCII structured keys/values outside
+  path-like/free-text fields and keys outside the recognized
+  provenance schema allowlist fail closed), scans every
   provenance string value under any key except free-text
   `notes`/`description`, and treats a synthetic-bearing key with any
   non-false value (empty containers included) as synthetic; substring
