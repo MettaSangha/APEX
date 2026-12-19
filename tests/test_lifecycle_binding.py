@@ -407,7 +407,9 @@ _NONCANONICAL_SYNTHETIC_DATASETS = [
 def _variant_dataset(variant, fingerprint):
     return {
         **variant,
-        "fingerprint": fingerprint,
+        # A variant that declares its own fingerprint keeps it: identity
+        # agreement tests (rr6) depend on the exact top-level value.
+        "fingerprint": variant.get("fingerprint", fingerprint),
         "symbols": ["AAA/USD"],
         "timeframe": "1h",
         "rows": 100,
@@ -1658,5 +1660,308 @@ def test_rereview5_legitimate_shapes_still_promote(tmp_path, dataset):
             status="VALIDATED", recorded_by="alice",
         )
         assert registry.best_run(experiment).run_id == run_id
+        registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is True
+
+
+# --- APEX-002 re-review #6 correction (Findings 1V/2V/3V) ----------------
+# 1V: enumerated synonyms concatenated with a data/feed suffix
+# (fakedata, mockdata, sandboxed...) escaped the whole-token scan and
+# promoted. 2V: normalized cross-level agreement erased fingerprint/
+# path identity (abc-def vs abc_def "agreed"). 3V: cyclic provenance
+# crashed COMPLETED recording with RecursionError.
+
+_REREVIEW6_CONCATENATED_SYNONYMS = (
+    "fakedata", "mockdata", "dummydata", "generateddata",
+    "sandboxdata", "fakefeed", "mockfeed", "sandboxed",
+    "fakedataset", "dummydataset", "generateddataset",
+    "sandboxdataset", "mockdataset",
+)
+
+_REREVIEW6_INELIGIBLE_DATASETS = (
+    # 1V: concatenated enumerated synonyms in every declaration field.
+    [
+        {"source_type": "local_file", "source": "fixture.csv", key: value}
+        for key in _REREVIEW5_DECLARATION_KEYS
+        for value in _REREVIEW6_CONCATENATED_SYNONYMS
+    ]
+    + [
+        {"source_type": "local_file", "source": value}
+        for value in _REREVIEW6_CONCATENATED_SYNONYMS
+    ]
+    + [
+        {"source_type": "local_file", "source": "fixture.csv",
+         "origin": value}
+        for value in _REREVIEW6_CONCATENATED_SYNONYMS
+    ]
+    + [
+        {"source_type": "local_file", "sources": [value]}
+        for value in _REREVIEW6_CONCATENATED_SYNONYMS
+    ]
+    + [
+        {"source_type": "local_file", "source": "fixture.csv",
+         "alignment": value}
+        for value in _REREVIEW6_CONCATENATED_SYNONYMS
+    ]
+    + [
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"provider": "fakedata"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"generator": "mockdata"}},
+        # Documented decision: mock is substring-scanned like every
+        # other enumerated synonym, so "mockingbird" fails closed.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provider": "mockingbird"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "generator": "regenerated-feed"},
+    ]
+    # 2V: identity-bearing fields must agree exactly across levels;
+    # punctuation/case variants are distinct identities, not agreement.
+    + [
+        # fingerprint: _variant_dataset pins top-level fingerprint;
+        # nested variants that merely tokenize alike must conflict.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "fingerprint": "rr6-fp",
+         "provenance": {"fingerprint": "rr6_fp"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "fingerprint": "rr6-fp",
+         "provenance": {"fingerprint": "RR6-FP"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "fingerprint": "abc-def",
+         "provenance": {"fingerprint": "abc_def"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "fingerprint": "ABC123",
+         "provenance": {"fingerprint": "abc123"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "source_sha256": "abc-def",
+         "provenance": {"source_sha256": "abc_def"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "source_sha256": "ABC123",
+         "provenance": {"source_sha256": "abc123"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "path": "/data/a.csv",
+         "provenance": {"path": "data a csv"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "path": "/data/A.csv",
+         "provenance": {"path": "/data/a.csv"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "store_path": "/data/store.sqlite3",
+         "provenance": {"store_path": "data store sqlite3"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "store_path": "/data/Store.sqlite3",
+         "provenance": {"store_path": "/data/store.sqlite3"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"timeframe": "1H"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "symbol": "AAA/USD",
+         "provenance": {"symbol": "aaa/usd"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "symbol": "AAA-USD",
+         "provenance": {"symbol": "AAA_USD"}},
+    ]
+)
+
+
+@pytest.mark.parametrize("variant", _REREVIEW6_INELIGIBLE_DATASETS)
+def test_rereview6_ineligible_rejected_at_record(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr6-record")
+    with registry:
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_variant_dataset(variant, "rr6-record-fp"),
+                status="VALIDATED", recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW6_INELIGIBLE_DATASETS)
+def test_rereview6_ineligible_rejected_as_evidence(tmp_path, variant):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr6-evidence")
+        evidence = registry.record_run(
+            experiment, config={"evidence": True}, metrics={"sharpe": 1.0},
+            dataset=_variant_dataset(variant, "rr6-evidence-fp"),
+            status="COMPLETED", recorded_by="validation-harness",
+        )
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_real_dataset(), status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW6_INELIGIBLE_DATASETS)
+def test_rereview6_ineligible_rejected_at_promote_and_best_run(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr6-promote")
+    with registry:
+        run_id = registry.record_run(
+            experiment, config={"x": 1},
+            metrics={"sharpe": 2.0, **_validation(evidence)},
+            dataset=_real_dataset(), status="VALIDATED", recorded_by="alice",
+        )
+        registry._conn.execute(
+            "UPDATE runs SET dataset_json = ? WHERE run_id = ?",
+            (json.dumps(_variant_dataset(variant, "rr6-promote-fp")), run_id),
+        )
+        registry._conn.commit()
+        with pytest.raises(InvalidPromotion):
+            registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is False
+        assert registry.best_run(experiment) is None
+
+
+@pytest.mark.parametrize("variant", _REREVIEW6_INELIGIBLE_DATASETS)
+def test_rereview6_ineligible_caps_lifecycle_order_independent(variant):
+    from apex.registry import _provenance_decision
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    dataset = _variant_dataset(variant, "rr6-lifecycle-fp")
+    round_tripped = json.loads(json.dumps(dataset, sort_keys=True))
+    assert _provenance_decision(dataset).eligible is False
+    assert _provenance_decision(round_tripped).eligible is False
+    decision = _lifecycle_decision(
+        validation_passed=True, source_type="local_file",
+        synthetic=not _provenance_decision(dataset).eligible,
+        config={"allow_paper_trading": True, "approve_for_review": True,
+                "approved_by": "owner", "approval_ref": "AUTH-TEST"},
+    )
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        # Exact identity agreement across levels remains eligible.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "fingerprint": "abc-def",
+         "provenance": {"fingerprint": "abc-def"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "path": "/data/A.csv",
+         "provenance": {"path": "/data/A.csv"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "store_path": "/data/Store.sqlite3",
+         "provenance": {"store_path": "/data/Store.sqlite3"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "source_sha256": "ABC123",
+         "provenance": {"source_sha256": "ABC123"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "symbol": "AAA/USD", "provenance": {"symbol": "AAA/USD"}},
+        # Declaration-name fields keep normalized agreement.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provider": "Binance", "provenance": {"provider": "binance"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provider": "binance-us", "provenance": {"provider": "Binance US"}},
+        # Free text may still mention concatenated synonyms.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "notes": "compared to fakedata and mockdata baselines"},
+    ],
+)
+def test_rereview6_legitimate_shapes_still_promote(tmp_path, dataset):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr6-legit")
+    with registry:
+        run_id = registry.record_run(
+            experiment, config={"x": 1},
+            metrics={"sharpe": 1.5, **_validation(evidence)},
+            dataset=_variant_dataset(dataset, "rr6-legit-fp"),
+            status="VALIDATED", recorded_by="alice",
+        )
+        assert registry.best_run(experiment).run_id == run_id
+        registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is True
+
+
+def _cyclic_dataset(shape):
+    dataset = {"source_type": "local_file", "source": "fixture.csv"}
+    if shape == "provenance_self":
+        dataset["provenance"] = dataset
+    elif shape == "nested_cycle":
+        inner = {"provider": "binance"}
+        inner["dataset"] = inner
+        dataset["provenance"] = inner
+    elif shape == "list_cycle":
+        items = [{"provider": "binance"}]
+        items.append(items)
+        dataset["provenance"] = items
+    elif shape == "notes_cycle":
+        notes = {"provider": "binance"}
+        notes["notes"] = notes
+        dataset["notes"] = notes
+    return dataset
+
+
+@pytest.mark.parametrize(
+    "shape", ["provenance_self", "nested_cycle", "list_cycle", "notes_cycle"]
+)
+def test_rereview6_cyclic_provenance_ineligible_decision(shape):
+    from apex.registry import _provenance_decision
+
+    decision = _provenance_decision(_cyclic_dataset(shape))
+    assert decision.eligible is False
+    assert "cyclic" in (decision.reason or "")
+
+
+@pytest.mark.parametrize(
+    "shape", ["provenance_self", "nested_cycle", "list_cycle", "notes_cycle"]
+)
+def test_rereview6_cyclic_provenance_completed_record_fails_cleanly(
+    tmp_path, shape
+):
+    # Ordinary COMPLETED preservation cannot store a cyclic structure
+    # as JSON; it must fail with the documented RegistryError, never
+    # RecursionError.
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr6-cyclic")
+        with pytest.raises(RegistryError, match="cyclic"):
+            registry.record_run(
+                experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+                dataset=_cyclic_dataset(shape), status="COMPLETED",
+                recorded_by="alice",
+            )
+
+
+def test_rereview6_cyclic_config_and_metrics_fail_cleanly(tmp_path):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr6-cyclic-config")
+        cyclic_config = {"x": 1}
+        cyclic_config["self"] = cyclic_config
+        with pytest.raises(RegistryError, match="cyclic"):
+            registry.record_run(
+                experiment, config=cyclic_config, metrics={"sharpe": 1.0},
+                dataset=_real_dataset(), status="COMPLETED",
+                recorded_by="alice",
+            )
+        cyclic_metrics = {"sharpe": 1.0}
+        cyclic_metrics["self"] = cyclic_metrics
+        with pytest.raises(RegistryError, match="cyclic"):
+            registry.record_run(
+                experiment, config={"x": 1}, metrics=cyclic_metrics,
+                dataset=_real_dataset(), status="COMPLETED",
+                recorded_by="alice",
+            )
+
+
+def test_rereview6_shared_dag_provenance_still_eligible(tmp_path):
+    # Aliased (shared, acyclic) substructures are not cycles: they are
+    # scanned and remain eligible when clean.
+    from apex.registry import _provenance_decision
+
+    shared = {"provider": "binance"}
+    dataset = {
+        "source_type": "local_file", "source": "fixture.csv",
+        "provenance": shared, "dataset": shared,
+    }
+    assert _provenance_decision(dataset).eligible is True
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr6-dag")
+    with registry:
+        run_id = registry.record_run(
+            experiment, config={"x": 1},
+            metrics={"sharpe": 1.5, **_validation(evidence)},
+            dataset=_variant_dataset(dataset, "rr6-dag-fp"),
+            status="VALIDATED", recorded_by="alice",
+        )
         registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
         assert registry.is_promoted(run_id) is True
