@@ -180,10 +180,18 @@ exempt from that rule, though synthetic/mixed/unknown markers in them
 still fail closed. Provenance/dataset containers must be mappings or
 lists of mappings — bare scalar items are malformed, never unscanned;
 every declaration key's values must agree across nesting levels; and
-declaration fields are token-scanned for synthetic synonyms
+declaration fields are substring-scanned for synthetic synonyms
 (simulated, fake, artificial, mock, fabricated, dummy, generated,
-test-data/testnet, sandbox), so simulated origin declared in synonym
-form fails closed identically. Free text and path-like locations are
+test-data/testnet, sandbox), concatenated forms included (fakedata,
+mockdata, sandboxed), so simulated origin declared in synonym
+form fails closed identically; unrelated words containing a synonym
+(mockingbird, regenerated) also fail closed in declaration fields.
+Identity-bearing fields (fingerprint, source_sha256, path,
+store_path, timeframe, symbol) must agree exactly across nesting
+levels — punctuation/case variants are distinct identities — while
+declaration-name fields keep normalized agreement. Cyclic
+provenance is malformed and ineligible; recording a cyclic
+config/dataset/metrics structure fails with RegistryError. Free text and path-like locations are
 not declaration fields for the synonym scan. Promotion thresholds have
 immutable policy floors — configuration may tighten them, never weaken them.
 These identities are

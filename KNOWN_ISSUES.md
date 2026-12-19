@@ -71,7 +71,7 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   provenance must match the recognized key/value-shape allowlist
   schema, and scans all
   provenance string values except free-text `notes`/`description`;
-  substring matches outside free text fail closed, containers must be mappings or lists of mappings with no unscanned bare scalars, declaration values must agree across nesting levels, declaration fields are token-scanned for synthetic synonyms (simulated/fake/artificial/mock/fabricated/dummy/generated/test-data/testnet/sandbox), so a filename
+  substring matches outside free text fail closed, containers must be mappings or lists of mappings with no unscanned bare scalars, declaration values must agree across nesting levels, declaration fields are substring-scanned for synthetic synonyms (simulated/fake/artificial/mock/fabricated/dummy/generated/test-data/testnet/sandbox), concatenated forms included (fakedata/mockdata/sandboxed; mockingbird/regenerated also fail closed in declaration fields), identity-bearing fields (fingerprint/source_sha256/path/store_path/timeframe/symbol) must agree exactly across levels, cyclic provenance is ineligible and cyclic recording fails with RegistryError, so a filename
   containing "synthetic" is treated as synthetic). Historical
   rows are preserved and fail closed at promotion/best-run; resume
   refuses normalized/nested `PAPER_TRADING` manifest claims.

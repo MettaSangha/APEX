@@ -509,10 +509,15 @@ _DECLARATION_KEYS = frozenset(
     }
 )
 
-#: Synthetic synonyms scanned in declaration-field values. Substring
-#: forms match concatenated spellings (simulateddata, testdata);
-#: token forms match whole folded tokens only (fake-feed, mock data),
-#: so unrelated words containing them (mockingbird) do not declare.
+#: Synthetic synonyms scanned in declaration-field values. Every
+#: enumerated synonym is substring-matched against the folded
+#: alphanumeric stream, concatenated spellings included (fakedata,
+#: mockdata, dummydata, generateddata, sandboxdata, fakefeed,
+#: sandboxed) — the same form already treated as a bypass for
+#: syntheticdata. This is deliberately fail-closed: unrelated words
+#: containing a synonym (mockingbird, regenerated) also fail closed
+#: in declaration fields, because distinguishing declaration from
+#: coincidence there is exactly the ambiguity APEX-002 removes.
 _SYNTHETIC_SYNONYM_SUBSTRINGS = (
     "simulated",
     "simulator",
@@ -521,9 +526,25 @@ _SYNTHETIC_SYNONYM_SUBSTRINGS = (
     "fabricated",
     "testdata",
     "testnet",
+    "fake",
+    "mock",
+    "dummy",
+    "generated",
+    "sandbox",
 )
-_SYNTHETIC_SYNONYM_TOKENS = frozenset(
-    {"fake", "mock", "dummy", "generated", "sandbox"}
+
+#: Identity-bearing fields whose cross-level values must agree
+#: exactly (contract §12). Declaration-name fields keep normalized
+#: agreement; punctuation/case in an identity is the identity.
+_EXACT_AGREEMENT_KEYS = frozenset(
+    {
+        "fingerprint",
+        "source_sha256",
+        "path",
+        "store_path",
+        "timeframe",
+        "symbol",
+    }
 )
 
 
@@ -545,8 +566,6 @@ def _indicates_synthetic_synonym(value: Any) -> bool:
     ):
         return True
     tokens = _text_tokens(value)
-    if any(token in _SYNTHETIC_SYNONYM_TOKENS for token in tokens):
-        return True
     # "test data" / "test-data" as adjacent tokens.
     return any(
         pair == ("test", "data") for pair in zip(tokens, tokens[1:])
@@ -683,6 +702,30 @@ class ProvenanceDecision:
     source_type: str | None = None
 
 
+def _contains_cycle(node: Any, _ancestors: frozenset = frozenset()) -> bool:
+    """True when a structure contains a reference cycle.
+
+    Ancestor-based, so shared acyclic substructures (DAG aliasing)
+    are not cycles. Cyclic provenance is malformed (contract §13):
+    it cannot be JSON-round-tripped, so no gate may certify it.
+    """
+    if isinstance(node, Mapping):
+        if id(node) in _ancestors:
+            return True
+        ancestors = _ancestors | {id(node)}
+        return any(
+            _contains_cycle(key, ancestors)
+            or _contains_cycle(value, ancestors)
+            for key, value in node.items()
+        )
+    if isinstance(node, (list, tuple, set, frozenset)):
+        if id(node) in _ancestors:
+            return True
+        ancestors = _ancestors | {id(node)}
+        return any(_contains_cycle(item, ancestors) for item in node)
+    return False
+
+
 def _provenance_decision(dataset: Any) -> ProvenanceDecision:
     """THE canonical provenance decision for every APEX-002 gate.
 
@@ -699,6 +742,10 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
     form.
     """
 
+    if _contains_cycle(dataset):
+        return ProvenanceDecision(
+            False, False, "dataset provenance is cyclic and malformed"
+        )
     if _is_synthetic_dataset(dataset):
         return ProvenanceDecision(False, True, "dataset is synthetic")
     if not isinstance(dataset, Mapping) or not dataset:
@@ -906,7 +953,12 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
             if shape not in {"container", "free_text", "marker"} and (
                 value is not None
             ):
-                if isinstance(value, str):
+                if isinstance(value, str) and (
+                    normalized_key in _EXACT_AGREEMENT_KEYS
+                ):
+                    # Identity-bearing field: exact agreement only.
+                    canonical_value = value
+                elif isinstance(value, str):
                     canonical_value = _normalized_value(value)
                 else:
                     try:
@@ -1216,11 +1268,27 @@ def detect_code_version() -> str:
     return version
 
 
-def _jsonable(value: Any) -> Any:
+def _jsonable(value: Any, _ancestors: frozenset = frozenset()) -> Any:
+    # Cyclic structures cannot be stored as JSON: fail cleanly with
+    # RegistryError instead of recursing to RecursionError (contract
+    # §13). Shared acyclic substructures are duplicated, not cycles.
     if isinstance(value, Mapping):
-        return {str(key): _jsonable(item) for key, item in value.items()}
+        if id(value) in _ancestors:
+            raise RegistryError(
+                "cyclic structure cannot be recorded as JSON"
+            )
+        ancestors = _ancestors | {id(value)}
+        return {
+            str(key): _jsonable(item, ancestors)
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple, set, frozenset)):
-        return [_jsonable(item) for item in value]
+        if id(value) in _ancestors:
+            raise RegistryError(
+                "cyclic structure cannot be recorded as JSON"
+            )
+        ancestors = _ancestors | {id(value)}
+        return [_jsonable(item, ancestors) for item in value]
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return _json_default(value)

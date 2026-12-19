@@ -106,8 +106,10 @@ normalized/nested `PAPER_TRADING` and `paper_trading_eligible`
 manifest claims. Containers must be mappings or lists of mappings
 (bare scalar items fail closed, never unscanned), declaration values
 must agree across nesting levels, and declaration fields are
-token-scanned for synthetic synonyms (simulated/fake/artificial/
-mock/fabricated/dummy/generated/test-data/testnet/sandbox).
+substring-scanned for synthetic synonyms (simulated/fake/
+artificial/mock/fabricated/dummy/generated/test-data/testnet/
+sandbox), concatenated forms included; identity-bearing fields
+agree exactly across levels; cyclic provenance fails closed.
 Reproduction tests: `tests/test_lifecycle_binding.py`.
 Residuals: attestation is not authentication; a local-file panel's
 provenance is still caller-attested; evidence semantic relevance remains

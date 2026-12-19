@@ -39,9 +39,12 @@ with dated labels.
   Provenance/dataset containers must be mappings or lists of
   mappings (bare scalar items fail closed, never unscanned),
   declaration values must agree across nesting levels, and
-  declaration fields are token-scanned for synthetic synonyms
+  declaration fields are substring-scanned for synthetic synonyms
   (simulated/fake/artificial/mock/fabricated/dummy/generated/
-  test-data/testnet/sandbox).
+  test-data/testnet/sandbox), concatenated forms included;
+  identity-bearing fields must agree exactly across levels; cyclic
+  provenance is ineligible and cyclic recording raises
+  RegistryError.
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 
