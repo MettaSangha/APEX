@@ -248,6 +248,146 @@ def test_assess_quality_expected_rows_contract_edges():
     assert assess_quality(multi, expected_rows=19).passed is False
 
 
+def _window_frame(start: int, bars: int, symbols=("A",)) -> pd.DataFrame:
+    timestamps = np.arange(start, start + bars, dtype="int64")
+    frames = []
+    for index, symbol in enumerate(symbols):
+        frames.append(
+            pd.DataFrame(
+                {
+                    "symbol": symbol,
+                    "timeframe": "1h",
+                    "timestamp": timestamps,
+                    "open": 100.0 + index,
+                    "high": 101.0 + index,
+                    "low": 99.0 + index,
+                    "close": 100.5 + index,
+                    "volume": 1.0,
+                }
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def _make_panel(start: int, bars: int, symbols=("A",)):
+    from apex.backtest.panel import Panel
+
+    timestamps = np.arange(start, start + bars, dtype="int64")
+    close = pd.DataFrame(
+        {symbol: np.linspace(100.0 + i, 110.0 + i, bars) for i, symbol in enumerate(symbols)},
+        index=timestamps,
+    )
+    open_ = close.copy()
+    high = close + 1.0
+    low = close - 1.0
+    volume = pd.DataFrame(
+        {symbol: np.full(bars, 1.0) for symbol in symbols}, index=timestamps
+    )
+    return Panel(
+        timestamps=timestamps,
+        symbols=list(symbols),
+        open=open_,
+        high=high,
+        low=low,
+        close=close,
+        volume=volume,
+        timeframe="1h",
+        source="synthetic",
+        provenance={},
+    )
+
+
+def test_assess_quality_rejects_shifted_window_with_same_row_count() -> None:
+    from apex.backtest.panel import assess_quality
+
+    shifted = _window_frame(1000, 10)
+    result = assess_quality(
+        shifted,
+        expected_timeframe="1h",
+        expected_rows=10,
+        expected_start=0,
+        expected_end=9,
+    )
+    assert result.passed is False
+    assert any("window starts at 1000" in error for error in result.errors)
+
+
+def test_assess_quality_rejects_truncated_window_with_expected_rows() -> None:
+    from apex.backtest.panel import assess_quality
+
+    truncated = _window_frame(0, 8)
+    result = assess_quality(
+        truncated,
+        expected_timeframe="1h",
+        expected_rows=10,
+        expected_start=0,
+        expected_end=9,
+    )
+    assert result.passed is False
+    assert any("window ends at 7" in error for error in result.errors)
+
+
+def test_assess_quality_rejects_missing_bars_within_window() -> None:
+    from apex.backtest.panel import assess_quality
+
+    frame = _window_frame(0, 20)
+    frame = frame[frame["timestamp"] != 10]
+    result = assess_quality(
+        frame,
+        expected_timeframe="1h",
+        expected_rows=20,
+        expected_start=0,
+        expected_end=19,
+    )
+    assert result.passed is False
+    assert any("expected 20" in error for error in result.errors)
+
+
+def test_assess_quality_rejects_mismatched_symbols() -> None:
+    from apex.backtest.panel import assess_quality
+
+    frame = _window_frame(0, 10, symbols=("A", "B"))
+    result = assess_quality(
+        frame,
+        expected_timeframe="1h",
+        expected_rows=20,
+        expected_start=0,
+        expected_end=9,
+        expected_symbols=("A",),
+    )
+    assert result.passed is False
+    assert any("do not match expected" in error for error in result.errors)
+
+
+def test_panel_quality_window_slice_reports_run_window() -> None:
+    panel = _make_panel(start=0, bars=20, symbols=("A", "B"))
+    result = panel.quality(start=5, end=9)
+    assert result.passed is True
+    assert result.bars == 10  # two symbols x five bars
+    assert result.start == int(panel.timestamps[5])
+    assert result.end == int(panel.timestamps[9])
+    assert result.symbols == ("A", "B")
+
+
+def test_panel_quality_rejects_shifted_expected_window() -> None:
+    panel = _make_panel(start=1000, bars=10, symbols=("A",))
+    assert panel.quality(expected_start=0, expected_end=9).passed is False
+    assert panel.quality().passed is True
+
+
+def test_run_backtest_data_quality_reflects_requested_window() -> None:
+    panel = _make_panel(start=0, bars=20, symbols=("A",))
+
+    def strategy(view) -> np.ndarray:
+        return np.array([0.0])
+
+    result = run_backtest(panel, strategy, start=5, end=10)
+    assert result.data_quality["bars"] == 5
+    assert result.data_quality["start_ms"] == int(panel.timestamps[5])
+    assert result.data_quality["end_ms"] == int(panel.timestamps[9])
+    assert result.data_quality["total_rows"] == 5
+
+
 def test_fold_return_derivation_uses_exact_bar_counts_and_reconciles():
     import math
 

@@ -181,6 +181,9 @@ def assess_quality(
     bars: pd.DataFrame,
     expected_timeframe: str | None = None,
     expected_rows: int | None = None,
+    expected_start: int | None = None,
+    expected_end: int | None = None,
+    expected_symbols: Sequence[str] | None = None,
 ) -> DataQuality:
     """Return a data-quality report without dropping or altering rows.
 
@@ -193,6 +196,12 @@ def assess_quality(
     expected for the requested window (an integral value, including NumPy
     integers). When supplied, a partial/trailing or extra frame fails closed
     instead of being reported as a complete window.
+
+    Window identity is separate from row counts: ``expected_start`` and
+    ``expected_end`` require the frame's first and last timestamps to match the
+    caller's requested window exactly, and ``expected_symbols`` requires the
+    same symbol set. Equal counts over a different window are therefore not
+    reported as equivalent.
     """
     if not isinstance(bars, pd.DataFrame):
         return DataQuality(0, (), None, 0, 0, 0, 0, 0, 0, 0, ("bars must be a pandas DataFrame",))
@@ -215,6 +224,56 @@ def assess_quality(
                 0,
                 ("expected_rows must be a non-negative integer",),
             )
+    for label, value in (("expected_start", expected_start), ("expected_end", expected_end)):
+        if value is not None and (
+            isinstance(value, bool)
+            or not isinstance(value, numbers.Integral)
+            or value < 0
+        ):
+            return DataQuality(
+                0,
+                (),
+                None,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                (f"{label} must be a non-negative integer",),
+            )
+    if expected_symbols is not None:
+        if isinstance(expected_symbols, str) or not isinstance(expected_symbols, Sequence):
+            return DataQuality(
+                0,
+                (),
+                None,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                ("expected_symbols must be a sequence of non-empty strings",),
+            )
+        expected_symbols = tuple(str(symbol).strip() for symbol in expected_symbols)
+        if any(symbol == "" for symbol in expected_symbols):
+            return DataQuality(
+                0,
+                (),
+                None,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                ("expected_symbols must be non-empty strings",),
+            )
+        expected_symbols = tuple(sorted(set(expected_symbols)))
     raw = bars.copy()
     errors: list[str] = []
     if expected_rows is not None and len(raw) != expected_rows:
@@ -301,6 +360,16 @@ def assess_quality(
             timeframe = unique_frames[0]
     if expected_timeframe and timeframe and timeframe != expected_timeframe:
         errors.append(f"bar timeframe {timeframe!r} != expected {expected_timeframe!r}")
+    if expected_start is not None and start != expected_start:
+        errors.append(f"bar window starts at {start}; expected {expected_start}")
+    if expected_end is not None and end != expected_end:
+        errors.append(f"bar window ends at {end}; expected {expected_end}")
+    if expected_symbols is not None and (
+        set(symbols) != set(expected_symbols) or len(symbols) != len(expected_symbols)
+    ):
+        errors.append(
+            f"bar symbols {list(symbols)} do not match expected {list(expected_symbols)}"
+        )
 
     gap_bars = 0
     if not errors and timestamps is not None:
@@ -513,9 +582,77 @@ class Panel:
             panel=self,
         )
 
-    def quality(self) -> DataQuality:
+    def quality(
+        self,
+        *,
+        start: int | None = None,
+        end: int | None = None,
+        expected_start: int | None = None,
+        expected_end: int | None = None,
+        expected_symbols: Sequence[str] | None = None,
+    ) -> DataQuality:
+        """Return a data-quality report for the panel or a run window.
+
+        ``start``/``end`` are inclusive bar indices into this panel; when
+        supplied, the report covers only that window. ``expected_start``/
+        ``expected_end`` are epoch-millisecond window boundaries; when supplied
+        they must match the covered window exactly. ``expected_symbols``
+        requires the same symbol set. Row counts alone are not treated as
+        window identity.
+        """
         bars = self.to_long()
-        return assess_quality(bars, expected_timeframe=self.timeframe)
+        if start is not None or end is not None:
+            if start is None or end is None:
+                return DataQuality(
+                    0,
+                    (),
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    ("quality window requires both start and end",),
+                )
+            if (
+                isinstance(start, bool)
+                or isinstance(end, bool)
+                or not isinstance(start, numbers.Integral)
+                or not isinstance(end, numbers.Integral)
+                or start < 0
+                or end >= len(self)
+                or start > end
+            ):
+                return DataQuality(
+                    0,
+                    (),
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    (
+                        f"invalid quality window: start={start}, end={end}, "
+                        f"panel_length={len(self)}",
+                    ),
+                )
+            window_start = int(self.timestamps[start])
+            window_end = int(self.timestamps[end])
+            bars = bars[bars["timestamp"].between(window_start, window_end)]
+            expected_start = window_start if expected_start is None else expected_start
+            expected_end = window_end if expected_end is None else expected_end
+        return assess_quality(
+            bars,
+            expected_timeframe=self.timeframe,
+            expected_start=expected_start,
+            expected_end=expected_end,
+            expected_symbols=expected_symbols,
+        )
 
     def to_long(self) -> pd.DataFrame:
         frames = []

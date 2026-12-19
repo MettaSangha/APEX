@@ -669,7 +669,11 @@ def run_backtest(
         returns=returns_df,
         benchmark=benchmark_series.to_frame("benchmark"),
         metrics=metrics,
-        data_quality=panel.quality().as_dict(),
+        data_quality=panel.quality(
+            start=effective_start,
+            end=end - 1,
+            expected_symbols=list(symbols),
+        ).as_dict(),
         config=config,
         validation={
             "status": "NOT_RUN",
