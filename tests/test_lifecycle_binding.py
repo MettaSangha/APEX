@@ -379,3 +379,183 @@ def test_resume_rejects_manifest_claiming_paper_trading(tmp_path):
     assert all(
         c["lifecycle"] != "PAPER_TRADING" for c in result["candidates"]
     )
+
+
+# --- APEX-002 adversarial-review correction (Finding 1) -------------------
+# Explicit synthetic markers in non-canonical forms must fail closed at
+# every registry gate: record, evidence, promote, and best_run.
+
+_NONCANONICAL_SYNTHETIC_DATASETS = [
+    {"source_type": "local_file", "source": "fixture.csv", "synthetic": "true"},
+    {"source_type": "local_file", "source": "fixture.csv", "synthetic": 1},
+    {"source_type": "local_file", "source": "fixture.csv", "synthetic": "yes"},
+    {"source_type": "local_file", "source": "synthetic"},
+    {
+        "source_type": "local_file",
+        "source": "fixture.csv",
+        "provenance": {"source_type": "synthetic", "synthetic": True},
+    },
+    {
+        "source_type": "local_file",
+        "source": "fixture.csv",
+        "dataset": {"source_type": "synthetic"},
+    },
+    {"source_type": "synthetic_data", "source": "fixture.csv"},
+]
+
+
+def _variant_dataset(variant, fingerprint):
+    return {
+        **variant,
+        "fingerprint": fingerprint,
+        "symbols": ["AAA/USD"],
+        "timeframe": "1h",
+        "rows": 100,
+    }
+
+
+def _registry_with_evidence(tmp_path, name):
+    registry = ExperimentRegistry(tmp_path / "r.sqlite3")
+    experiment = registry.ensure_experiment(name)
+    evidence = registry.record_run(
+        experiment,
+        config={"evidence": True},
+        metrics={"sharpe": 1.0},
+        dataset=_real_dataset(),
+        status="COMPLETED",
+        recorded_by="validation-harness",
+    )
+    return registry, experiment, evidence
+
+
+@pytest.mark.parametrize("variant", _NONCANONICAL_SYNTHETIC_DATASETS)
+def test_noncanonical_synthetic_marker_rejected_at_record(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "nc-record")
+    with registry:
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment,
+                config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_variant_dataset(variant, "nc-record-fp"),
+                status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _NONCANONICAL_SYNTHETIC_DATASETS)
+def test_noncanonical_synthetic_marker_rejected_as_evidence(tmp_path, variant):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("nc-evidence")
+        evidence = registry.record_run(
+            experiment,
+            config={"evidence": True},
+            metrics={"sharpe": 1.0},
+            dataset=_variant_dataset(variant, "nc-evidence-fp"),
+            status="COMPLETED",
+            recorded_by="validation-harness",
+        )
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment,
+                config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_real_dataset(),
+                status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _NONCANONICAL_SYNTHETIC_DATASETS)
+def test_noncanonical_synthetic_marker_rejected_at_promote_and_best_run(
+    tmp_path, variant
+):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "nc-promote")
+    with registry:
+        run_id = registry.record_run(
+            experiment,
+            config={"x": 1},
+            metrics={"sharpe": 2.0, **_validation(evidence)},
+            dataset=_real_dataset(),
+            status="VALIDATED",
+            recorded_by="alice",
+        )
+        # Simulate a legacy/tampered row carrying the non-canonical marker.
+        registry._conn.execute(
+            "UPDATE runs SET dataset_json = ? WHERE run_id = ?",
+            (json.dumps(_variant_dataset(variant, "nc-promote-fp")), run_id),
+        )
+        registry._conn.commit()
+        with pytest.raises(InvalidPromotion):
+            registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is False
+        assert registry.best_run(experiment) is None
+
+
+@pytest.mark.parametrize("synthetic", ["true", 1, "yes"])
+def test_lifecycle_truthy_synthetic_marker_fails_closed(synthetic):
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    decision = _lifecycle_decision(
+        validation_passed=True,
+        source_type="local_file",
+        synthetic=synthetic,
+        config={
+            "allow_paper_trading": True,
+            "approve_for_review": True,
+            "approved_by": "owner",
+            "approval_ref": "AUTH-TEST",
+        },
+    )
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
+@pytest.mark.parametrize("synthetic", [False, "false", 0, "no", None])
+def test_legitimate_local_file_still_promotes_and_is_best(tmp_path, synthetic):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "legit")
+    with registry:
+        dataset = _real_dataset()
+        if synthetic is not None:
+            dataset["synthetic"] = synthetic
+        run_id = registry.record_run(
+            experiment,
+            config={"x": 1},
+            metrics={"sharpe": 1.5, **_validation(evidence)},
+            dataset=dataset,
+            status="VALIDATED",
+            recorded_by="alice",
+        )
+        assert registry.best_run(experiment).run_id == run_id
+        registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is True
+
+
+# --- APEX-002 adversarial-review correction (Finding 2) -------------------
+# Resume must refuse PAPER_TRADING claims in any normalized form, nested
+# lifecycle fields, and paper_trading_eligible=true manifest claims.
+
+_RESUME_TAMPER_CANDIDATES = [
+    {"lifecycle": "paper_trading"},
+    {"lifecycle": " PAPER_TRADING "},
+    {"lifecycle": "APPROVED_FOR_REVIEW", "paper_trading_eligible": True},
+    {"lifecycle": "APPROVED_FOR_REVIEW", "promotion": {"lifecycle": "PAPER_TRADING"}},
+]
+
+
+@pytest.mark.parametrize("candidate", _RESUME_TAMPER_CANDIDATES)
+def test_resume_rejects_normalized_paper_trading_claims(tmp_path, candidate):
+    from apex.tournament.pipeline import _verify_resume_bundle
+
+    config = _default_config(_config(tmp_path, "TEST-002-RESUME-NC"))
+    existing = {
+        "status": "COMPLETED",
+        "cycle_id": "TEST-002-RESUME-NC",
+        "config": config,
+        "candidates": [candidate],
+    }
+    reason = _verify_resume_bundle(
+        tmp_path, existing, "TEST-002-RESUME-NC", config
+    )
+    assert reason is not None
+    assert "PAPER_TRADING" in reason
