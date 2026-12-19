@@ -141,6 +141,22 @@ def test_tournament_dsr_normal_approximation_fallback_and_trial_sensitivity() ->
         kurtosis=kurtosis,
         sr_variance=float("nan"),
     )
+    zero = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=0.0,
+    )
+    negative = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=-1.0,
+    )
 
     assert one["evaluated"] is True
     assert 0.0 <= one["dsr"] <= 1.0
@@ -152,3 +168,22 @@ def test_tournament_dsr_normal_approximation_fallback_and_trial_sensitivity() ->
     assert finite["sr_variance"] == pytest.approx(1e-6)
     assert invalid["evaluated"] is True
     assert invalid["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
+    assert zero["evaluated"] is True
+    assert zero["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
+    assert negative["evaluated"] is True
+    assert negative["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
+    # The docstring says sr_variance is a reported/fallback-only diagnostic:
+    # for the same observed/skew/kurtosis/trials, it must not move z/DSR.
+    assert fallback["z"] == pytest.approx(finite["z"])
+    assert fallback["dsr"] == pytest.approx(finite["dsr"])
+    # n_trials=2 is the code's max(n_trials, 2) boundary.
+    two = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=2,
+        skew=skew,
+        kurtosis=kurtosis,
+    )
+    assert two["evaluated"] is True
+    assert 0.0 <= two["dsr"] <= 1.0
+    assert two["dsr"] <= one["dsr"]
