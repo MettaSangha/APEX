@@ -325,6 +325,59 @@ def run_server(
         return 0
 
 
+def _url_strings(value: Any) -> list[str]:
+    """Flatten URL-like string values from a ccxt urls mapping."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, Mapping):
+        result: list[str] = []
+        for item in value.values():
+            result.extend(_url_strings(item))
+        return result
+    if isinstance(value, (list, tuple, set)):
+        result = []
+        for item in value:
+            result.extend(_url_strings(item))
+        return result
+    return []
+
+
+def _public_url_candidates(urls: Any) -> list[str]:
+    """Return the public/private API URLs an exchange actually exposes.
+
+    Only the ``api.public``/``api.private`` (or top-level ``public``/
+    ``private``) endpoints are security-relevant to this gateway.  ccxt's
+    binanceus urls map also contains futures/testnet/documentation URLs; those
+    are not used by the gateway's spot public methods and must not cause the
+    default exchange to be rejected.
+    """
+    if not isinstance(urls, Mapping):
+        return []
+    candidates: list[str] = []
+    api = urls.get("api")
+    sources: list[Mapping[str, Any]] = []
+    if isinstance(api, Mapping):
+        sources.append(api)
+    sources.append(urls)
+    for source in sources:
+        for key in ("public", "private"):
+            if key in source:
+                candidates.extend(_url_strings(source[key]))
+    return candidates
+
+
+def _validate_public_urls(urls: Any) -> None:
+    candidates = _public_url_candidates(urls)
+    if not candidates:
+        raise RuntimeError("gateway exchange does not expose a public API URL")
+    foreign = [url for url in candidates if "api.binance.us" not in url]
+    if foreign:
+        raise RuntimeError(
+            "gateway exchange public/private URLs must all be api.binance.us; "
+            f"found foreign/mixed URL(s): {foreign!r}"
+        )
+
+
 def build_exchange(enable_rate_limit: bool = True, options: Mapping[str, Any] | None = None) -> Any:
     """Build and validate a public Binance.US spot exchange."""
 
@@ -345,21 +398,7 @@ def build_exchange(enable_rate_limit: bool = True, options: Mapping[str, Any] | 
     if str(getattr(exchange, "options", {}).get("defaultType", "spot")).lower() != "spot":
         raise RuntimeError("gateway exchange must be spot")
     urls = getattr(exchange, "urls", {}) or {}
-    candidates: list[str] = []
-
-    def flatten(value: Any) -> None:
-        if isinstance(value, str):
-            candidates.append(value)
-        elif isinstance(value, dict):
-            for item in value.values():
-                flatten(item)
-        elif isinstance(value, list):
-            for item in value:
-                flatten(item)
-
-    flatten(urls)
-    if not any("api.binance.us" in candidate for candidate in candidates):
-        raise RuntimeError("gateway exchange does not expose an api.binance.us public URL")
+    _validate_public_urls(urls)
     return exchange
 
 

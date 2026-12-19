@@ -106,6 +106,148 @@ def test_build_exchange_rejects_credential_options() -> None:
         build_exchange(options={"apiKey": "test-only-value"})
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "apiKey",
+        "api_key",
+        "api_secret",
+        "secret",
+        "password",
+        "passwd",
+        "privateKey",
+        "token",
+    ],
+)
+def test_build_exchange_rejects_credential_options_by_key(key: str) -> None:
+    from apex.data.gateway import build_exchange
+
+    with pytest.raises(RuntimeError, match="credentials"):
+        build_exchange(options={key: "test-only-value"})
+
+
+class _FakeExchange:
+    def __init__(
+        self,
+        *,
+        exchange_id: str = "binanceus",
+        default_type: str = "spot",
+        urls: dict | None = None,
+    ) -> None:
+        self.id = exchange_id
+        self.options = {"defaultType": default_type}
+        self.urls = urls or {}
+
+
+def _patch_binanceus(monkeypatch, exchange: _FakeExchange) -> None:
+    import ccxt
+
+    monkeypatch.setattr(ccxt, "binanceus", lambda config: exchange)
+
+
+def test_build_exchange_accepts_binanceus_public_urls(monkeypatch) -> None:
+    from apex.data.gateway import build_exchange
+
+    exchange = _FakeExchange(
+        urls={
+            "api": {
+                "public": "https://api.binance.us/api/v3",
+                "private": "https://api.binance.us/api/v3",
+            }
+        }
+    )
+    _patch_binanceus(monkeypatch, exchange)
+    assert build_exchange() is exchange
+
+
+def test_build_exchange_accepts_real_ccxt_binanceus_urls() -> None:
+    from apex.data.gateway import build_exchange
+
+    exchange = build_exchange()
+    try:
+        assert exchange.id == "binanceus"
+        assert exchange.options["defaultType"] == "spot"
+    finally:
+        closer = getattr(exchange, "close", None)
+        if callable(closer):
+            closer()
+        else:
+            session = getattr(exchange, "session", None)
+            session_close = getattr(session, "close", None)
+            if callable(session_close):
+                session_close()
+
+
+@pytest.mark.parametrize(
+    "urls",
+    [
+        {
+            "api": {
+                "public": "https://api.binance.com/api/v3",
+                "private": "https://api.binance.us/api/v3",
+            }
+        },
+        {
+            "api": {
+                "public": [
+                    "https://api.binance.us/api/v3",
+                    "https://api.binance.com/api/v3",
+                ],
+                "private": "https://api.binance.us/api/v3",
+            }
+        },
+        {
+            "public": "https://api.binance.com/api/v3",
+            "private": "https://api.binance.us/api/v3",
+        },
+    ],
+)
+def test_build_exchange_rejects_foreign_or_mixed_public_urls(monkeypatch, urls) -> None:
+    from apex.data.gateway import build_exchange
+
+    _patch_binanceus(monkeypatch, _FakeExchange(urls=urls))
+    with pytest.raises(RuntimeError, match="foreign/mixed"):
+        build_exchange()
+
+
+def test_build_exchange_rejects_non_binanceus_identity(monkeypatch) -> None:
+    from apex.data.gateway import build_exchange
+
+    _patch_binanceus(
+        monkeypatch,
+        _FakeExchange(
+            exchange_id="binance",
+            urls={
+                "api": {
+                    "public": "https://api.binance.us/api/v3",
+                    "private": "https://api.binance.us/api/v3",
+                }
+            },
+        ),
+    )
+    with pytest.raises(RuntimeError, match="binanceus"):
+        build_exchange()
+
+
+def test_build_exchange_rejects_non_spot_market(monkeypatch) -> None:
+    from apex.data.gateway import build_exchange
+
+    _patch_binanceus(
+        monkeypatch,
+        _FakeExchange(
+            default_type="future",
+            urls={
+                "api": {
+                    "public": "https://api.binance.us/api/v3",
+                    "private": "https://api.binance.us/api/v3",
+                }
+            },
+        ),
+    )
+    with pytest.raises(RuntimeError, match="spot"):
+        build_exchange()
+
+
 def test_child_rejects_unauthorized_method(child_factory) -> None:
     child = child_factory()
     response = child.request({"id": 3, "method": "create_order", "params": {}})
