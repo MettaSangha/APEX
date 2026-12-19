@@ -40,11 +40,15 @@ with dated labels.
   mappings (bare scalar items fail closed, never unscanned),
   declaration values must agree across nesting levels, and
   declaration fields are substring-scanned for synthetic synonyms
-  (simulated/fake/artificial/mock/fabricated/dummy/generated/
-  test-data/testnet/sandbox), concatenated forms included;
+  (simulated/simulator/simulation/fake/artificial/mock/fabricated/
+  dummy/generated/test-data/testnet/sandbox), concatenated forms included;
   identity-bearing fields must agree exactly across levels; cyclic
   provenance is ineligible and cyclic recording raises
-  RegistryError.
+  RegistryError. All provenance/config/dataset/metrics/manifest
+  walks are iterative or depth-bounded (nesting bound 100, expansion
+  budget 100,000 nodes) with DAG memoization: excessive depth or
+  expansion fails closed (ineligible / RegistryError / resume
+  refusal), never RecursionError or exponential scan time.
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 

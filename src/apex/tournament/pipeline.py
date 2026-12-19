@@ -28,6 +28,8 @@ from ..registry import (
     ExperimentNotFound,
     ExperimentRegistry,
     RegistryError,
+    _MAX_STRUCTURE_DEPTH,
+    _MAX_STRUCTURE_NODES,
     _manifest_claims_paper_trading,
     _normalized_key,
     _normalized_value,
@@ -332,13 +334,46 @@ def _lifecycle_decision(
     return decision
 
 
-def _jsonable(value: Any) -> Any:
+def _jsonable(
+    value: Any,
+    _ancestors: frozenset = frozenset(),
+    _depth: int = 0,
+    _budget: list | None = None,
+) -> Any:
+    """JSON-safe copy, structurally bounded (APEX-002 contract §13).
+
+    Depth-capped recursion with a total node budget: cyclic, deep,
+    or exponentially-expanding DAG structures raise ValueError
+    instead of RecursionError or unbounded expansion. Resume
+    verification treats that as a rejection reason, never a crash.
+    """
+    if _budget is None:
+        _budget = [_MAX_STRUCTURE_NODES]
+    _budget[0] -= 1
+    if _budget[0] < 0:
+        raise ValueError("structure expands beyond the node budget")
+    if _depth > _MAX_STRUCTURE_DEPTH:
+        raise ValueError(
+            f"structure nested too deeply (bound {_MAX_STRUCTURE_DEPTH})"
+        )
     if isinstance(value, Mapping):
-        return {str(key): _jsonable(item) for key, item in value.items()}
+        if id(value) in _ancestors:
+            raise ValueError("cyclic structure cannot be serialized")
+        ancestors = _ancestors | {id(value)}
+        return {
+            str(key): _jsonable(item, ancestors, _depth + 1, _budget)
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple, set, frozenset)):
-        return [_jsonable(item) for item in value]
+        if id(value) in _ancestors:
+            raise ValueError("cyclic structure cannot be serialized")
+        ancestors = _ancestors | {id(value)}
+        return [
+            _jsonable(item, ancestors, _depth + 1, _budget)
+            for item in value
+        ]
     if isinstance(value, np.ndarray):
-        return _jsonable(value.tolist())
+        return _jsonable(value.tolist(), _ancestors, _depth + 1, _budget)
     if isinstance(value, (np.integer,)):
         return int(value)
     if isinstance(value, (np.floating,)):
@@ -953,11 +988,15 @@ def _verify_resume_bundle(
     recorded_config = existing.get("config")
     if not isinstance(recorded_config, Mapping):
         return "existing manifest has no recorded config to bind against"
-    mismatched = [
-        field
-        for field in _CYCLE_IDENTITY_FIELDS
-        if _jsonable(recorded_config.get(field)) != _jsonable(config.get(field))
-    ]
+    try:
+        mismatched = [
+            field
+            for field in _CYCLE_IDENTITY_FIELDS
+            if _jsonable(recorded_config.get(field))
+            != _jsonable(config.get(field))
+        ]
+    except ValueError:
+        return "existing manifest config is structurally unverifiable"
     if mismatched:
         return (
             "existing manifest config differs from requested config on: "
@@ -991,7 +1030,7 @@ def _verify_resume_bundle(
         candidates_payload = json.loads(
             (output_root / "candidates.json").read_text(encoding="utf-8")
         )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return "COMPLETED manifest but candidates.json does not parse"
     if not isinstance(candidates_payload, Mapping):
         return "candidates.json is not a mapping"
@@ -1003,9 +1042,13 @@ def _verify_resume_bundle(
         isinstance(entry, Mapping) for entry in candidates_payload["candidates"]
     ):
         return "candidates.json candidate entries are not mappings"
-    if _jsonable(existing.get("candidates")) != _jsonable(
-        candidates_payload["candidates"]
-    ):
+    try:
+        candidates_match = _jsonable(
+            existing.get("candidates")
+        ) == _jsonable(candidates_payload["candidates"])
+    except ValueError:
+        return "manifest candidates are structurally unverifiable"
+    if not candidates_match:
         return "manifest candidates contradict candidates.json"
     try:
         coverage = json.loads(
@@ -1013,7 +1056,7 @@ def _verify_resume_bundle(
                 encoding="utf-8"
             )
         )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return "evidence/coverage_rejections.json does not parse"
     if not isinstance(coverage, Mapping):
         return "evidence/coverage_rejections.json is not a mapping"
@@ -1048,7 +1091,7 @@ def _verify_resume_bundle(
         for line in lines:
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 return f"{name} contains unparseable rows"
             if not isinstance(row, Mapping):
                 return f"{name} contains non-mapping rows"
@@ -1075,7 +1118,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if manifest_path.exists():
         try:
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             existing = None
             resume_rejected_reason = "existing manifest is unreadable"
         if existing is not None and not isinstance(existing, dict):

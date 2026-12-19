@@ -181,13 +181,28 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 #    must agree across all nesting levels (provider at top level
 #    vs nested, fingerprint, timeframe, rows, ...); distinct
 #    values conflict, order-independently. Declaration-field
-#    string values are additionally token-scanned for synthetic
+#    string values are additionally substring-scanned for synthetic
 #    synonyms (simulated/simulator/simulation, fake, artificial,
 #    mock, fabricated, dummy, generated, test-data, testnet,
 #    sandbox): a structured declaration of simulated origin is a
 #    synthetic declaration whatever word it uses. Free text and
 #    path-like locations (path/store_path) are not declaration
-#    fields for the synonym scan; source/origin/sources are.
+#    fields for the synonym scan; source/origin/sources are —
+#    source is path-like for the non-ASCII rule (§10) but remains a
+#    declaration field, so a synonym filename in source fails closed.
+# 12. Exact identity agreement: identity-bearing fields (fingerprint,
+#    source_sha256, path, store_path, timeframe, symbol) must agree
+#    exactly across nesting levels; punctuation/case variants are
+#    distinct identities and conflict. Declaration-name fields keep
+#    normalized agreement (§11).
+# 13. Structural bounds: cyclic structures are malformed/ineligible,
+#    and every provenance/config/dataset/metrics/manifest walk is
+#    iterative or depth-bounded with DAG memoization. Nesting beyond
+#    _MAX_STRUCTURE_DEPTH (100) or expansion beyond
+#    _MAX_STRUCTURE_NODES (100_000) fails closed — ineligible
+#    decision, RegistryError on record, resume refusal — never
+#    RecursionError and never exponential time on aliased DAGs.
+#    Legitimate provenance/config nesting is shallow (single digits).
 # ---------------------------------------------------------------------------
 
 _ZERO_WIDTH = dict.fromkeys(
@@ -435,7 +450,7 @@ _PROVENANCE_SCHEMA = {
     "synthetic": "marker",
     "is_synthetic": "marker",
     "synthetic_flag": "marker",
-    # Declaration extras: string values, token-scanned; type-shaped
+    # Declaration extras: string values, substring-scanned; type-shaped
     # keys must additionally carry a recognized source type.
     "data_origin": "string",
     "dataset_source": "string",
@@ -483,7 +498,7 @@ _PROVENANCE_SCHEMA = {
 _PATH_LIKE_KEYS = frozenset({"path", "store_path", "source"})
 
 #: Declaration fields whose string values declare data origin and are
-#: token-scanned for synthetic synonyms (contract §11), in addition to
+#: substring-scanned for synthetic synonyms (contract §11), in addition to
 #: the synthetic/mixed/unknown scans applied to every string value.
 _DECLARATION_KEYS = frozenset(
     {
@@ -702,28 +717,108 @@ class ProvenanceDecision:
     source_type: str | None = None
 
 
-def _contains_cycle(node: Any, _ancestors: frozenset = frozenset()) -> bool:
-    """True when a structure contains a reference cycle.
 
-    Ancestor-based, so shared acyclic substructures (DAG aliasing)
-    are not cycles. Cyclic provenance is malformed (contract §13):
-    it cannot be JSON-round-tripped, so no gate may certify it.
-    """
+#: Structural bounds (contract §13). Legitimate provenance, config,
+#: metrics, and manifest nesting is shallow; anything beyond these
+#: bounds is unverifiable and fails closed instead of recursing.
+_MAX_STRUCTURE_DEPTH = 100
+_MAX_STRUCTURE_NODES = 100_000
+
+
+def _container_children(node: Any) -> list | None:
+    """Children of a container node, or None for a scalar leaf."""
     if isinstance(node, Mapping):
-        if id(node) in _ancestors:
-            return True
-        ancestors = _ancestors | {id(node)}
-        return any(
-            _contains_cycle(key, ancestors)
-            or _contains_cycle(value, ancestors)
-            for key, value in node.items()
-        )
+        children: list = []
+        for key, value in node.items():
+            children.append(key)
+            children.append(value)
+        return children
     if isinstance(node, (list, tuple, set, frozenset)):
-        if id(node) in _ancestors:
-            return True
-        ancestors = _ancestors | {id(node)}
-        return any(_contains_cycle(item, ancestors) for item in node)
-    return False
+        return list(node)
+    if dataclasses.is_dataclass(node) and not isinstance(node, type):
+        return list(vars(node).values())
+    return None
+
+
+def _structure_problem(node: Any) -> str | None:
+    """Iterative cycle/depth/size check (contract §13).
+
+    Returns "cyclic", "too deep", "too large", or None. Ancestor-based
+    cycle detection (shared acyclic DAG substructures are not cycles),
+    memoized visited-set so aliased DAGs cost linear time in unique
+    containers, explicit depth and node bounds. Never recurses.
+    """
+    ancestors: set[int] = set()
+    done: set[int] = set()
+    count = 0
+    # Stack entries: (node, depth, is_exit_marker).
+    stack: list[tuple[Any, int, bool]] = [(node, 0, False)]
+    while stack:
+        current, depth, is_exit = stack.pop()
+        if is_exit:
+            ancestors.discard(id(current))
+            done.add(id(current))
+            continue
+        count += 1
+        if count > _MAX_STRUCTURE_NODES:
+            return "too large"
+        if depth > _MAX_STRUCTURE_DEPTH:
+            return "too deep"
+        children = _container_children(current)
+        if children is None:
+            continue
+        if id(current) in ancestors:
+            return "cyclic"
+        if id(current) in done:
+            continue
+        ancestors.add(id(current))
+        stack.append((current, depth, True))
+        for child in children:
+            stack.append((child, depth + 1, False))
+    return None
+
+
+def _expanded_node_count(node: Any) -> int:
+    """Node count after DAG expansion, capped above the budget.
+
+    Memoized per unique container, so a doubling DAG is measured in
+    linear time even though its expansion is exponential; the cap
+    keeps arithmetic bounded. Caller must have excluded cycles.
+    """
+    sizes: dict[int, int] = {}
+    stack: list[tuple[Any, bool]] = [(node, False)]
+    while stack:
+        current, expanded = stack.pop()
+        children = _container_children(current)
+        if children is None:
+            continue
+        if id(current) in sizes:
+            continue
+        if not expanded:
+            stack.append((current, True))
+            for child in children:
+                if _container_children(child) is not None and id(child) not in sizes:
+                    stack.append((child, False))
+            continue
+        total = 1
+        for child in children:
+            total += sizes.get(id(child), 1)
+            if total > _MAX_STRUCTURE_NODES:
+                break
+        sizes[id(current)] = min(total, _MAX_STRUCTURE_NODES + 1)
+    if _container_children(node) is None:
+        return 1
+    return sizes.get(id(node), _MAX_STRUCTURE_NODES + 1)
+
+
+def _contains_cycle(node: Any) -> bool:
+    """True when a structure contains a reference cycle (contract §13).
+
+    Iterative and memoized via _structure_problem: deep acyclic
+    structures and aliased DAGs neither crash nor take exponential
+    time. Shared acyclic substructures are not cycles.
+    """
+    return _structure_problem(node) == "cyclic"
 
 
 def _provenance_decision(dataset: Any) -> ProvenanceDecision:
@@ -742,9 +837,13 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
     form.
     """
 
-    if _contains_cycle(dataset):
+    problem = _structure_problem(dataset)
+    if problem is not None:
         return ProvenanceDecision(
-            False, False, "dataset provenance is cyclic and malformed"
+            False,
+            False,
+            f"dataset provenance is {problem} and malformed "
+            "(excessive nesting/size cannot be verified clean)",
         )
     if _is_synthetic_dataset(dataset):
         return ProvenanceDecision(False, True, "dataset is synthetic")
@@ -922,7 +1021,7 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
             try:
                 canonical = _canonical(value)
             except (TypeError, ValueError):
-                canonical = repr(value)
+                canonical = "<unverifiable>"
             previous = seen_keys.setdefault(normalized_key, canonical)
             if previous != canonical:
                 conflicts.append(
@@ -964,7 +1063,7 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
                     try:
                         canonical_value = _canonical(value)
                     except (TypeError, ValueError):
-                        canonical_value = repr(value)
+                        canonical_value = "<unverifiable>"
                 values = declared_values.setdefault(normalized_key, set())
                 values.add(canonical_value)
                 if len(values) > 1:
@@ -1081,7 +1180,10 @@ _LIFECYCLE_CLAIM_KEYS = frozenset(
 
 
 def _manifest_claims_paper_trading(
-    node: Any, _depth: int = 0, _seen: set | None = None
+    node: Any,
+    _depth: int = 0,
+    _seen: set | None = None,
+    _value_seen: set | None = None,
 ) -> bool:
     """Canonical resume-claim decision under the contract above (§9).
 
@@ -1102,17 +1204,23 @@ def _manifest_claims_paper_trading(
     if isinstance(node, (list, tuple, set, frozenset)):
         if _seen is None:
             _seen = set()
+        if _value_seen is None:
+            _value_seen = set()
         if id(node) in _seen:
             return False
         _seen.add(id(node))
         return any(
-            _manifest_claims_paper_trading(item, _depth + 1, _seen)
+            _manifest_claims_paper_trading(
+                item, _depth + 1, _seen, _value_seen
+            )
             for item in node
         )
     if not isinstance(node, Mapping):
         return False
     if _seen is None:
         _seen = set()
+    if _value_seen is None:
+        _value_seen = set()
     if id(node) in _seen:
         return False
     _seen.add(id(node))
@@ -1122,7 +1230,9 @@ def _manifest_claims_paper_trading(
         if normalized_key not in _MANIFEST_FREE_TEXT_KEYS:
             # Exact paper_trading value anywhere structured is a
             # claim, whatever key carries it.
-            if _value_claims_paper_trading(value):
+            if _value_claims_paper_trading(
+                value, _seen=_value_seen
+            ):
                 return True
             # Lifecycle-claim fields must match the known schema.
             if normalized_key in _LIFECYCLE_CLAIM_KEYS and isinstance(
@@ -1157,35 +1267,54 @@ def _manifest_claims_paper_trading(
         ) and _synthetic_flag_is_truthy(value):
             return True
         if isinstance(value, (Mapping, list, tuple, set, frozenset)) and (
-            _manifest_claims_paper_trading(value, _depth + 1, _seen)
+            _manifest_claims_paper_trading(
+                value, _depth + 1, _seen, _value_seen
+            )
         ):
             return True
     return False
 
 
-def _value_claims_paper_trading(value: Any, _depth: int = 0) -> bool:
+def _value_claims_paper_trading(
+    value: Any, _depth: int = 0, _seen: set | None = None
+) -> bool:
     """True when a value claims paper trading, in any structured form.
 
     Exact paper_trading string (canonical folding, confusables
     included), list/set forms, and nested mapping forms under any
-    key (promotion.next, status.value, ...).
+    key (promotion.next, status.value, ...). Iterative with a
+    memoized visited-set (contract §13): deep structures refuse
+    (True) past the depth bound and aliased DAGs cost linear time.
     """
-    if _depth > 20:
-        return True
-    if isinstance(value, str):
-        return _normalized_value(value) == "paper_trading" or any(
-            form == "papertrading" for form in _joined_marker_forms(value)
-        )
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return any(
-            _value_claims_paper_trading(item, _depth + 1) for item in value
-        )
-    if isinstance(value, Mapping):
-        return any(
-            _normalized_key(key) not in _MANIFEST_FREE_TEXT_KEYS
-            and _value_claims_paper_trading(item, _depth + 1)
-            for key, item in value.items()
-        )
+    if _seen is None:
+        _seen = set()
+    stack: list[tuple[Any, int]] = [(value, _depth)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > 20:
+            return True
+        if isinstance(current, str):
+            if _normalized_value(current) == "paper_trading" or any(
+                form == "papertrading"
+                for form in _joined_marker_forms(current)
+            ):
+                return True
+            continue
+        if isinstance(current, (list, tuple, set, frozenset)):
+            if id(current) in _seen:
+                continue
+            _seen.add(id(current))
+            stack.extend((item, depth + 1) for item in current)
+            continue
+        if isinstance(current, Mapping):
+            if id(current) in _seen:
+                continue
+            _seen.add(id(current))
+            stack.extend(
+                (item, depth + 1)
+                for key, item in current.items()
+                if _normalized_key(key) not in _MANIFEST_FREE_TEXT_KEYS
+            )
     return False
 
 
@@ -1220,6 +1349,13 @@ def _json_default(value: Any) -> Any:
 
 
 def _canonical(value: Any) -> str:
+    # Contract §13: never let json.dumps recurse into a deep, cyclic,
+    # or exponentially-expanding DAG structure.
+    problem = _structure_problem(value)
+    if problem is not None:
+        raise ValueError(f"structure is {problem} and cannot be canonicalized")
+    if _expanded_node_count(value) > _MAX_STRUCTURE_NODES:
+        raise ValueError("structure expands beyond the node budget")
     return json.dumps(
         value,
         sort_keys=True,
@@ -1268,10 +1404,34 @@ def detect_code_version() -> str:
     return version
 
 
-def _jsonable(value: Any, _ancestors: frozenset = frozenset()) -> Any:
-    # Cyclic structures cannot be stored as JSON: fail cleanly with
-    # RegistryError instead of recursing to RecursionError (contract
-    # §13). Shared acyclic substructures are duplicated, not cycles.
+def _jsonable(
+    value: Any,
+    _ancestors: frozenset = frozenset(),
+    _depth: int = 0,
+    _budget: list | None = None,
+) -> Any:
+    # Cyclic, excessively deep, or exponentially-expanding structures
+    # cannot be stored as JSON: fail cleanly with RegistryError
+    # instead of recursing to RecursionError or expanding a doubling
+    # DAG (contract §13). Recursion here is depth-capped at
+    # _MAX_STRUCTURE_DEPTH, so the call stack stays bounded; the node
+    # budget bounds total expansion. Shared acyclic substructures
+    # within budget are duplicated, not cycles.
+    if _budget is None:
+        _budget = [_MAX_STRUCTURE_NODES]
+    _budget[0] -= 1
+    if _budget[0] < 0:
+        raise RegistryError(
+            "structure expands beyond the node budget and cannot be "
+            "recorded as JSON"
+        )
+    if _depth > _MAX_STRUCTURE_DEPTH:
+        raise RegistryError(
+            "structure is nested too deeply to record as JSON "
+            f"(bound {_MAX_STRUCTURE_DEPTH})"
+        )
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        value = vars(value)
     if isinstance(value, Mapping):
         if id(value) in _ancestors:
             raise RegistryError(
@@ -1279,7 +1439,7 @@ def _jsonable(value: Any, _ancestors: frozenset = frozenset()) -> Any:
             )
         ancestors = _ancestors | {id(value)}
         return {
-            str(key): _jsonable(item, ancestors)
+            str(key): _jsonable(item, ancestors, _depth + 1, _budget)
             for key, item in value.items()
         }
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -1288,7 +1448,10 @@ def _jsonable(value: Any, _ancestors: frozenset = frozenset()) -> Any:
                 "cyclic structure cannot be recorded as JSON"
             )
         ancestors = _ancestors | {id(value)}
-        return [_jsonable(item, ancestors) for item in value]
+        return [
+            _jsonable(item, ancestors, _depth + 1, _budget)
+            for item in value
+        ]
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     return _json_default(value)

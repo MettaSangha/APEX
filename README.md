@@ -181,8 +181,8 @@ still fail closed. Provenance/dataset containers must be mappings or
 lists of mappings — bare scalar items are malformed, never unscanned;
 every declaration key's values must agree across nesting levels; and
 declaration fields are substring-scanned for synthetic synonyms
-(simulated, fake, artificial, mock, fabricated, dummy, generated,
-test-data/testnet, sandbox), concatenated forms included (fakedata,
+(simulated, simulator, simulation, fake, artificial, mock,
+fabricated, dummy, generated, test-data/testnet, sandbox), concatenated forms included (fakedata,
 mockdata, sandboxed), so simulated origin declared in synonym
 form fails closed identically; unrelated words containing a synonym
 (mockingbird, regenerated) also fail closed in declaration fields.
@@ -191,8 +191,16 @@ store_path, timeframe, symbol) must agree exactly across nesting
 levels — punctuation/case variants are distinct identities — while
 declaration-name fields keep normalized agreement. Cyclic
 provenance is malformed and ineligible; recording a cyclic
-config/dataset/metrics structure fails with RegistryError. Free text and path-like locations are
-not declaration fields for the synonym scan. Promotion thresholds have
+config/dataset/metrics structure fails with RegistryError. All
+provenance/config/dataset/metrics/manifest walks are iterative or
+depth-bounded (nesting bound 100, expansion budget 100,000 nodes)
+with DAG memoization: excessive depth or expansion fails closed —
+ineligible decision, RegistryError on record, resume refusal —
+never a crash or exponential scan. Free text and the path-like
+locations `path`/`store_path` are not declaration fields for the
+synonym scan; `source` is path-like only for the non-ASCII rule and
+remains a declaration field, so a synonym filename in `source`
+fails closed. Promotion thresholds have
 immutable policy floors — configuration may tighten them, never weaken them.
 These identities are
 attested strings, **not authenticated humans** — separation of duties is
