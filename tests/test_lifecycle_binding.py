@@ -350,6 +350,24 @@ def test_legacy_synthetic_validated_run_cannot_be_promoted(tmp_path):
         assert registry.is_promoted(run_id) is False
 
 
+def test_contradictory_synthetic_provenance_fails_closed():
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    decision = _lifecycle_decision(
+        validation_passed=True,
+        source_type="local_file",
+        synthetic=True,
+        config={
+            "allow_paper_trading": True,
+            "approve_for_review": True,
+            "approved_by": "owner",
+            "approval_ref": "AUTH-TEST",
+        },
+    )
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
 def test_resume_rejects_manifest_claiming_paper_trading(tmp_path):
     run_cycle(_config(tmp_path, "TEST-002-RESUME"))
     manifest_path = tmp_path / "reports" / "TEST-002-RESUME" / "manifest.json"

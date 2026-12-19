@@ -268,6 +268,7 @@ def _lifecycle_decision(
     validation_passed: bool,
     source_type: Any,
     config: Mapping[str, Any],
+    synthetic: Any = False,
 ) -> dict[str, Any]:
     """Decide a candidate lifecycle, capped below PAPER_TRADING.
 
@@ -291,7 +292,7 @@ def _lifecycle_decision(
     if not validation_passed:
         decision["lifecycle"] = "REJECTED"
         return decision
-    if normalized not in _REVIEW_ELIGIBLE_SOURCE_TYPES:
+    if synthetic is True or normalized not in _REVIEW_ELIGIBLE_SOURCE_TYPES:
         decision["lifecycle"] = "CONDITIONALLY_ACCEPTED"
         decision["lifecycle_cap_reason"] = (
             f"source_type {normalized!r} is not eligible for review "
@@ -1776,6 +1777,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     validation_passed=True,
                     source_type=source_type,
                     config=config,
+                    synthetic=panel.provenance.get("synthetic"),
                 )
                 candidate["lifecycle"] = decision["lifecycle"]
                 candidate["source_type"] = decision["source_type"]
