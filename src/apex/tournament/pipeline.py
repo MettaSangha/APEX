@@ -299,7 +299,12 @@ def _stress_metrics(
     }
 
 
-def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality) -> dict[str, Any]:
+def _data_audit(
+    panel: Panel,
+    folds: list[dict[str, Any]],
+    quality: DataQuality,
+    expected_fold_ids: Iterable[int] | None = None,
+) -> dict[str, Any]:
     fold_checks = []
     for fold in folds:
         fold_checks.append(
@@ -325,6 +330,20 @@ def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality)
         for fold in folds
     )
     fold_ids = [int(fold["fold_id"]) for fold in folds]
+    fold_ids_set = set(fold_ids)
+    expected_ids_set = (
+        None if expected_fold_ids is None else {int(value) for value in expected_fold_ids}
+    )
+    missing_expected_folds = (
+        sorted(expected_ids_set - fold_ids_set)
+        if expected_ids_set is not None
+        else []
+    )
+    unexpected_folds = (
+        sorted(fold_ids_set - expected_ids_set)
+        if expected_ids_set is not None
+        else []
+    )
     ordered_fold_ids = sorted(fold_ids)
     contiguous_ids = bool(ordered_fold_ids) and all(
         ordered_fold_ids[index] + 1 == ordered_fold_ids[index + 1]
@@ -353,6 +372,8 @@ def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality)
         },
         "provenance_rows_by_symbol": provenance_rows,
         "duplicate_folds": len(fold_ids) - len(set(fold_ids)),
+        "missing_expected_folds": bool(missing_expected_folds),
+        "unexpected_folds": bool(unexpected_folds),
         "ordered_folds": all(
             folds[index]["test_end"] <= folds[index + 1]["test_start"]
             for index in range(len(folds) - 1)
@@ -372,6 +393,10 @@ def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality)
             failures.append(key)
     if checks["duplicate_folds"] != 0:
         failures.append("duplicate_folds")
+    if checks["missing_expected_folds"]:
+        failures.append("missing_expected_folds")
+    if checks["unexpected_folds"]:
+        failures.append("unexpected_folds")
     if not len(folds):
         failures.append("no_folds")
     if not quality.passed:
@@ -567,7 +592,12 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             embargo=config["embargo"],
             fold_bounds=config.get("fold_bounds"),
         )
-        data_audit = _data_audit(panel, folds, quality)
+        data_audit = _data_audit(
+            panel,
+            folds,
+            quality,
+            expected_fold_ids=set(range(1, int(config["folds"]) + 1)),
+        )
         manifest["folds"] = folds
         manifest["data_audit"] = data_audit
         pbo_status = _pbo_status(len(folds), int(config["min_folds"]))
