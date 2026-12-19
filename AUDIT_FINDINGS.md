@@ -103,7 +103,12 @@ under any key except free-text `notes`/`description`; substring
 matches fail closed) and refuses promotion/best-run selection of
 legacy ineligible rows without modifying them; resume refuses
 normalized/nested `PAPER_TRADING` and `paper_trading_eligible`
-manifest claims. Reproduction tests: `tests/test_lifecycle_binding.py`.
+manifest claims. Containers must be mappings or lists of mappings
+(bare scalar items fail closed, never unscanned), declaration values
+must agree across nesting levels, and declaration fields are
+token-scanned for synthetic synonyms (simulated/fake/artificial/
+mock/fabricated/dummy/generated/test-data/testnet/sandbox).
+Reproduction tests: `tests/test_lifecycle_binding.py`.
 Residuals: attestation is not authentication; a local-file panel's
 provenance is still caller-attested; evidence semantic relevance remains
 human attestation (APEX-011 scope).

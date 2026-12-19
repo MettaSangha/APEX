@@ -171,6 +171,23 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 #    token (substring after folding, separators included) is
 #    ambiguous and ineligible. Ordinary COMPLETED/REJECTED
 #    recording is preserved regardless.
+# 11. Container shapes, cross-level agreement, synonyms: a
+#    provenance/dataset container must be a mapping or a list/tuple
+#    of mappings, each fully schema-scanned; bare scalar items
+#    (strings, numbers, None, booleans, bytes, sets) anywhere in a
+#    container are malformed — every scalar outside free text is
+#    either shape-validated and scanned or ineligible, never
+#    silently skipped. Every allowlisted declaration key's values
+#    must agree across all nesting levels (provider at top level
+#    vs nested, fingerprint, timeframe, rows, ...); distinct
+#    values conflict, order-independently. Declaration-field
+#    string values are additionally token-scanned for synthetic
+#    synonyms (simulated/simulator/simulation, fake, artificial,
+#    mock, fabricated, dummy, generated, test-data, testnet,
+#    sandbox): a structured declaration of simulated origin is a
+#    synthetic declaration whatever word it uses. Free text and
+#    path-like locations (path/store_path) are not declaration
+#    fields for the synonym scan; source/origin/sources are.
 # ---------------------------------------------------------------------------
 
 _ZERO_WIDTH = dict.fromkeys(
@@ -465,6 +482,76 @@ _PROVENANCE_SCHEMA = {
 #: schema — not the homoglyph list — is the boundary.
 _PATH_LIKE_KEYS = frozenset({"path", "store_path", "source"})
 
+#: Declaration fields whose string values declare data origin and are
+#: token-scanned for synthetic synonyms (contract §11), in addition to
+#: the synthetic/mixed/unknown scans applied to every string value.
+_DECLARATION_KEYS = frozenset(
+    {
+        "source",
+        "origin",
+        "sources",
+        "data_origin",
+        "dataset_source",
+        "source_name",
+        "origin_source",
+        "provider",
+        "feed",
+        "vendor",
+        "channel",
+        "generator",
+        "venue",
+        "alignment",
+        "kind",
+        "provenance_type",
+        "origin_type",
+        "origin_kind",
+        "feed_type",
+    }
+)
+
+#: Synthetic synonyms scanned in declaration-field values. Substring
+#: forms match concatenated spellings (simulateddata, testdata);
+#: token forms match whole folded tokens only (fake-feed, mock data),
+#: so unrelated words containing them (mockingbird) do not declare.
+_SYNTHETIC_SYNONYM_SUBSTRINGS = (
+    "simulated",
+    "simulator",
+    "simulation",
+    "artificial",
+    "fabricated",
+    "testdata",
+    "testnet",
+)
+_SYNTHETIC_SYNONYM_TOKENS = frozenset(
+    {"fake", "mock", "dummy", "generated", "sandbox"}
+)
+
+
+def _indicates_synthetic_synonym(value: Any) -> bool:
+    """True when a declaration value declares simulated origin.
+
+    ``generator="simulated"``, ``provider="fake"``,
+    ``data_origin="artificial"``, ``feed="generated"``,
+    ``venue="simulator"``, ``test-data``/``testnet``/``sandbox``
+    declarations are synthetic declarations in synonym form and fail
+    closed identically at every gate (contract §11).
+    """
+    if not isinstance(value, str):
+        return False
+    if any(
+        synonym in form
+        for form in _joined_marker_forms(value)
+        for synonym in _SYNTHETIC_SYNONYM_SUBSTRINGS
+    ):
+        return True
+    tokens = _text_tokens(value)
+    if any(token in _SYNTHETIC_SYNONYM_TOKENS for token in tokens):
+        return True
+    # "test data" / "test-data" as adjacent tokens.
+    return any(
+        pair == ("test", "data") for pair in zip(tokens, tokens[1:])
+    )
+
 
 def _synthetic_flag_is_truthy(value: Any) -> bool:
     """Fail-closed truthiness for an explicit ``synthetic`` marker.
@@ -620,6 +707,7 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
         )
     declared_source_types: set[str] = set()
     declared_sources: set[str] = set()
+    declared_values: dict[str, set[str]] = {}
     malformed: list[str] = []
     conflicts: list[str] = []
 
@@ -629,6 +717,13 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
         if any("mixed" in form or "unknown" in form for form in forms):
             conflicts.append(
                 f"{key_name} declaration {value!r} is ambiguous"
+            )
+        if key_name in _DECLARATION_KEYS and _indicates_synthetic_synonym(
+            value
+        ):
+            conflicts.append(
+                f"{key_name} declaration {value!r} declares simulated "
+                "origin (synthetic synonym)"
             )
         if not value.isascii() and key_name not in _PATH_LIKE_KEYS:
             malformed.append(
@@ -661,10 +756,22 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
                 and all(isinstance(item, str) for item in value)
             ):
                 return
-            return  # structured free text is walked and schema-checked
+            if isinstance(value, Mapping):
+                return  # structured free text is walked/schema-checked
+            malformed.append(
+                f"{key_name} is not free text or a mapping"
+            )
+            return
         if shape == "container":
-            if not isinstance(value, (Mapping, list, tuple)):
-                malformed.append(f"{key_name} is not a mapping")
+            if isinstance(value, Mapping):
+                return
+            if isinstance(value, (list, tuple)) and all(
+                isinstance(item, Mapping) for item in value
+            ):
+                return
+            malformed.append(
+                f"{key_name} is not a mapping or list of mappings"
+            )
             return
         if shape == "sources":
             if not isinstance(value, (list, tuple)) or not all(
@@ -729,7 +836,9 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
         if key_name in {"source", "origin"}:
             declare_source(value, key_name)
 
-    def walk(node: Any, depth: int, seen: set) -> None:
+    def walk(
+        node: Any, depth: int, seen: set, bare_scalar_ok: bool = False
+    ) -> None:
         if depth > 10:
             malformed.append("provenance nested too deeply to verify")
             return
@@ -738,9 +847,19 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
                 return
             seen.add(id(node))
             for item in node:
-                walk(item, depth + 1, seen)
+                # Bare scalars are only legitimate as immediate items
+                # of shape-validated string lists (sources/symbols/
+                # free text), where _check_shape already scanned
+                # them. Everywhere else — provenance/dataset
+                # containers above all — a bare scalar is an
+                # unscanned declaration and fails closed.
+                walk(item, depth + 1, seen, bare_scalar_ok)
             return
         if not isinstance(node, Mapping):
+            if not bare_scalar_ok:
+                malformed.append(
+                    "bare scalar in provenance container is malformed"
+                )
             return
         if id(node) in seen:
             return
@@ -778,10 +897,39 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
                 )
                 continue
             _check_shape(normalized_key, value)
-            if _PROVENANCE_SCHEMA[normalized_key] == "symbol_counts":
+            shape = _PROVENANCE_SCHEMA[normalized_key]
+            # Cross-level agreement: every allowlisted declaration
+            # key must carry one value across the whole structure.
+            # Containers and free text are exempt (contents are
+            # checked recursively); markers are handled by the
+            # synthetic scan; None optional values do not declare.
+            if shape not in {"container", "free_text", "marker"} and (
+                value is not None
+            ):
+                if isinstance(value, str):
+                    canonical_value = _normalized_value(value)
+                else:
+                    try:
+                        canonical_value = _canonical(value)
+                    except (TypeError, ValueError):
+                        canonical_value = repr(value)
+                values = declared_values.setdefault(normalized_key, set())
+                values.add(canonical_value)
+                if len(values) > 1:
+                    conflicts.append(
+                        f"{normalized_key} declarations conflict across "
+                        "provenance levels: " + ", ".join(sorted(values))
+                    )
+            if shape == "symbol_counts":
                 continue
             if isinstance(value, (Mapping, list, tuple)):
-                walk(value, depth + 1, seen)
+                walk(
+                    value,
+                    depth + 1,
+                    seen,
+                    bare_scalar_ok=shape
+                    in {"sources", "string_list", "free_text"},
+                )
 
     walk(dataset, 0, set())
     if malformed:

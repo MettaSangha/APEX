@@ -36,6 +36,12 @@ with dated labels.
   including `paper_trading_eligible` claims. All gates consume one
   canonical provenance decision under a documented normalization
   contract; the free-text allowlist is only `notes`/`description`.
+  Provenance/dataset containers must be mappings or lists of
+  mappings (bare scalar items fail closed, never unscanned),
+  declaration values must agree across nesting levels, and
+  declaration fields are token-scanned for synthetic synonyms
+  (simulated/fake/artificial/mock/fabricated/dummy/generated/
+  test-data/testnet/sandbox).
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 

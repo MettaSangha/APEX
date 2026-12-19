@@ -173,8 +173,18 @@ string values outside path-like fields (`path`/`store_path`/`source`)
 and free text are ineligible, as is any `mixed`/`unknown` token in a
 string value outside free text. Confusable folding covers a defined
 subset; the schema and non-ASCII rules — not the homoglyph list — are
-the boundary, so exotic lookalikes in structured fields fail closed
-regardless of resemblance. Promotion thresholds have
+the boundary, so exotic lookalikes in structured (non-path-like)
+fields fail closed regardless of resemblance; path-like fields
+(`path`/`store_path`/`source`) may carry non-ASCII filenames and are
+exempt from that rule, though synthetic/mixed/unknown markers in them
+still fail closed. Provenance/dataset containers must be mappings or
+lists of mappings — bare scalar items are malformed, never unscanned;
+every declaration key's values must agree across nesting levels; and
+declaration fields are token-scanned for synthetic synonyms
+(simulated, fake, artificial, mock, fabricated, dummy, generated,
+test-data/testnet, sandbox), so simulated origin declared in synonym
+form fails closed identically. Free text and path-like locations are
+not declaration fields for the synonym scan. Promotion thresholds have
 immutable policy floors — configuration may tighten them, never weaken them.
 These identities are
 attested strings, **not authenticated humans** — separation of duties is
