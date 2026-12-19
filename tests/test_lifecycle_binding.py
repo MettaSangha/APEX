@@ -559,3 +559,115 @@ def test_resume_rejects_normalized_paper_trading_claims(tmp_path, candidate):
     )
     assert reason is not None
     assert "PAPER_TRADING" in reason
+
+
+# --- Owner refinement: conflicting / malformed / unknown provenance ------
+# Unknown or ambiguous provenance fails closed at record, evidence,
+# promote, and best_run. Ordinary COMPLETED recording is preserved.
+
+_INELIGIBLE_PROVENANCE_DATASETS = [
+    # Conflicting declarations.
+    {"source_type": "local_file", "synthetic": False, "source": "synthetic:seed=1"},
+    {"source_type": "local_file", "provenance": {"source_type": "exchange"}},
+    {"source_type": "local_file", "synthetic": False, "provenance": {"synthetic": True}},
+    {"source_type": "local_file", "dataset": {"synthetic": "yes"}},
+    # Malformed declarations.
+    {"source_type": 123, "source": "fixture.csv"},
+    {"source_type": "local_file", "provenance": 123},
+    {"source_type": "local_file", "provenance": ["synthetic"]},
+    {"source_type": "local_file", "sources": ["fixture.csv", "synthetic"]},
+    {"source_type": "local_file", "synthetic": {"declared": True}},
+    {"provenance": "fixture.csv"},
+    {"source": 123},
+    # Unknown provenance.
+    {"source_type": "mystery", "source": "fixture.csv"},
+    {"source_type": "", "source": "fixture.csv"},
+    {"source": "mixed"},
+    {},
+]
+
+
+@pytest.mark.parametrize("variant", _INELIGIBLE_PROVENANCE_DATASETS)
+def test_ineligible_provenance_rejected_at_record(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "inel-record")
+    with registry:
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment,
+                config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_variant_dataset(variant, "inel-record-fp"),
+                status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _INELIGIBLE_PROVENANCE_DATASETS)
+def test_ineligible_provenance_rejected_as_evidence(tmp_path, variant):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("inel-evidence")
+        evidence = registry.record_run(
+            experiment,
+            config={"evidence": True},
+            metrics={"sharpe": 1.0},
+            dataset=_variant_dataset(variant, "inel-evidence-fp"),
+            status="COMPLETED",
+            recorded_by="validation-harness",
+        )
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment,
+                config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_real_dataset(),
+                status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _INELIGIBLE_PROVENANCE_DATASETS)
+def test_ineligible_provenance_rejected_at_promote_and_best_run(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "inel-promote")
+    with registry:
+        run_id = registry.record_run(
+            experiment,
+            config={"x": 1},
+            metrics={"sharpe": 2.0, **_validation(evidence)},
+            dataset=_real_dataset(),
+            status="VALIDATED",
+            recorded_by="alice",
+        )
+        registry._conn.execute(
+            "UPDATE runs SET dataset_json = ? WHERE run_id = ?",
+            (json.dumps(_variant_dataset(variant, "inel-promote-fp")), run_id),
+        )
+        registry._conn.commit()
+        with pytest.raises(InvalidPromotion):
+            registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is False
+        assert registry.best_run(experiment) is None
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        # Structured panel provenance with a specific declared source.
+        {"source": "binanceus.public", "symbols": ["AAA/USD"], "rows": 100},
+        {"source_type": "exchange", "source": "binanceus.public"},
+        {"source_type": "local_file", "source": "fixture.csv", "synthetic": False},
+    ],
+)
+def test_declared_real_provenance_still_promotes(tmp_path, dataset):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "declared")
+    with registry:
+        run_id = registry.record_run(
+            experiment,
+            config={"x": 1},
+            metrics={"sharpe": 1.5, **_validation(evidence)},
+            dataset=_variant_dataset(dataset, "declared-fp"),
+            status="VALIDATED",
+            recorded_by="alice",
+        )
+        assert registry.best_run(experiment).run_id == run_id
+        registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is True
