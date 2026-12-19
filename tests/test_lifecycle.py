@@ -391,24 +391,38 @@ def test_default_gateway_command_uses_dash_p() -> None:
 
 def test_dash_p_prevents_hostile_cwd_shadowing(tmp_path) -> None:
     hostile = tmp_path / "hostile"
-    (hostile / "apex").mkdir(parents=True)
-    marker = tmp_path / "hostile-apex-executed.txt"
-    (hostile / "apex" / "__init__.py").write_text(
+    hostile.mkdir()
+    module_name = "hostile_shadow_module"
+    marker = tmp_path / "hostile-shadow-executed.txt"
+    (hostile / f"{module_name}.py").write_text(
         f"open({str(marker)!r}, 'w', encoding='utf-8').write('executed')\n",
         encoding="utf-8",
     )
     env = dict(os.environ)
     env["PYTHONPATH"] = ""
-    result = subprocess.run(
-        [sys.executable, "-P", "-c", "import apex"],
-        cwd=hostile,
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
-    assert not marker.exists(), "hostile cwd apex package was imported despite -P"
-    assert result.returncode != 0
+
+    def run(extra_args: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, *extra_args, "-c", f"import {module_name}"],
+            cwd=hostile,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    # Negative control: without -P, cwd is on sys.path and the hostile module
+    # is imported, proving this test can detect working-directory shadowing.
+    control = run([])
+    assert control.returncode == 0, control.stderr
+    assert marker.exists(), "negative control did not execute the hostile module"
+    marker.unlink()
+
+    # Under -P, the cwd/script directory is not on sys.path; the hostile
+    # module must not be imported and the process must fail closed.
+    result = run(["-P"])
+    assert result.returncode != 0, result.stdout
+    assert not marker.exists(), "hostile cwd module was imported despite -P"
 
 
 def test_spawn_rate_limit_bounds_respawn_storm(tmp_path) -> None:
