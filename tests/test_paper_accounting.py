@@ -21,8 +21,8 @@ def test_ledger_initial_cash_and_read_model():
 
 
 def test_broker_buy_records_cash_and_position():
-    broker = PaperBroker(initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0)
-    fill = broker.submit_order(Order("BTC/USD", "buy", 10.0), price=100.0)
+    broker = PaperBroker(initial_cash=1_000.0, prices={"BTC/USD": 100.0}, fee_bps=0.0, slippage_bps=0.0)
+    fill = broker.submit_order(Order("BTC/USD", "buy", 10.0))
 
     assert isinstance(fill, Fill)
     assert broker.get_cash() == pytest.approx(0.0)
@@ -32,11 +32,11 @@ def test_broker_buy_records_cash_and_position():
 
 
 def test_duplicate_order_id_is_idempotent():
-    broker = PaperBroker(initial_cash=10_000.0, fee_bps=0.0, slippage_bps=0.0)
+    broker = PaperBroker(initial_cash=10_000.0, prices={"BTC/USD": 100.0}, fee_bps=0.0, slippage_bps=0.0)
     order = Order("BTC/USD", "buy", 10.0, order_id="dup-1")
 
-    first = broker.submit_order(order, price=100.0)
-    second = broker.submit_order(order, price=100.0)
+    first = broker.submit_order(order)
+    second = broker.submit_order(order)
 
     assert isinstance(first, Fill)
     assert isinstance(second, Fill)
@@ -48,9 +48,11 @@ def test_duplicate_order_id_is_idempotent():
 
 
 def test_partial_long_close_keeps_original_average_cost():
-    broker = PaperBroker(initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0)
-    broker.submit_order(Order("BTC/USD", "buy", 10.0), price=100.0)
-    broker.submit_order(Order("BTC/USD", "sell", 5.0), price=110.0)
+    prices = {"BTC/USD": 100.0}
+    broker = PaperBroker(initial_cash=1_000.0, prices=prices, fee_bps=0.0, slippage_bps=0.0)
+    broker.submit_order(Order("BTC/USD", "buy", 10.0))
+    prices["BTC/USD"] = 110.0
+    broker.submit_order(Order("BTC/USD", "sell", 5.0))
 
     position = broker.get_position("BTC/USD")
     assert position.quantity == pytest.approx(5.0)
@@ -61,10 +63,10 @@ def test_partial_long_close_keeps_original_average_cost():
 
 def test_buy_and_sell_fees_are_both_debited():
         broker = PaperBroker(
-            initial_cash=100_000.0, fee_bps=100.0, slippage_bps=0.0
+            initial_cash=100_000.0, prices={"BTC/USD": 100.0}, fee_bps=100.0, slippage_bps=0.0
         )
-        broker.submit_order(Order("BTC/USD", "buy", 1.0), price=100.0)
-        broker.submit_order(Order("BTC/USD", "sell", 1.0), price=100.0)
+        broker.submit_order(Order("BTC/USD", "buy", 1.0))
+        broker.submit_order(Order("BTC/USD", "sell", 1.0))
 
         # One buy fee and one sell fee; the sell fee must be debited, not credited.
         assert broker.get_cash() == pytest.approx(99_998.0)
@@ -73,11 +75,13 @@ def test_buy_and_sell_fees_are_both_debited():
 
 
 def test_partial_short_close_keeps_original_average_cost():
+    prices = {"BTC/USD": 100.0}
     broker = PaperBroker(
-        initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0, allow_short=True
+        initial_cash=1_000.0, prices=prices, fee_bps=0.0, slippage_bps=0.0, allow_short=True
     )
-    broker.submit_order(Order("BTC/USD", "sell", 10.0), price=100.0)
-    broker.submit_order(Order("BTC/USD", "buy", 5.0), price=90.0)
+    broker.submit_order(Order("BTC/USD", "sell", 10.0))
+    prices["BTC/USD"] = 90.0
+    broker.submit_order(Order("BTC/USD", "buy", 5.0))
 
     position = broker.get_position("BTC/USD")
     assert position.quantity == pytest.approx(-5.0)
@@ -87,11 +91,13 @@ def test_partial_short_close_keeps_original_average_cost():
 
 
 def test_long_to_short_flip_establishes_new_average_cost():
+    prices = {"BTC/USD": 100.0}
     broker = PaperBroker(
-        initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0, allow_short=True
+        initial_cash=1_000.0, prices=prices, fee_bps=0.0, slippage_bps=0.0, allow_short=True
     )
-    broker.submit_order(Order("BTC/USD", "buy", 5.0), price=100.0)
-    broker.submit_order(Order("BTC/USD", "sell", 10.0), price=120.0)
+    broker.submit_order(Order("BTC/USD", "buy", 5.0))
+    prices["BTC/USD"] = 120.0
+    broker.submit_order(Order("BTC/USD", "sell", 10.0))
 
     position = broker.get_position("BTC/USD")
     assert position.quantity == pytest.approx(-5.0)
@@ -101,11 +107,13 @@ def test_long_to_short_flip_establishes_new_average_cost():
 
 
 def test_short_to_long_flip_establishes_new_average_cost():
+    prices = {"BTC/USD": 100.0}
     broker = PaperBroker(
-        initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0, allow_short=True
+        initial_cash=1_000.0, prices=prices, fee_bps=0.0, slippage_bps=0.0, allow_short=True
     )
-    broker.submit_order(Order("BTC/USD", "sell", 10.0), price=100.0)
-    broker.submit_order(Order("BTC/USD", "buy", 15.0), price=90.0)
+    broker.submit_order(Order("BTC/USD", "sell", 10.0))
+    prices["BTC/USD"] = 90.0
+    broker.submit_order(Order("BTC/USD", "buy", 15.0))
 
     position = broker.get_position("BTC/USD")
     assert position.quantity == pytest.approx(5.0)
@@ -114,8 +122,8 @@ def test_short_to_long_flip_establishes_new_average_cost():
 
 
 def test_insufficient_cash_is_rejected_without_trade():
-    broker = PaperBroker(initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0)
-    result = broker.submit_order(Order("BTC/USD", "buy", 11.0), price=100.0)
+    broker = PaperBroker(initial_cash=1_000.0, prices={"BTC/USD": 100.0}, fee_bps=0.0, slippage_bps=0.0)
+    result = broker.submit_order(Order("BTC/USD", "buy", 11.0))
 
     assert isinstance(result, Rejection)
     assert result.reason == "insufficient funds"
@@ -124,9 +132,9 @@ def test_insufficient_cash_is_rejected_without_trade():
 
 
 def test_oversell_without_shorting_is_rejected():
-    broker = PaperBroker(initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0)
-    broker.submit_order(Order("BTC/USD", "buy", 2.0), price=100.0)
-    result = broker.submit_order(Order("BTC/USD", "sell", 3.0), price=100.0)
+    broker = PaperBroker(initial_cash=1_000.0, prices={"BTC/USD": 100.0}, fee_bps=0.0, slippage_bps=0.0)
+    broker.submit_order(Order("BTC/USD", "buy", 2.0))
+    result = broker.submit_order(Order("BTC/USD", "sell", 3.0))
 
     assert isinstance(result, Rejection)
     assert result.reason == "insufficient quantity"
@@ -182,14 +190,14 @@ def test_paper_engine_executes_buy_and_partial_close():
 
 
 def test_order_id_reuse_with_different_symbol_is_rejected():
-    broker = PaperBroker(initial_cash=100_000.0, fee_bps=0.0, slippage_bps=0.0)
+    broker = PaperBroker(initial_cash=100_000.0, prices={"BTC/USD": 100.0, "ETH/USD": 10.0}, fee_bps=0.0, slippage_bps=0.0)
     first = broker.submit_order(
-        Order("BTC/USD", "buy", 1.0, order_id="shared"), price=100.0
+        Order("BTC/USD", "buy", 1.0, order_id="shared")
     )
     assert isinstance(first, Fill)
 
     second = broker.submit_order(
-        Order("ETH/USD", "buy", 10.0, order_id="shared"), price=10.0
+        Order("ETH/USD", "buy", 10.0, order_id="shared")
     )
     assert isinstance(second, Rejection)
     assert "different payload" in second.reason

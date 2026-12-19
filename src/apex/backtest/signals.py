@@ -1,7 +1,10 @@
 """Timestamp-safe long-only signal strategies for APEX backtests.
 
 Strategies receive a :class:`~apex.backtest.panel.PanelView` whose data ends at
-the current bar's close.  They must not read beyond that boundary.  Targets
+the current bar's close.  The boundary is enforced by construction
+(APEX-003): the view carries copied bars through the current bar only and
+no reference to the full panel, so future bars are not reachable through
+the strategy interface.  Targets
 are long-only weights in ``[0, 1]`` because the initial operating mode is
 spot Binance.US; short selling is not modeled.
 """
