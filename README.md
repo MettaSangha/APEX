@@ -193,10 +193,16 @@ declaration-name fields keep normalized agreement. Cyclic
 provenance is malformed and ineligible; recording a cyclic
 config/dataset/metrics structure fails with RegistryError. All
 provenance/config/dataset/metrics/manifest walks are iterative or
-depth-bounded (nesting bound 100, expansion budget 100,000 nodes)
-with DAG memoization: excessive depth or expansion fails closed —
-ineligible decision, RegistryError on record, resume refusal —
-never a crash or exponential scan. Free text and the path-like
+depth-bounded (nesting bound 100, expansion budget 100,000 nodes
+and 8,000,000 expanded UTF-8 string bytes counted per occurrence,
+so aliased/shared strings expand rather than hide) with DAG
+memoization and memoized string folding: excessive depth or
+expansion fails closed — ineligible decision, RegistryError on
+record, resume refusal — never a crash, exponential scan, or
+aliasing-amplified scan/storage. Stored registry JSON is read back
+under a 64,000,000-byte bound (canonical escaping overhead allowed);
+deep or oversized legacy rows surface RegistryError, never
+RecursionError. Free text and the path-like
 locations `path`/`store_path` are not declaration fields for the
 synonym scan; `source` is path-like only for the non-ASCII rule and
 remains a declaration field, so a synonym filename in `source`

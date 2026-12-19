@@ -21,6 +21,7 @@ semantically validates this one remains a human attestation.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -198,11 +199,21 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 # 13. Structural bounds: cyclic structures are malformed/ineligible,
 #    and every provenance/config/dataset/metrics/manifest walk is
 #    iterative or depth-bounded with DAG memoization. Nesting beyond
-#    _MAX_STRUCTURE_DEPTH (100) or expansion beyond
-#    _MAX_STRUCTURE_NODES (100_000) fails closed — ineligible
-#    decision, RegistryError on record, resume refusal — never
-#    RecursionError and never exponential time on aliased DAGs.
-#    Legitimate provenance/config nesting is shallow (single digits).
+#    _MAX_STRUCTURE_DEPTH (100), expansion beyond
+#    _MAX_STRUCTURE_NODES (100_000) nodes, or expanded string bytes
+#    beyond _MAX_STRUCTURE_BYTES (8,000,000 UTF-8 bytes, counted per
+#    occurrence — aliased/shared strings expand, they do not hide)
+#    fails closed — ineligible decision, RegistryError on record,
+#    resume refusal — never RecursionError and never exponential or
+#    aliasing-amplified time on aliased DAGs. Folding/canonicalization
+#    of a repeated string is memoized, so scan cost is bounded by
+#    unique input plus the expanded byte budget. Stored JSON read
+#    back from the registry is size-bounded
+#    (_MAX_STORED_JSON_BYTES, allowing canonical escaping overhead)
+#    and deep/oversized legacy rows surface RegistryError, never
+#    RecursionError. Legitimate provenance/config nesting is shallow
+#    (single digits) and legitimate structures are far below the
+#    byte bound; a 4MB expanded config still records.
 # ---------------------------------------------------------------------------
 
 _ZERO_WIDTH = dict.fromkeys(
@@ -317,6 +328,7 @@ _CONFUSABLES = str.maketrans(
 )
 
 
+@functools.lru_cache(maxsize=128)
 def _fold_text(value: str) -> str:
     """Canonical form for provenance/claim matching (APEX-002).
 
@@ -340,7 +352,8 @@ def _fold_text(value: str) -> str:
     )
 
 
-def _text_tokens(value: str) -> list[str]:
+@functools.lru_cache(maxsize=128)
+def _text_tokens(value: str) -> tuple[str, ...]:
     """Folded alphanumeric tokens, with camelCase boundaries split.
 
     ``isSynthetic`` -> [is, synthetic]; ``paperTradingEligible`` ->
@@ -357,7 +370,7 @@ def _text_tokens(value: str) -> list[str]:
     spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", stripped)
     spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
     folded = spaced.casefold().translate(_CONFUSABLES)
-    return re.findall(r"[^\W_]+", folded, flags=re.UNICODE)
+    return tuple(re.findall(r"[^\W_]+", folded, flags=re.UNICODE))
 
 
 def _normalized_key(key: Any) -> str:
@@ -650,8 +663,11 @@ def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = Non
     function for registry gates and tournament lifecycle capping.
     """
     if _depth > 10:
-        # Pathologically nested provenance cannot be verified clean.
-        return True
+        # Beyond the verifiable provenance depth: not evidence of a
+        # synthetic declaration. _provenance_decision's schema walk
+        # independently fails such nesting closed as malformed/too
+        # deep, with that reason — never mislabeled synthetic.
+        return False
     if isinstance(dataset, str):
         # Bare string inside a nested list, e.g. sources=["synthetic"].
         return _indicates_synthetic(dataset)
@@ -721,8 +737,16 @@ class ProvenanceDecision:
 #: Structural bounds (contract §13). Legitimate provenance, config,
 #: metrics, and manifest nesting is shallow; anything beyond these
 #: bounds is unverifiable and fails closed instead of recursing.
+#: The byte bound counts expanded UTF-8 string bytes per occurrence:
+#: 100 keys aliasing one 200KB string expand to 20MB and fail closed,
+#: while a legitimate 4MB expanded config still records.
 _MAX_STRUCTURE_DEPTH = 100
 _MAX_STRUCTURE_NODES = 100_000
+_MAX_STRUCTURE_BYTES = 8_000_000
+#: Stored canonical JSON may carry escaping overhead (ensure_ascii
+#: \uXXXX is up to 6x the UTF-8 byte count), so the read-back bound
+#: is larger than the expanded-byte bound that gated recording.
+_MAX_STORED_JSON_BYTES = 64_000_000
 
 
 def _container_children(node: Any) -> list | None:
@@ -740,84 +764,117 @@ def _container_children(node: Any) -> list | None:
     return None
 
 
-def _structure_problem(node: Any) -> str | None:
-    """Iterative cycle/depth/size check (contract §13).
+class _StructureProblem(Exception):
+    """Internal: structure is cyclic / too deep / too large."""
 
-    Returns "cyclic", "too deep", "too large", or None. Ancestor-based
-    cycle detection (shared acyclic DAG substructures are not cycles),
-    memoized visited-set so aliased DAGs cost linear time in unique
-    containers, explicit depth and node bounds. Never recurses.
+
+def _scalar_byte_size(value: Any, memo: dict[int, int]) -> int:
+    """UTF-8 byte size of a scalar leaf, memoized by identity.
+
+    Shared (aliased) strings are measured once; the caller charges
+    the size at every occurrence, so expansion is bounded even
+    though measurement is not repeated.
     """
+    if isinstance(value, str):
+        size = memo.get(id(value))
+        if size is None:
+            size = len(value) if value.isascii() else len(
+                value.encode("utf-8", "surrogatepass")
+            )
+            memo[id(value)] = size
+        return size
+    if isinstance(value, (bytes, bytearray)):
+        return len(value)
+    return 8
+
+
+def _expanded_size(node: Any) -> tuple[int, int, int]:
+    """Expanded (nodes, bytes, height) of a structure, DAG-memoized.
+
+    Aliased substructures are measured once and charged at every
+    occurrence, so a doubling DAG or 500 keys sharing one 200KB
+    string is measured in time linear in unique input while its
+    expanded size is what the budgets judge. Raises
+    _StructureProblem("cyclic" | "too deep" | "too large") as soon
+    as a bound is exceeded; arithmetic is capped above the budgets.
+    Recursion depth is bounded by _MAX_STRUCTURE_DEPTH + 1 because
+    the depth check fires before descending further.
+    """
+    memo: dict[int, tuple[int, int, int]] = {}
+    byte_memo: dict[int, int] = {}
     ancestors: set[int] = set()
-    done: set[int] = set()
-    count = 0
-    # Stack entries: (node, depth, is_exit_marker).
-    stack: list[tuple[Any, int, bool]] = [(node, 0, False)]
-    while stack:
-        current, depth, is_exit = stack.pop()
-        if is_exit:
-            ancestors.discard(id(current))
-            done.add(id(current))
-            continue
-        count += 1
-        if count > _MAX_STRUCTURE_NODES:
-            return "too large"
+
+    def measure(current: Any, depth: int) -> tuple[int, int, int]:
         if depth > _MAX_STRUCTURE_DEPTH:
-            return "too deep"
+            raise _StructureProblem("too deep")
         children = _container_children(current)
         if children is None:
-            continue
+            size = _scalar_byte_size(current, byte_memo)
+            if size > _MAX_STRUCTURE_BYTES:
+                raise _StructureProblem("too large")
+            return (1, size, 0)
         if id(current) in ancestors:
-            return "cyclic"
-        if id(current) in done:
-            continue
+            raise _StructureProblem("cyclic")
+        cached = memo.get(id(current))
+        if cached is not None:
+            if depth + cached[2] > _MAX_STRUCTURE_DEPTH:
+                raise _StructureProblem("too deep")
+            return cached
         ancestors.add(id(current))
-        stack.append((current, depth, True))
-        for child in children:
-            stack.append((child, depth + 1, False))
+        nodes = 1
+        total_bytes = 2
+        height = 0
+        try:
+            for child in children:
+                child_nodes, child_bytes, child_height = measure(
+                    child, depth + 1
+                )
+                nodes += child_nodes
+                total_bytes += child_bytes
+                height = max(height, child_height + 1)
+                if (
+                    nodes > _MAX_STRUCTURE_NODES
+                    or total_bytes > _MAX_STRUCTURE_BYTES
+                ):
+                    raise _StructureProblem("too large")
+        finally:
+            ancestors.discard(id(current))
+        result = (nodes, total_bytes, height)
+        memo[id(current)] = result
+        return result
+
+    return measure(node, 0)
+
+
+def _structure_problem(node: Any) -> str | None:
+    """Cycle/depth/expanded-size check (contract §13).
+
+    Returns "cyclic", "too deep", "too large", or None. "Too large"
+    covers both the expanded node budget and the expanded byte
+    budget (string bytes counted per occurrence, so aliased strings
+    cannot amplify scan time or stored size past the bound).
+    """
+    try:
+        _expanded_size(node)
+    except _StructureProblem as exc:
+        return str(exc)
     return None
 
 
 def _expanded_node_count(node: Any) -> int:
-    """Node count after DAG expansion, capped above the budget.
+    """Expanded node count, capped above the budget.
 
-    Memoized per unique container, so a doubling DAG is measured in
-    linear time even though its expansion is exponential; the cap
-    keeps arithmetic bounded. Caller must have excluded cycles.
+    Caller must have excluded cycles/depth/byte problems via
+    _structure_problem; on such structures this returns the cap.
     """
-    sizes: dict[int, int] = {}
-    stack: list[tuple[Any, bool]] = [(node, False)]
-    while stack:
-        current, expanded = stack.pop()
-        children = _container_children(current)
-        if children is None:
-            continue
-        if id(current) in sizes:
-            continue
-        if not expanded:
-            stack.append((current, True))
-            for child in children:
-                if _container_children(child) is not None and id(child) not in sizes:
-                    stack.append((child, False))
-            continue
-        total = 1
-        for child in children:
-            total += sizes.get(id(child), 1)
-            if total > _MAX_STRUCTURE_NODES:
-                break
-        sizes[id(current)] = min(total, _MAX_STRUCTURE_NODES + 1)
-    if _container_children(node) is None:
-        return 1
-    return sizes.get(id(node), _MAX_STRUCTURE_NODES + 1)
+    try:
+        return _expanded_size(node)[0]
+    except _StructureProblem:
+        return _MAX_STRUCTURE_NODES + 1
 
 
 def _contains_cycle(node: Any) -> bool:
-    """True when a structure contains a reference cycle (contract §13).
-
-    Iterative and memoized via _structure_problem: deep acyclic
-    structures and aliased DAGs neither crash nor take exponential
-    time. Shared acyclic substructures are not cycles.
-    """
+    """True when a structure contains a reference cycle (contract §13)."""
     return _structure_problem(node) == "cyclic"
 
 
@@ -1199,6 +1256,12 @@ def _manifest_claims_paper_trading(
     Free text mentioning PAPER_TRADING is not a claim. Tournament
     resume consumes this decision and does not reinterpret claims.
     """
+    if _depth == 0 and _seen is None and _value_seen is None:
+        # Contract §13 byte bound: an oversized/cyclic/deep manifest
+        # (e.g. 500 keys aliasing one 200KB string) refuses resume
+        # before any per-occurrence folding scan.
+        if _structure_problem(node) is not None:
+            return True
     if _depth > 20:
         return True
     if isinstance(node, (list, tuple, set, frozenset)):
@@ -1287,6 +1350,8 @@ def _value_claims_paper_trading(
     (True) past the depth bound and aliased DAGs cost linear time.
     """
     if _seen is None:
+        if _structure_problem(value) is not None:
+            return True
         _seen = set()
     stack: list[tuple[Any, int]] = [(value, _depth)]
     while stack:
@@ -1356,7 +1421,7 @@ def _canonical(value: Any) -> str:
         raise ValueError(f"structure is {problem} and cannot be canonicalized")
     if _expanded_node_count(value) > _MAX_STRUCTURE_NODES:
         raise ValueError("structure expands beyond the node budget")
-    return json.dumps(
+    canonical = json.dumps(
         value,
         sort_keys=True,
         separators=(",", ":"),
@@ -1364,6 +1429,11 @@ def _canonical(value: Any) -> str:
         default=_json_default,
         allow_nan=False,
     )
+    if len(canonical) > _MAX_STORED_JSON_BYTES:
+        # Escaping/custom-default expansion cannot produce an
+        # unbounded stored record either (contract §13).
+        raise ValueError("canonical form expands beyond the byte budget")
+    return canonical
 
 
 def _sha256(value: str) -> str:
@@ -1418,12 +1488,16 @@ def _jsonable(
     # budget bounds total expansion. Shared acyclic substructures
     # within budget are duplicated, not cycles.
     if _budget is None:
-        _budget = [_MAX_STRUCTURE_NODES]
+        _budget = [_MAX_STRUCTURE_NODES, _MAX_STRUCTURE_BYTES]
     _budget[0] -= 1
-    if _budget[0] < 0:
+    if isinstance(value, (str, bytes, bytearray)):
+        # Expanded string bytes count per occurrence (contract §13):
+        # aliased strings cannot amplify stored size past the bound.
+        _budget[1] -= _scalar_byte_size(value, {})
+    if _budget[0] < 0 or _budget[1] < 0:
         raise RegistryError(
-            "structure expands beyond the node budget and cannot be "
-            "recorded as JSON"
+            "structure expands beyond the node/byte budget and cannot "
+            "be recorded as JSON"
         )
     if _depth > _MAX_STRUCTURE_DEPTH:
         raise RegistryError(
@@ -1454,7 +1528,18 @@ def _jsonable(
         ]
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
-    return _json_default(value)
+    # Array-like leaves expand via tolist() in _json_default: charge
+    # their expanded size before conversion allocates it.
+    nbytes = getattr(value, "nbytes", None)
+    if isinstance(nbytes, int) and nbytes > _budget[1]:
+        raise RegistryError(
+            "structure expands beyond the byte budget and cannot be "
+            "recorded as JSON"
+        )
+    converted = _json_default(value)
+    if isinstance(converted, (str, bytes, bytearray, list, tuple, Mapping)):
+        return _jsonable(converted, _ancestors, _depth + 1, _budget)
+    return converted
 
 
 @dataclass(frozen=True)
@@ -1561,6 +1646,33 @@ def _validate_metrics(metrics: Mapping[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError) as exc:
         raise RegistryError(f"metrics are not JSON serializable: {exc}") from exc
     return result
+
+
+def _loads_stored_json(value: Any, field: str) -> Any:
+    """Parse stored registry JSON, failing cleanly (contract §13).
+
+    Legacy/direct-DB rows can carry JSON nested far beyond what the
+    record path would ever write, or oversized payloads. Read paths
+    surface RegistryError — never RecursionError, never an unbounded
+    parse — and the historical row is preserved unmodified.
+    """
+    if isinstance(value, (bytes, bytearray)):
+        size = len(value)
+    elif isinstance(value, str):
+        size = len(value)
+    else:
+        raise RegistryError(f"stored {field} is not JSON text")
+    if size > _MAX_STORED_JSON_BYTES:
+        raise RegistryError(
+            f"stored {field} exceeds the {_MAX_STORED_JSON_BYTES}-byte "
+            "bound and cannot be read safely"
+        )
+    try:
+        return json.loads(value)
+    except (RecursionError, TypeError, ValueError) as exc:
+        raise RegistryError(
+            f"stored {field} is unreadable (deep or malformed JSON): {exc}"
+        ) from exc
 
 
 class ExperimentRegistry:
@@ -1979,8 +2091,10 @@ class ExperimentRegistry:
                 f"validation evidence run status is {row['status']!r}, not COMPLETED"
             )
         try:
-            evidence_dataset = json.loads(row["dataset_json"])
-        except (TypeError, ValueError):
+            evidence_dataset = _loads_stored_json(
+                row["dataset_json"], "dataset_json"
+            )
+        except RegistryError:
             evidence_dataset = None
         reason = _provenance_decision(evidence_dataset).reason
         if reason is not None:
@@ -2014,12 +2128,12 @@ class ExperimentRegistry:
             experiment_name=str(experiment["name"]) if experiment else "",
             created_at=row["created_at"],
             status=row["status"],
-            config=json.loads(row["config_json"]),
+            config=_loads_stored_json(row["config_json"], "config_json"),
             config_hash=row["config_hash"],
-            dataset=json.loads(row["dataset_json"]),
+            dataset=_loads_stored_json(row["dataset_json"], "dataset_json"),
             dataset_fingerprint=row["dataset_fingerprint"],
             code_version=row["code_version"],
-            metrics=json.loads(row["metrics_json"]),
+            metrics=_loads_stored_json(row["metrics_json"], "metrics_json"),
             metrics_hash=row["metrics_hash"],
             notes=row["notes"],
             seed=row["seed"],
@@ -2078,12 +2192,12 @@ class ExperimentRegistry:
             experiment_name=str(experiment["name"]) if experiment else "",
             created_at=row["created_at"],
             status=row["status"],
-            config=json.loads(row["config_json"]),
+            config=_loads_stored_json(row["config_json"], "config_json"),
             config_hash=row["config_hash"],
-            dataset=json.loads(row["dataset_json"]),
+            dataset=_loads_stored_json(row["dataset_json"], "dataset_json"),
             dataset_fingerprint=row["dataset_fingerprint"],
             code_version=row["code_version"],
-            metrics=json.loads(row["metrics_json"]),
+            metrics=_loads_stored_json(row["metrics_json"], "metrics_json"),
             metrics_hash=row["metrics_hash"],
             notes=row["notes"],
             seed=row["seed"],
@@ -2298,7 +2412,7 @@ class ExperimentRegistry:
             {
                 "event_id": row["event_id"],
                 "event": row["event"],
-                "payload": json.loads(row["payload_json"]),
+                "payload": _loads_stored_json(row["payload_json"], "payload_json"),
                 "created_at": row["created_at"],
             }
             for row in rows

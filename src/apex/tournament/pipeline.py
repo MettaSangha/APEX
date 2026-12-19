@@ -28,6 +28,8 @@ from ..registry import (
     ExperimentNotFound,
     ExperimentRegistry,
     RegistryError,
+    _MAX_STORED_JSON_BYTES,
+    _MAX_STRUCTURE_BYTES,
     _MAX_STRUCTURE_DEPTH,
     _MAX_STRUCTURE_NODES,
     _manifest_claims_paper_trading,
@@ -348,10 +350,17 @@ def _jsonable(
     verification treats that as a rejection reason, never a crash.
     """
     if _budget is None:
-        _budget = [_MAX_STRUCTURE_NODES]
+        _budget = [_MAX_STRUCTURE_NODES, _MAX_STRUCTURE_BYTES]
     _budget[0] -= 1
-    if _budget[0] < 0:
-        raise ValueError("structure expands beyond the node budget")
+    if isinstance(value, (str, bytes, bytearray)):
+        # Expanded string bytes count per occurrence (contract §13).
+        _budget[1] -= (
+            len(value)
+            if isinstance(value, (bytes, bytearray)) or value.isascii()
+            else len(value.encode("utf-8", "surrogatepass"))
+        )
+    if _budget[0] < 0 or _budget[1] < 0:
+        raise ValueError("structure expands beyond the node/byte budget")
     if _depth > _MAX_STRUCTURE_DEPTH:
         raise ValueError(
             f"structure nested too deeply (bound {_MAX_STRUCTURE_DEPTH})"
@@ -373,6 +382,9 @@ def _jsonable(
             for item in value
         ]
     if isinstance(value, np.ndarray):
+        # Charge expanded array size before tolist() allocates it.
+        if value.size > _budget[0] or value.nbytes > _budget[1]:
+            raise ValueError("structure expands beyond the node/byte budget")
         return _jsonable(value.tolist(), _ancestors, _depth + 1, _budget)
     if isinstance(value, (np.integer,)):
         return int(value)
@@ -1027,6 +1039,8 @@ def _verify_resume_bundle(
     if missing:
         return "COMPLETED manifest but evidence missing: " + ", ".join(missing)
     try:
+        if (output_root / "candidates.json").stat().st_size > _MAX_STORED_JSON_BYTES:
+            return "COMPLETED manifest but candidates.json exceeds byte bound"
         candidates_payload = json.loads(
             (output_root / "candidates.json").read_text(encoding="utf-8")
         )
@@ -1051,6 +1065,10 @@ def _verify_resume_bundle(
     if not candidates_match:
         return "manifest candidates contradict candidates.json"
     try:
+        if (
+            output_root / "evidence/coverage_rejections.json"
+        ).stat().st_size > _MAX_STORED_JSON_BYTES:
+            return "evidence/coverage_rejections.json exceeds byte bound"
         coverage = json.loads(
             (output_root / "evidence/coverage_rejections.json").read_text(
                 encoding="utf-8"
@@ -1068,6 +1086,8 @@ def _verify_resume_bundle(
         "evidence/events.jsonl",
     ):
         try:
+            if (output_root / name).stat().st_size > _MAX_STORED_JSON_BYTES:
+                return f"{name} exceeds byte bound"
             lines = [
                 line
                 for line in (output_root / name)
@@ -1117,8 +1137,10 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     resume_rejected_reason: str | None = None
     if manifest_path.exists():
         try:
+            if manifest_path.stat().st_size > _MAX_STORED_JSON_BYTES:
+                raise ValueError("manifest exceeds stored-JSON byte bound")
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             existing = None
             resume_rejected_reason = "existing manifest is unreadable"
         if existing is not None and not isinstance(existing, dict):

@@ -46,9 +46,14 @@ with dated labels.
   provenance is ineligible and cyclic recording raises
   RegistryError. All provenance/config/dataset/metrics/manifest
   walks are iterative or depth-bounded (nesting bound 100, expansion
-  budget 100,000 nodes) with DAG memoization: excessive depth or
-  expansion fails closed (ineligible / RegistryError / resume
-  refusal), never RecursionError or exponential scan time.
+  budget 100,000 nodes and 8,000,000 expanded UTF-8 string bytes
+  counted per occurrence, so aliased/shared strings expand rather
+  than hide) with DAG memoization and memoized string folding:
+  excessive depth or expansion fails closed (ineligible /
+  RegistryError / resume refusal), never RecursionError,
+  exponential, or aliasing-amplified scan/storage. Stored registry
+  JSON reads are bounded at 64,000,000 bytes; deep/oversized legacy
+  rows surface RegistryError.
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 
