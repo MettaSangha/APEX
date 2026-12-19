@@ -896,3 +896,275 @@ def test_rereview_resume_legitimate_candidate_not_a_paper_claim(tmp_path):
     )
     # Missing evidence files may refuse resume, but not as a paper claim.
     assert reason is None or "claims PAPER_TRADING" not in reason
+
+
+# --- APEX-002 re-review #3 correction (Findings 1S/2S/3S) ----------------
+# 1S: a recognized source_type must not short-circuit ambiguous,
+# conflicting, or duplicate-normalized-key source declarations.
+# 2S: homoglyph (confusable) synthetic markers fail closed.
+# 3S: resume claim keys/values normalize under the same contract.
+
+_REREVIEW3_INELIGIBLE_DATASETS = [
+    # Ambiguous source/origin alongside recognized source_type.
+    {"source_type": "local_file", "source": "mixed"},
+    {"source_type": "local_file", "source": "unknown"},
+    {"source_type": "local_file", "source": ""},
+    {"source_type": "local_file", "source": "none"},
+    {"source_type": "local_file", "source": "fixture.csv", "origin": "mixed"},
+    {"source_type": "local_file", "provenance": {"source": "unknown"}},
+    {"source_type": "local_file", "provenance": {"origin": "mixed"}},
+    {"source_type": "exchange", "source": "mixed"},
+    # Distinct source/origin declarations conflict.
+    {"source_type": "local_file", "source": "fixture.csv", "origin": "exchange-feed"},
+    {
+        "source_type": "local_file",
+        "source": "fixture.csv",
+        "provenance": {"source": "other.csv"},
+    },
+    {"source_type": "local_file", "sources": ["a.csv", "b.csv"]},
+    {"source_type": "local_file", "sources": ["mixed"]},
+    {
+        "source_type": "local_file",
+        "source": "fixture.csv",
+        "sources": ["other.csv"],
+    },
+    # Duplicate normalized keys, both insertion orders.
+    {"source_type": "local_file", "source": "mixed", "Source": "exchange"},
+    {"source_type": "local_file", "Source": "exchange", "source": "mixed"},
+    {"source_type": "local_file", "source": "fixture.csv", "SOURCE": "other.csv"},
+    {"source_type": "local_file", "SOURCE": "other.csv", "source": "fixture.csv"},
+    {"source_type": "local_file", "fingerprint": "a", "Fingerprint": "b"},
+    # Homoglyph synthetic markers (Cyrillic/Greek confusables).
+    {"source_type": "local_file", "source": "fixture.csv", "\u0455ynthetic": True},
+    {"source_type": "local_file", "source": "fixture.csv", "synth\u0435tic": True},
+    {
+        "source_type": "local_file",
+        "source": "fixture.csv",
+        "\u0455ynth\u0435ti\u0441": True,
+    },
+    {"source_type": "local_file", "source": "fixture.csv", "data_origin": "\u0455ynthetic"},
+    {"source_type": "local_file", "source": "\u0455ynthetic"},
+    {
+        "source_type": "local_file",
+        "source": "fixture.csv",
+        "synthetic": False,
+        "\u0455ynthetic": True,
+    },
+    {"source_type": "local_file", "source": "fixture.csv", "is\u0455ynthetic": True},
+    {"source_type": "local_file", "source": "fixture.csv", "\u0455yntheticFlag": "yes"},
+    {"source_type": "local_file", "source": "fixture.csv", "kind": "syntheti\u0441"},
+]
+
+
+@pytest.mark.parametrize("variant", _REREVIEW3_INELIGIBLE_DATASETS)
+def test_rereview3_ineligible_rejected_at_record(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr3-record")
+    with registry:
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment,
+                config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_variant_dataset(variant, "rr3-record-fp"),
+                status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW3_INELIGIBLE_DATASETS)
+def test_rereview3_ineligible_rejected_as_evidence(tmp_path, variant):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr3-evidence")
+        evidence = registry.record_run(
+            experiment,
+            config={"evidence": True},
+            metrics={"sharpe": 1.0},
+            dataset=_variant_dataset(variant, "rr3-evidence-fp"),
+            status="COMPLETED",
+            recorded_by="validation-harness",
+        )
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment,
+                config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_real_dataset(),
+                status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW3_INELIGIBLE_DATASETS)
+def test_rereview3_ineligible_rejected_at_promote_and_best_run(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr3-promote")
+    with registry:
+        run_id = registry.record_run(
+            experiment,
+            config={"x": 1},
+            metrics={"sharpe": 2.0, **_validation(evidence)},
+            dataset=_real_dataset(),
+            status="VALIDATED",
+            recorded_by="alice",
+        )
+        registry._conn.execute(
+            "UPDATE runs SET dataset_json = ? WHERE run_id = ?",
+            (json.dumps(_variant_dataset(variant, "rr3-promote-fp")), run_id),
+        )
+        registry._conn.commit()
+        with pytest.raises(InvalidPromotion):
+            registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is False
+        assert registry.best_run(experiment) is None
+
+
+@pytest.mark.parametrize("variant", _REREVIEW3_INELIGIBLE_DATASETS)
+def test_rereview3_ineligible_caps_lifecycle_order_independent(variant):
+    from apex.registry import _provenance_decision
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    dataset = _variant_dataset(variant, "rr3-lifecycle-fp")
+    # Decision is identical before and after a JSON round-trip with
+    # sorted keys (serialization must not flip the verdict).
+    round_tripped = json.loads(json.dumps(dataset, sort_keys=True))
+    assert _provenance_decision(dataset).eligible is False
+    assert _provenance_decision(round_tripped).eligible is False
+    decision = _lifecycle_decision(
+        validation_passed=True,
+        source_type="local_file",
+        synthetic=not _provenance_decision(dataset).eligible,
+        config={
+            "allow_paper_trading": True,
+            "approve_for_review": True,
+            "approved_by": "owner",
+            "approval_ref": "AUTH-TEST",
+        },
+    )
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
+def test_rereview3_mixed_source_panel_provenance_caps_lifecycle():
+    from apex.registry import _provenance_decision
+
+    # build_panel provenance for multi-source bars, relabeled local_file.
+    provenance = {
+        "source_type": "local_file",
+        "source": "mixed",
+        "fingerprint": "panel-fp",
+        "symbols": ["AAA/USD"],
+        "rows": 100,
+    }
+    assert _provenance_decision(provenance).eligible is False
+
+
+def test_rereview3_mixed_source_file_panel_is_ineligible(tmp_path):
+    from apex.registry import _provenance_decision
+
+    csv_path = tmp_path / "bars.csv"
+    rows = ["timestamp,symbol,open,high,low,close,volume,source"]
+    for i in range(4):
+        source = "exchange" if i % 2 == 0 else "synthetic"
+        rows.append(
+            f"2024-01-01T0{i}:00:00Z,AAA/USD,100,101,99,100.5,10,{source}"
+        )
+    csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    panel = load_panel({"data_path": str(csv_path)})
+    assert _provenance_decision(panel.provenance).eligible is False
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        # Duplicate normalized keys that agree are not a conflict.
+        {"source_type": "local_file", "source": "fixture.csv", "Source": "fixture.csv"},
+        {"source_type": "local_file", "source": "fixture.csv", "origin": "fixture.csv"},
+        {"source_type": "local_file", "sources": ["fixture.csv"]},
+        {
+            "source_type": "local_file",
+            "source": "fixture.csv",
+            "sources": ["fixture.csv"],
+        },
+        # Free-text homoglyph mention remains exempt (string allowlist).
+        {
+            "source_type": "local_file",
+            "source": "fixture.csv",
+            "notes": "compared to a \u0455ynthetic baseline",
+        },
+    ],
+)
+def test_rereview3_legitimate_provenance_still_promotes(tmp_path, dataset):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr3-legit")
+    with registry:
+        run_id = registry.record_run(
+            experiment,
+            config={"x": 1},
+            metrics={"sharpe": 1.5, **_validation(evidence)},
+            dataset=_variant_dataset(dataset, "rr3-legit-fp"),
+            status="VALIDATED",
+            recorded_by="alice",
+        )
+        assert registry.best_run(experiment).run_id == run_id
+        registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is True
+
+
+_REREVIEW3_RESUME_TAMPER_CANDIDATES = [
+    {"eligibleForPaperTrading": True},
+    {"eligible_for_paper_trading": "yes"},
+    {"canPaperTrade": True},
+    {"readyForPaperTrading": True},
+    {"promotion": {"to": "paper_trading"}},
+    {"promotion": {"target": "PAPER_TRADING"}},
+    {"promotion": "paper_trading"},
+    {"lifecycle": ["paper_trading"]},
+    {"lifecycle": {"paper_trading"}},
+    {"status": ["APPROVED_FOR_REVIEW", "paper-trading"]},
+    {"status": "p\u0430per_trading"},
+    {"lifecycle": "\u0440aper_trading"},
+    {"paper_trading_eligible": {True}},
+]
+
+
+@pytest.mark.parametrize("candidate", _REREVIEW3_RESUME_TAMPER_CANDIDATES)
+def test_rereview3_resume_rejects_paper_claim_variants(tmp_path, candidate):
+    from apex.tournament.pipeline import _verify_resume_bundle
+
+    config = _default_config(_config(tmp_path, "TEST-002-RESUME-RR3"))
+    existing = {
+        "status": "COMPLETED",
+        "cycle_id": "TEST-002-RESUME-RR3",
+        "config": config,
+        "candidates": [candidate],
+    }
+    reason = _verify_resume_bundle(tmp_path, existing, "TEST-002-RESUME-RR3", config)
+    assert reason is not None
+    assert "PAPER_TRADING" in reason
+
+
+def test_rereview3_resume_legitimate_candidate_not_a_paper_claim(tmp_path):
+    from apex.tournament.pipeline import _verify_resume_bundle
+
+    config = _default_config(_config(tmp_path, "TEST-002-RESUME-RR3-LEGIT"))
+    existing = {
+        "status": "COMPLETED",
+        "cycle_id": "TEST-002-RESUME-RR3-LEGIT",
+        "config": config,
+        "candidates": [
+            {
+                "lifecycle": "APPROVED_FOR_REVIEW",
+                "status": "COMPLETED",
+                "eligibleForPaperTrading": False,
+                "canPaperTrade": False,
+                "promotion_requirements": [
+                    "paper-trading status may only be assigned after "
+                    "registry promotion; the tournament itself never "
+                    "assigns PAPER_TRADING"
+                ],
+                "lifecycle_cap_reason": "PAPER_TRADING requires registry promotion",
+            }
+        ],
+    }
+    reason = _verify_resume_bundle(
+        tmp_path, existing, "TEST-002-RESUME-RR3-LEGIT", config
+    )
+    assert reason is None or "claims PAPER_TRADING" not in reason
