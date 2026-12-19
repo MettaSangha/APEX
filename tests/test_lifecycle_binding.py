@@ -671,3 +671,228 @@ def test_declared_real_provenance_still_promotes(tmp_path, dataset):
         assert registry.best_run(experiment).run_id == run_id
         registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
         assert registry.is_promoted(run_id) is True
+
+
+# --- APEX-002 re-review correction (Findings 1R/2R) ----------------------
+# Principled normalization: NFKC + accent folding + zero-width removal +
+# camelCase key splitting, applied to keys AND values; every string value
+# outside the free-text allowlist (notes/description) is scanned for a
+# synthetic indication; a synthetic-key value that is not an explicit
+# false form (including empty containers) fails closed.
+
+_REREVIEW_SYNTHETIC_DATASETS = [
+    # camelCase synthetic keys.
+    {"source_type": "local_file", "source": "fixture.csv", "isSynthetic": True},
+    {"source_type": "local_file", "source": "fixture.csv", "syntheticFlag": True},
+    {"source_type": "local_file", "source": "fixture.csv", "isSyntheticData": "yes"},
+    # Explicit provenance semantics under non-canonical keys.
+    {"source_type": "local_file", "source": "fixture.csv", "data_origin": "synthetic"},
+    {"source_type": "local_file", "source": "fixture.csv", "provenance_type": "synthetic"},
+    {"source_type": "local_file", "source": "fixture.csv", "origin_type": "synthetic"},
+    {"source_type": "local_file", "source": "fixture.csv", "kind": "synthetic"},
+    {"source_type": "local_file", "source": "fixture.csv", "generator": "synthetic"},
+    {"source_type": "local_file", "source": "fixture.csv", "data_kind": "synthetic_data"},
+    {"source_type": "local_file", "source": "fixture.csv", "dataOrigin": "synthetic"},
+    {"source_type": "local_file", "source": "fixture.csv", "provenanceType": "syntheticData"},
+    # Synthetic indication under an arbitrary key.
+    {"source_type": "local_file", "source": "fixture.csv", "venue": "synthetic"},
+    {"source_type": "local_file", "source": "fixture.csv", "feed_name": "synthetic-feed"},
+    {"source_type": "local_file", "source": "fixture.csv", "path": "/data/synthetic.csv"},
+    # Concatenated token, including structured source+fingerprint form.
+    {"source_type": "local_file", "source": "syntheticdata"},
+    {"source": "syntheticdata"},
+    # Empty-container / empty-string synthetic markers are malformed.
+    {"source_type": "local_file", "source": "fixture.csv", "synthetic": []},
+    {"source_type": "local_file", "source": "fixture.csv", "synthetic": {}},
+    {"source_type": "local_file", "source": "fixture.csv", "synthetic": ""},
+    {"source_type": "local_file", "source": "fixture.csv", "isSynthetic": []},
+    # Unicode forms: accents, fullwidth, zero-width inside the token.
+    {"source_type": "local_file", "source": "fixture.csv", "synthétic": True},
+    {"source_type": "local_file", "source": "fixture.csv", "ｓynthetic": True},
+    {"source_type": "local_file", "source": "synthétic"},
+    {"source_type": "local_file", "source": "synthetic\u200bdata"},
+    {"source_type": "local_file", "source": "fixture.csv", "data_origin": "synthétic"},
+    # Free-text exemption is for strings only; structured notes scan.
+    {"source_type": "local_file", "source": "fixture.csv", "notes": {"synthetic": True}},
+    # Substring decision: any "synthetic" substring outside free text
+    # fails closed, even inside an unrelated word or filename.
+    {"source_type": "local_file", "source": "photosynthetic.csv"},
+    {"source_type": "local_file", "source": "fixture.csv", "venue": "nonsynthetic"},
+]
+
+
+@pytest.mark.parametrize("variant", _REREVIEW_SYNTHETIC_DATASETS)
+def test_rereview_synthetic_marker_rejected_at_record(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr-record")
+    with registry:
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment,
+                config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_variant_dataset(variant, "rr-record-fp"),
+                status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW_SYNTHETIC_DATASETS)
+def test_rereview_synthetic_marker_rejected_as_evidence(tmp_path, variant):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr-evidence")
+        evidence = registry.record_run(
+            experiment,
+            config={"evidence": True},
+            metrics={"sharpe": 1.0},
+            dataset=_variant_dataset(variant, "rr-evidence-fp"),
+            status="COMPLETED",
+            recorded_by="validation-harness",
+        )
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment,
+                config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_real_dataset(),
+                status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW_SYNTHETIC_DATASETS)
+def test_rereview_synthetic_marker_rejected_at_promote_and_best_run(
+    tmp_path, variant
+):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr-promote")
+    with registry:
+        run_id = registry.record_run(
+            experiment,
+            config={"x": 1},
+            metrics={"sharpe": 2.0, **_validation(evidence)},
+            dataset=_real_dataset(),
+            status="VALIDATED",
+            recorded_by="alice",
+        )
+        registry._conn.execute(
+            "UPDATE runs SET dataset_json = ? WHERE run_id = ?",
+            (json.dumps(_variant_dataset(variant, "rr-promote-fp")), run_id),
+        )
+        registry._conn.commit()
+        with pytest.raises(InvalidPromotion):
+            registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is False
+        assert registry.best_run(experiment) is None
+
+
+@pytest.mark.parametrize("variant", _REREVIEW_SYNTHETIC_DATASETS)
+def test_rereview_synthetic_marker_caps_lifecycle(variant):
+    from apex.registry import _is_synthetic_dataset
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    assert _is_synthetic_dataset(_variant_dataset(variant, "rr-lifecycle-fp"))
+    decision = _lifecycle_decision(
+        validation_passed=True,
+        source_type="local_file",
+        synthetic=_is_synthetic_dataset(_variant_dataset(variant, "rr-lc-fp")),
+        config={
+            "allow_paper_trading": True,
+            "approve_for_review": True,
+            "approved_by": "owner",
+            "approval_ref": "AUTH-TEST",
+        },
+    )
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        # Free-text allowlist: notes/description strings may mention it.
+        {
+            "source_type": "local_file",
+            "source": "fixture.csv",
+            "notes": "compared against a synthetic baseline",
+            "description": "not synthetic data; real fixture",
+        },
+        # Explicit false forms under camelCase keys remain legitimate.
+        {"source_type": "local_file", "source": "fixture.csv", "isSynthetic": False},
+        {"source_type": "local_file", "source": "fixture.csv", "syntheticFlag": "false"},
+        # Declared real provenance under the newly scanned keys.
+        {"source_type": "local_file", "source": "fixture.csv", "data_origin": "exchange"},
+        {"source_type": "exchange", "source": "binanceus.public", "kind": "market_data"},
+        {"source": "binanceus.public", "generator": "exchange-feed"},
+    ],
+)
+def test_rereview_legitimate_provenance_still_promotes(tmp_path, dataset):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr-legit")
+    with registry:
+        run_id = registry.record_run(
+            experiment,
+            config={"x": 1},
+            metrics={"sharpe": 1.5, **_validation(evidence)},
+            dataset=_variant_dataset(dataset, "rr-legit-fp"),
+            status="VALIDATED",
+            recorded_by="alice",
+        )
+        assert registry.best_run(experiment).run_id == run_id
+        registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is True
+
+
+_REREVIEW_RESUME_TAMPER_CANDIDATES = [
+    {"lifecycle": "paper-trading"},
+    {"lifecycle": "paper trading"},
+    {"lifecycle": "PAPER_TRADING\u200b"},
+    {"lifecycle": "ＰＡＰＥＲ＿ＴＲＡＤＩＮＧ"},
+    {"lifecycle": "paperTrading"},
+    {"life_cycle": "PAPER_TRADING"},
+    {"lifeCycle": "paper-trading"},
+    {"paperTradingEligible": True},
+    {"paper-trading-eligible": "yes"},
+    {"status": "PAPER_TRADING"},
+    {"status": "paper trading"},
+    {"paperTrading": True},
+    {"promotion": {"status": "paper-trading"}},
+]
+
+
+@pytest.mark.parametrize("candidate", _REREVIEW_RESUME_TAMPER_CANDIDATES)
+def test_rereview_resume_rejects_normalized_paper_claims(tmp_path, candidate):
+    from apex.tournament.pipeline import _verify_resume_bundle
+
+    config = _default_config(_config(tmp_path, "TEST-002-RESUME-RR"))
+    existing = {
+        "status": "COMPLETED",
+        "cycle_id": "TEST-002-RESUME-RR",
+        "config": config,
+        "candidates": [candidate],
+    }
+    reason = _verify_resume_bundle(tmp_path, existing, "TEST-002-RESUME-RR", config)
+    assert reason is not None
+    assert "PAPER_TRADING" in reason
+
+
+def test_rereview_resume_legitimate_candidate_not_a_paper_claim(tmp_path):
+    from apex.tournament.pipeline import _verify_resume_bundle
+
+    config = _default_config(_config(tmp_path, "TEST-002-RESUME-LEGIT"))
+    existing = {
+        "status": "COMPLETED",
+        "cycle_id": "TEST-002-RESUME-LEGIT",
+        "config": config,
+        "candidates": [
+            {
+                "lifecycle": "APPROVED_FOR_REVIEW",
+                "status": "COMPLETED",
+                "paperTradingEligible": False,
+                "paper_trading_eligible": False,
+                "lifecycle_cap_reason": "PAPER_TRADING requires registry promotion",
+            }
+        ],
+    }
+    reason = _verify_resume_bundle(
+        tmp_path, existing, "TEST-002-RESUME-LEGIT", config
+    )
+    # Missing evidence files may refuse resume, but not as a paper claim.
+    assert reason is None or "claims PAPER_TRADING" not in reason
