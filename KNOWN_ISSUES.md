@@ -54,6 +54,18 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   authentication; evidence internal consistency is not authenticity;
   DSR/PBO are screening statistics; survivorship recorded, not solved.
 
+- **Lifecycle binding (fixed, APEX-002, pending review).** Synthetic
+  tournament evidence plus `allow_paper_trading` could previously produce
+  `PAPER_TRADING` with no registry promotion, and gate thresholds could be
+  weakened by caller config. The tournament now caps below paper status,
+  synthetic/unknown-source evidence is ineligible for review approval and
+  paper trading, thresholds have immutable policy floors at the existing
+  defaults, tournament config fails closed, and the registry rejects
+  promotion-eligible status/evidence on synthetic data. Historical rows
+  are preserved and fail closed at promotion; resume refuses manifests
+  claiming `PAPER_TRADING`. Residuals: identities remain attested, not
+  authenticated; evidence semantic relevance remains human attestation.
+
 ## Leads and open risks
 
 1. **`assess_quality` window-blindness (Lead, medium).** The audit reports that

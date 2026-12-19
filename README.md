@@ -142,7 +142,13 @@ promotion-eligible (VALIDATED-family) run must carry evidence-linked
 validation: a named validator, a timestamp, and an `evidence_ref` resolving to
 an existing COMPLETED run in the same experiment, plus a named recorder.
 Promotion re-verifies the evidence against current registry state and requires
-approver, recorder, and validator to be distinct. These identities are
+approver, recorder, and validator to be distinct. A tournament cycle never
+assigns `PAPER_TRADING` itself: it caps candidates at
+`APPROVED_FOR_REVIEW` (non-synthetic source plus named review approval) or
+`CONDITIONALLY_ACCEPTED`, and synthetic evidence is categorically ineligible
+for both paper trading and review approval. Promotion thresholds have
+immutable policy floors — configuration may tighten them, never weaken them.
+These identities are
 attested strings, **not authenticated humans** — separation of duties is
 enforced over names, and attestation is not authentication. Direct database
 access is outside the registry boundary.

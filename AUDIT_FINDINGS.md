@@ -73,6 +73,29 @@ GET creates registry state), **A11** (API `--host` unrestricted, no
 auth/origin checks). APEX remains paper-only, not profitability-validated,
 and not live-trading-ready.
 
+## Wave 1 — APEX-002 lifecycle binding (2026-12-19, pending review)
+
+Finding (2026-12-19 §11 audit, Critical): synthetic tournament evidence
+plus the `allow_paper_trading` config boolean produced `PAPER_TRADING`
+lifecycle with no source-type check and no registry promotion (A6 gate
+disconnected from tournament lifecycle); gate thresholds were unvalidated
+caller-controlled config values; tournament config accepted unknown keys
+and truthy non-boolean flags.
+
+Fix: tournament lifecycle capped at `APPROVED_FOR_REVIEW` /
+`CONDITIONALLY_ACCEPTED` with `source_type`, `paper_trading_eligible`,
+`promotion_requirements`, and `lifecycle_cap_reason` recorded per
+candidate; synthetic/unknown-source evidence ineligible for review
+approval and paper trading under any configuration; immutable policy
+floors at existing threshold defaults (tighten-only); strict tournament
+config validation; registry rejects promotion-eligible status and
+validation evidence on synthetic data and refuses promotion of legacy
+synthetic rows without modifying them; resume refuses manifests claiming
+`PAPER_TRADING`. Reproduction tests: `tests/test_lifecycle_binding.py`.
+Residuals: attestation is not authentication; a local-file panel's
+provenance is still caller-attested; evidence semantic relevance remains
+human attestation (APEX-011 scope).
+
 ## Original register (statuses updated in place)
 
 | ID | Finding | Severity | Status | Next |

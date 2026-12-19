@@ -72,6 +72,26 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"), None)
 
 
+def _is_synthetic_dataset(dataset: Any) -> bool:
+    """True when dataset provenance explicitly marks synthetic data.
+
+    APEX-002: synthetic evidence is categorically ineligible for
+    promotion-eligible status and promotion. Only explicit synthetic
+    markers count; unknown provenance keeps its existing A6 treatment
+    (evidence linkage + separation of duties), so historical records
+    are preserved and fail closed only where synthetic is proven.
+    """
+    if not isinstance(dataset, Mapping):
+        return False
+    source_type = dataset.get("source_type")
+    if isinstance(source_type, str) and source_type.strip().lower() == "synthetic":
+        return True
+    if dataset.get("synthetic") is True:
+        return True
+    source = dataset.get("source")
+    return isinstance(source, str) and source.strip().lower().startswith("synthetic:")
+
+
 def _identity_key(value: str) -> str:
     """Normalize an attested identity for separation-of-duties comparison.
 
@@ -477,6 +497,14 @@ class ExperimentRegistry:
                 recorded_by=recorded_by,
             )
         dataset_dict, dataset_fingerprint = _normalize_dataset(dataset)
+        if status in PROMOTION_ELIGIBLE_STATUSES and _is_synthetic_dataset(
+            dataset_dict
+        ):
+            raise RegistryError(
+                f"status {status} cannot be recorded on synthetic data: "
+                "synthetic evidence is categorically ineligible for "
+                "promotion (APEX-002)"
+            )
         code_version = str(code_version or detect_code_version())
 
         config_hash = _sha256(_canonical(config_dict))
@@ -656,7 +684,8 @@ class ExperimentRegistry:
         if own_run_id is not None and evidence_ref == str(own_run_id).strip():
             raise RegistryError("validation evidence cannot reference the run itself")
         row = self._conn.execute(
-            "SELECT experiment_id, status, metrics_hash FROM runs WHERE run_id = ?",
+            "SELECT experiment_id, status, metrics_hash, dataset_json "
+            "FROM runs WHERE run_id = ?",
             (evidence_ref,),
         ).fetchone()
         if row is None:
@@ -671,6 +700,15 @@ class ExperimentRegistry:
         if str(row["status"]) != "COMPLETED":
             raise RegistryError(
                 f"validation evidence run status is {row['status']!r}, not COMPLETED"
+            )
+        try:
+            evidence_dataset = json.loads(row["dataset_json"])
+        except (TypeError, ValueError):
+            evidence_dataset = None
+        if _is_synthetic_dataset(evidence_dataset):
+            raise RegistryError(
+                "validation evidence run is synthetic: synthetic evidence "
+                "cannot validate a promotion-eligible run (APEX-002)"
             )
         pinned = validation.get("evidence_metrics_hash")
         if pinned is not None and str(pinned) != str(row["metrics_hash"]):
@@ -821,6 +859,8 @@ class ExperimentRegistry:
                 continue
             if not run.recorded_by or not run.recorded_by.strip():
                 continue
+            if _is_synthetic_dataset(run.dataset):
+                continue
             try:
                 self._validate_validation_evidence(
                     run.metrics,
@@ -866,6 +906,12 @@ class ExperimentRegistry:
         if not isinstance(approval_ref, str) or not approval_ref.strip():
             raise InvalidPromotion("approval_ref is required")
         run = self.get_run(run_id)
+        if _is_synthetic_dataset(run.dataset):
+            raise InvalidPromotion(
+                "run dataset is synthetic: synthetic evidence is "
+                "categorically ineligible for promotion (APEX-002); "
+                "the historical record is preserved unmodified"
+            )
         if run.status not in PROMOTION_ELIGIBLE_STATUSES:
             raise InvalidPromotion(
                 f"run status {run.status!r} is not promotion-eligible; record the run "

@@ -73,17 +73,249 @@ def _default_config(config: Mapping[str, Any] | None) -> dict[str, Any]:
         "approved_by": "",
         "approval_ref": "",
         "data_path": None,
+        "resume": False,
+        "force": False,
     }
-    merged = {**base, **dict(config or {})}
-    merged["symbols"] = list(merged.get("symbols") or base["symbols"])
-    merged["folds"] = int(merged["folds"])
-    merged["min_test_bars"] = int(merged["min_test_bars"])
-    merged["embargo"] = int(merged["embargo"])
-    merged["bootstrap_n"] = int(merged["bootstrap_n"])
-    merged["bootstrap_block"] = int(merged["bootstrap_block"])
-    merged["seed"] = int(merged["seed"])
-    merged["cycle"] = int(merged["cycle"])
+    if config is not None and not isinstance(config, Mapping):
+        raise ValueError("tournament config must be a mapping")
+    overrides = dict(config or {})
+    unknown = sorted(set(overrides) - set(base))
+    if unknown:
+        raise ValueError(
+            "unknown tournament config keys (fail closed): " + ", ".join(unknown)
+        )
+    merged = {**base, **overrides}
+    _validate_tournament_config(merged)
     return merged
+
+
+#: Immutable minimum policy floors for promotion gates (APEX-002). The
+#: defaults above ARE the floors: a caller may tighten a threshold but
+#: never weaken it below the default. Changing a floor is a governance
+#: decision, not a config option. Direction: "min" thresholds must be
+#: >= floor, "max" thresholds must be <= floor, and the negative risk
+#: limits (drawdown/CVaR/worst-bar) tighten toward zero, so they must
+#: be >= floor.
+_POLICY_FLOORS: dict[str, tuple[str, float]] = {
+    "min_validation_dsr": ("min", 0.95),
+    "max_pbo": ("max", 0.50),
+    "max_drawdown": ("min", -0.20),
+    "max_cvar_95": ("min", -0.05),
+    "min_worst_bar": ("min", -0.25),
+    "min_stress_sharpe": ("min", 0.0),
+    "min_fold_sharpe": ("min", -0.50),
+    "max_parameter_sensitivity": ("max", 0.75),
+    "cost_stress_multiplier": ("min", 2.0),
+}
+
+#: Absolute valid ranges for gate thresholds, independent of the floors.
+_THRESHOLD_RANGES: dict[str, tuple[float, float]] = {
+    "min_validation_dsr": (0.0, 1.0),
+    "max_pbo": (0.0, 1.0),
+    "max_drawdown": (-1.0, 0.0),
+    "max_cvar_95": (-1.0, 0.0),
+    "min_worst_bar": (-1.0, 0.0),
+    "max_parameter_sensitivity": (0.0, math.inf),
+    "cost_stress_multiplier": (0.0, math.inf),
+}
+
+
+def _validate_tournament_config(config: dict[str, Any]) -> None:
+    """Fail closed on any malformed or governance-weakening config.
+
+    APEX-002: tournament config was an untyped dict — unknown keys were
+    kept, values were int()-coerced, truthy strings enabled governance
+    flags, and every promotion threshold could be weakened by the same
+    caller running the cycle. All of that now raises ValueError before
+    any data is touched.
+    """
+
+    def fail(field: str, problem: str) -> None:
+        raise ValueError(f"tournament config {field!r}: {problem}")
+
+    for field in ("allow_paper_trading", "approve_for_review", "resume", "force"):
+        if type(config[field]) is not bool:
+            fail(field, f"must be a boolean, got {config[field]!r}")
+
+    int_ranges = {
+        "cycle": (1, None),
+        "bars": (1, None),
+        "seed": (0, None),
+        "folds": (2, None),
+        "min_test_bars": (1, None),
+        "embargo": (0, None),
+        "bootstrap_n": (1, None),
+        "bootstrap_block": (1, None),
+        # Policy floor: fewer than the default 3 folds weakens the
+        # multiple-testing / PBO evidence base.
+        "min_folds": (3, None),
+    }
+    for field, (low, high) in int_ranges.items():
+        value = config[field]
+        if type(value) is not int:
+            fail(field, f"must be an integer, got {value!r}")
+        if value < low or (high is not None and value > high):
+            fail(field, f"must be >= {low}, got {value!r}")
+
+    for field, (direction, floor) in _POLICY_FLOORS.items():
+        value = config[field]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            fail(field, f"must be a number, got {value!r}")
+        value = float(value)
+        if not math.isfinite(value):
+            fail(field, "must be finite")
+        low, high = _THRESHOLD_RANGES.get(field, (-math.inf, math.inf))
+        if not low <= value <= high:
+            fail(field, f"must be within [{low}, {high}], got {value!r}")
+        if direction == "min" and value < floor:
+            fail(
+                field,
+                f"{value!r} weakens the policy floor {floor!r}; "
+                "thresholds may be tightened, never weakened",
+            )
+        if direction == "max" and value > floor:
+            fail(
+                field,
+                f"{value!r} weakens the policy floor {floor!r}; "
+                "thresholds may be tightened, never weakened",
+            )
+        config[field] = value
+
+    for field in ("experiment_name", "registry_path", "output_dir", "timeframe"):
+        value = config[field]
+        if isinstance(value, Path):
+            value = str(value)
+            config[field] = value
+        if not isinstance(value, str) or not value.strip():
+            fail(field, f"must be a non-empty string, got {value!r}")
+
+    cycle_id = config["cycle_id"]
+    if cycle_id is not None and (
+        not isinstance(cycle_id, str) or not cycle_id.strip()
+    ):
+        fail("cycle_id", f"must be None or a non-empty string, got {cycle_id!r}")
+
+    for field in ("approved_by", "approval_ref"):
+        if not isinstance(config[field], str):
+            fail(field, f"must be a string, got {config[field]!r}")
+    if config["approve_for_review"] and not (
+        config["approved_by"].strip() and config["approval_ref"].strip()
+    ):
+        fail(
+            "approve_for_review",
+            "requires non-empty approved_by and approval_ref",
+        )
+
+    data_path = config["data_path"]
+    if isinstance(data_path, Path):
+        data_path = str(data_path)
+        config["data_path"] = data_path
+    if data_path is not None and (
+        not isinstance(data_path, str) or not data_path.strip()
+    ):
+        fail("data_path", f"must be None or a non-empty string, got {data_path!r}")
+
+    symbols = config["symbols"]
+    if isinstance(symbols, (str, bytes)) or not isinstance(symbols, (list, tuple)):
+        fail("symbols", f"must be a list of symbols, got {symbols!r}")
+    symbols = list(symbols)
+    if not symbols or any(
+        not isinstance(symbol, str) or not symbol.strip() for symbol in symbols
+    ):
+        fail("symbols", "must contain only non-empty symbol strings")
+    if len(set(symbols)) != len(symbols):
+        fail("symbols", "must not contain duplicates")
+    config["symbols"] = symbols
+
+    fold_bounds = config["fold_bounds"]
+    if fold_bounds is not None:
+        if isinstance(fold_bounds, (str, bytes)) or not isinstance(
+            fold_bounds, (list, tuple)
+        ):
+            fail("fold_bounds", "must be None or a list of fold bounds")
+        if len(fold_bounds) != config["folds"]:
+            fail("fold_bounds", "length must equal folds")
+        for bounds in fold_bounds:
+            if isinstance(bounds, Mapping):
+                values = list(bounds.values())
+                if not {"test_start", "test_end"} <= set(bounds):
+                    fail("fold_bounds", "mapping bounds require test_start/test_end")
+            elif isinstance(bounds, (list, tuple)) and len(bounds) in (2, 4):
+                values = list(bounds)
+            else:
+                fail("fold_bounds", "each bound must have 2 or 4 values")
+            if any(type(value) is not int for value in values):
+                fail("fold_bounds", "bound values must be integers")
+
+
+#: Source types whose evidence may be considered for review approval.
+#: Anything else — synthetic, missing, or unrecognized — fails closed
+#: (APEX-002). load_panel currently produces "synthetic" or "local_file".
+_REVIEW_ELIGIBLE_SOURCE_TYPES = frozenset({"local_file"})
+
+_PROMOTION_REQUIREMENTS = (
+    "independent validation recorded as a VALIDATED registry run with "
+    "linked non-synthetic evidence (validator distinct from recorder)",
+    "registry promotion via ExperimentRegistry.promote by an approver "
+    "distinct from recorder and validator",
+    "paper-trading status may only be assigned after that registry "
+    "promotion; the tournament itself never assigns PAPER_TRADING",
+)
+
+
+def _lifecycle_decision(
+    *,
+    validation_passed: bool,
+    source_type: Any,
+    config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Decide a candidate lifecycle, capped below PAPER_TRADING.
+
+    APEX-002: previously ``allow_paper_trading`` plus passing gates set
+    PAPER_TRADING directly — on synthetic data, with no registry
+    promotion. The tournament now caps at APPROVED_FOR_REVIEW (non-
+    synthetic source, explicit review approval with named approver) or
+    CONDITIONALLY_ACCEPTED. Synthetic or unknown-source evidence is
+    categorically ineligible for both paper trading and review
+    approval, under any configuration.
+    """
+    normalized = (
+        source_type.strip().lower() if isinstance(source_type, str) else None
+    )
+    decision: dict[str, Any] = {
+        "source_type": normalized,
+        "paper_trading_eligible": False,
+        "promotion_requirements": list(_PROMOTION_REQUIREMENTS),
+        "lifecycle_cap_reason": None,
+    }
+    if not validation_passed:
+        decision["lifecycle"] = "REJECTED"
+        return decision
+    if normalized not in _REVIEW_ELIGIBLE_SOURCE_TYPES:
+        decision["lifecycle"] = "CONDITIONALLY_ACCEPTED"
+        decision["lifecycle_cap_reason"] = (
+            f"source_type {normalized!r} is not eligible for review "
+            "approval or paper trading; synthetic/unknown-source "
+            "evidence can never produce PAPER_TRADING"
+        )
+        return decision
+    if (
+        config.get("approve_for_review") is True
+        and str(config.get("approved_by") or "").strip()
+        and str(config.get("approval_ref") or "").strip()
+    ):
+        decision["lifecycle"] = "APPROVED_FOR_REVIEW"
+        decision["lifecycle_cap_reason"] = (
+            "capped at APPROVED_FOR_REVIEW: PAPER_TRADING requires "
+            "registry-backed promotion after independent validation"
+        )
+        return decision
+    decision["lifecycle"] = "CONDITIONALLY_ACCEPTED"
+    decision["lifecycle_cap_reason"] = (
+        "capped at CONDITIONALLY_ACCEPTED: PAPER_TRADING requires "
+        "registry-backed promotion after independent validation"
+    )
+    return decision
 
 
 def _jsonable(value: Any) -> Any:
@@ -712,6 +944,20 @@ def _verify_resume_bundle(
             "existing manifest config differs from requested config on: "
             + ", ".join(mismatched)
         )
+    # APEX-002: a tournament cycle can never legitimately record
+    # PAPER_TRADING (that status requires registry promotion outside
+    # the cycle). A manifest claiming it — legacy, forged, or from a
+    # pre-fix run — is not replayed as truth; it is a fresh attempt.
+    recorded_candidates = existing.get("candidates")
+    if isinstance(recorded_candidates, list) and any(
+        isinstance(candidate, Mapping)
+        and candidate.get("lifecycle") == "PAPER_TRADING"
+        for candidate in recorded_candidates
+    ):
+        return (
+            "existing manifest claims PAPER_TRADING lifecycle, which a "
+            "tournament cycle cannot grant (APEX-002)"
+        )
     required = (
         "candidates.json",
         "evidence/fold_results.jsonl",
@@ -873,6 +1119,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             )
 
         panel = load_panel(config)
+        source_type = panel.provenance.get("source_type")
         quality = panel.quality()
         folds = make_folds(
             len(panel),
@@ -1094,6 +1341,14 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "statistical": {"pass": False, "reason": reason},
                 "parameter_sensitivity": {"evaluated": False, "reason": reason},
                 "lifecycle": "REJECTED",
+                "source_type": (
+                    source_type.strip().lower()
+                    if isinstance(source_type, str)
+                    else None
+                ),
+                "paper_trading_eligible": False,
+                "promotion_requirements": list(_PROMOTION_REQUIREMENTS),
+                "lifecycle_cap_reason": "coverage-rejected; never promotable",
                 "rejection_stage": "coverage",
                 "rejection_reason": f"Coverage rejected: {reason}",
                 "rank": None,
@@ -1312,6 +1567,14 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "statistical": statistical,
                 "parameter_sensitivity": sensitivity,
                 "lifecycle": "IN_VALIDATION",
+                "source_type": (
+                    source_type.strip().lower()
+                    if isinstance(source_type, str)
+                    else None
+                ),
+                "paper_trading_eligible": False,
+                "promotion_requirements": list(_PROMOTION_REQUIREMENTS),
+                "lifecycle_cap_reason": None,
                 "rejection_stage": None,
                 "rejection_reason": None,
                 "limitations": [
@@ -1504,14 +1767,25 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 candidate["rejection_reason"] = (
                     "Independent validation failed: " + "; ".join(reasons)
                 )
-            elif config["allow_paper_trading"]:
-                candidate["lifecycle"] = "PAPER_TRADING"
-                candidate["rejection_reason"] = None
-            elif config["approve_for_review"] and config.get("approved_by") and config.get("approval_ref"):
-                candidate["lifecycle"] = "APPROVED_FOR_REVIEW"
-                candidate["rejection_reason"] = None
             else:
-                candidate["lifecycle"] = "CONDITIONALLY_ACCEPTED"
+                # APEX-002: the tournament never assigns PAPER_TRADING.
+                # allow_paper_trading is recorded in config but is inert
+                # as a lifecycle grant; paper status requires registry
+                # promotion after independent validation.
+                decision = _lifecycle_decision(
+                    validation_passed=True,
+                    source_type=source_type,
+                    config=config,
+                )
+                candidate["lifecycle"] = decision["lifecycle"]
+                candidate["source_type"] = decision["source_type"]
+                candidate["paper_trading_eligible"] = False
+                candidate["promotion_requirements"] = decision[
+                    "promotion_requirements"
+                ]
+                candidate["lifecycle_cap_reason"] = decision[
+                    "lifecycle_cap_reason"
+                ]
                 candidate["rejection_reason"] = None
 
         # T6 evidence tables: selected row per hypothesis x fold, and every
@@ -1624,6 +1898,14 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "statistical": candidate["statistical"],
                     "parameter_sensitivity": candidate["parameter_sensitivity"],
                     "lifecycle": candidate["lifecycle"],
+                    "source_type": candidate.get("source_type"),
+                    "paper_trading_eligible": False,
+                    "promotion_requirements": candidate.get(
+                        "promotion_requirements"
+                    ),
+                    "lifecycle_cap_reason": candidate.get(
+                        "lifecycle_cap_reason"
+                    ),
                     "rejection_reason": candidate["rejection_reason"],
                     "fold_sharpes": candidate["fold_sharpes"],
                     "selected_variants": candidate["selected_variants"],

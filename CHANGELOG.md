@@ -4,6 +4,22 @@ All notable changes to APEX are recorded here. Dates are commit dates;
 historical verification results are preserved in `VERIFICATION_REPORT.md`
 with dated labels.
 
+## Unreleased — Wave 1 APEX-002 lifecycle binding (local, pending review)
+
+- **APEX-002**: tournament lifecycle is capped below `PAPER_TRADING`.
+  Synthetic or unknown-source evidence is categorically ineligible for
+  paper trading and review approval under any configuration;
+  `allow_paper_trading` no longer grants lifecycle status. Paper status
+  requires independent validation recorded as a VALIDATED registry run
+  with linked non-synthetic evidence, then registry promotion with
+  separation of duties. Promotion thresholds have immutable policy
+  floors (the existing defaults): callers may tighten, never weaken.
+  Tournament config validation fails closed on unknown keys, non-boolean
+  flags, and malformed values. Registry rejects promotion-eligible
+  status and validation evidence on synthetic data; historical rows are
+  preserved and fail closed at promotion. Resume refuses manifests
+  claiming `PAPER_TRADING`.
+
 ## Unreleased — Wave 0 hardening (local, pending publication)
 
 Research-integrity hardening, each item independently adversarially
