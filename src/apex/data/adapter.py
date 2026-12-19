@@ -546,10 +546,30 @@ class PublicMarketDataClient:
         Optional explicit trusted PYTHONPATH entries for custom/extension
         child commands. Defaults to the directory containing the imported
         apex package. Inherited PYTHONPATH is never copied.
+    exchange:
+        Deprecated compatibility sink; must be None. Supplying an exchange
+        would reintroduce the in-process object this design isolates and is
+        rejected with SafetyViolation.
+    options:
+        Deprecated compatibility sink; must be None. ccxt options are not
+        forwarded to the isolated gateway child; use a trusted
+        ``gateway_command``/extension instead.
+
+    Migration
+    ---------
+    The former in-process ``exchange`` and ``options`` constructor parameters
+    are intentionally unsupported. Keyword or positional calls that supply
+    either fail closed with ``SafetyViolation``: an in-process exchange would
+    reintroduce the object this design isolates, and ccxt options cannot be
+    forwarded to the gateway child without a trusted gateway-options API.
+    Use ``gateway_command=...`` for a trusted test/extension child. Positional
+    callers of the old ``exchange`` argument must migrate to the keyword
+    ``gateway_command`` parameter.
     """
 
     def __init__(
         self,
+        exchange: Any | None = None,
         *,
         gateway_command: Sequence[str] | None = None,
         enable_rate_limit: bool = True,
@@ -565,7 +585,20 @@ class PublicMarketDataClient:
         spawn_rate_limit: int = 20,
         spawn_rate_window: float = 60.0,
         trusted_pythonpath: Sequence[str] | None = None,
+        options: dict[str, Any] | None = None,
     ) -> None:
+        if exchange is not None:
+            raise SafetyViolation(
+                "PublicMarketDataClient no longer accepts an in-process exchange. "
+                "Use gateway_command=... for a trusted child; supplying exchange "
+                "would reintroduce the object this design isolates."
+            )
+        if options is not None:
+            raise SafetyViolation(
+                "PublicMarketDataClient no longer forwards ccxt options to the "
+                "gateway. Use a trusted gateway_command/extension; options are "
+                "not forwarded to the isolated child."
+            )
         if max_attempts < 1:
             raise ValueError("max_attempts must be >= 1")
         if base_delay < 0:

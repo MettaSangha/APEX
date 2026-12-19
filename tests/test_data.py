@@ -214,6 +214,21 @@ def test_client_blocks_exchange_and_private_methods(make_client) -> None:
         client._exchange.fetch_balance()
 
 
+def test_public_client_rejects_removed_exchange_argument() -> None:
+    with pytest.raises(SafetyViolation, match="exchange"):
+        PublicMarketDataClient(exchange=object())
+
+
+def test_public_client_rejects_removed_options_argument() -> None:
+    with pytest.raises(SafetyViolation, match="options"):
+        PublicMarketDataClient(options={})
+
+
+def test_public_client_rejects_positional_exchange_argument() -> None:
+    with pytest.raises(SafetyViolation, match="exchange"):
+        PublicMarketDataClient(object())
+
+
 def test_parent_holds_gateway_connection_not_exchange(make_client) -> None:
     client, _ = make_client(
         {
