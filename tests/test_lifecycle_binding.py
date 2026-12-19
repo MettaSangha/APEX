@@ -1445,3 +1445,218 @@ def test_rereview4_resume_legitimate_candidate_not_a_paper_claim(tmp_path):
         tmp_path, existing, "TEST-002-RESUME-RR4-LEGIT", config
     )
     assert reason is None or "claims PAPER_TRADING" not in reason
+
+
+# --- APEX-002 re-review #5 correction (Findings 1U/2U/3U) ----------------
+# 1U: container (provenance/dataset) list items were unscanned bare
+# scalars. 2U: declaration-extra values were not agreement-checked
+# across nesting levels. 3U: synthetic synonyms in declaration fields
+# (simulated/fake/artificial/...) qualified as real evidence.
+
+_REREVIEW5_DECLARATION_KEYS = [
+    "data_origin", "dataset_source", "source_name", "origin_source",
+    "provider", "feed", "vendor", "channel", "generator", "venue",
+]
+
+_REREVIEW5_INELIGIBLE_DATASETS = (
+    # 1U: bare scalar items in provenance/dataset containers, any form.
+    [
+        {"source_type": "local_file", "source": "fixture.csv", key: value}
+        for key in ("provenance", "dataset")
+        for value in (
+            ["mixed"], ["unknown"], [123], [None], [True], [1.5],
+            [["mixed"]], [{"provider": "binance"}, "mixed"],
+            [{"source_type": "local_file"}, 123], ("mixed",),
+            [{"provenance": ["mixed"]}], [{"dataset": [None]}],
+        )
+    ]
+    # 1U generalized: bare scalars under free-text containers too.
+    + [
+        {"source_type": "local_file", "source": "fixture.csv", key: value}
+        for key in ("notes", "description")
+        for value in ([123], [None], [["mixed"]], [True])
+    ]
+    # 2U: declaration-extra conflicts across nesting, both orders.
+    + [
+        dataset
+        for key in _REREVIEW5_DECLARATION_KEYS
+        for dataset in (
+            {"source_type": "local_file", "source": "fixture.csv",
+             key: "binance", "provenance": {key: "coinbase"}},
+            {"source_type": "local_file", "source": "fixture.csv",
+             "provenance": {key: "coinbase"}, key: "binance"},
+            {"source_type": "local_file", "source": "fixture.csv",
+             key: "binance", "dataset": [{key: "coinbase"}]},
+            {"source_type": "local_file", "source": "fixture.csv",
+             key: "binance", "sources": [{key: "coinbase"}]},
+        )
+    ]
+    # 2U generalized: other allowlisted scalar declarations conflict
+    # across levels too (type keys, fingerprint, timeframe, rows).
+    + [
+        {"source_type": "local_file", "source": "fixture.csv",
+         "kind": "market_data", "provenance": {"kind": "local_file"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"fingerprint": "different-fp"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"timeframe": "4h"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"rows": 200}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"path": "other.csv"}, "path": "fixture.csv"},
+    ]
+    # 3U: synthetic synonyms in declaration fields.
+    + [
+        {"source_type": "local_file", "source": "fixture.csv", key: value}
+        for key in _REREVIEW5_DECLARATION_KEYS
+        for value in (
+            "simulated", "fake", "artificial", "mock", "fabricated",
+            "dummy", "simulator", "simulation", "generated",
+            "test-data", "testnet", "sandbox", "mock data",
+            "simulateddata", "fake-feed",
+        )
+    ]
+    + [
+        {"source_type": "local_file", "source": "simulated.csv"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "origin": "fake"},
+        {"source_type": "local_file", "sources": ["simulated"]},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"generator": "simulated"}},
+    ]
+)
+
+
+@pytest.mark.parametrize("variant", _REREVIEW5_INELIGIBLE_DATASETS)
+def test_rereview5_ineligible_rejected_at_record(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr5-record")
+    with registry:
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_variant_dataset(variant, "rr5-record-fp"),
+                status="VALIDATED", recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW5_INELIGIBLE_DATASETS)
+def test_rereview5_ineligible_rejected_as_evidence(tmp_path, variant):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr5-evidence")
+        evidence = registry.record_run(
+            experiment, config={"evidence": True}, metrics={"sharpe": 1.0},
+            dataset=_variant_dataset(variant, "rr5-evidence-fp"),
+            status="COMPLETED", recorded_by="validation-harness",
+        )
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_real_dataset(), status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW5_INELIGIBLE_DATASETS)
+def test_rereview5_ineligible_rejected_at_promote_and_best_run(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr5-promote")
+    with registry:
+        run_id = registry.record_run(
+            experiment, config={"x": 1},
+            metrics={"sharpe": 2.0, **_validation(evidence)},
+            dataset=_real_dataset(), status="VALIDATED", recorded_by="alice",
+        )
+        registry._conn.execute(
+            "UPDATE runs SET dataset_json = ? WHERE run_id = ?",
+            (json.dumps(_variant_dataset(variant, "rr5-promote-fp")), run_id),
+        )
+        registry._conn.commit()
+        with pytest.raises(InvalidPromotion):
+            registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is False
+        assert registry.best_run(experiment) is None
+
+
+@pytest.mark.parametrize("variant", _REREVIEW5_INELIGIBLE_DATASETS)
+def test_rereview5_ineligible_caps_lifecycle_order_independent(variant):
+    from apex.registry import _provenance_decision
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    dataset = _variant_dataset(variant, "rr5-lifecycle-fp")
+    round_tripped = json.loads(json.dumps(dataset, sort_keys=True))
+    assert _provenance_decision(dataset).eligible is False
+    assert _provenance_decision(round_tripped).eligible is False
+    decision = _lifecycle_decision(
+        validation_passed=True, source_type="local_file",
+        synthetic=not _provenance_decision(dataset).eligible,
+        config={"allow_paper_trading": True, "approve_for_review": True,
+                "approved_by": "owner", "approval_ref": "AUTH-TEST"},
+    )
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        # Container shapes that are not JSON-round-trippable are checked
+        # at decision level: sets/frozensets/bytes anywhere outside a
+        # marker are malformed, never silently unscanned.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"mixed"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "dataset": frozenset({"unknown"})},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "notes": {"simulated"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": [b"mixed"]},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "notes": b"simulated"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": [(123,)]},
+    ],
+)
+def test_rereview5_exotic_container_shapes_ineligible(dataset):
+    from apex.registry import _provenance_decision
+
+    assert _provenance_decision(dataset).eligible is False
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        # List-of-mappings containers and agreeing cross-level
+        # declarations remain eligible.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": [{"provider": "binance"}]},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"provider": "binance"}, "provider": "binance"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "dataset": [{"source_type": "local_file"}]},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": []},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "kind": "market_data", "provenance": {"kind": "market_data"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "generator": "exchange-feed", "provider": "binanceus",
+         "feed": "live", "venue": "binanceus"},
+        # Free text may mention synonyms without declaring them; a
+        # path-like filename is a location, not a declaration.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "path": "data/simulated.csv",
+         "notes": "compared to a simulated, mock baseline"},
+    ],
+)
+def test_rereview5_legitimate_shapes_still_promote(tmp_path, dataset):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr5-legit")
+    with registry:
+        run_id = registry.record_run(
+            experiment, config={"x": 1},
+            metrics={"sharpe": 1.5, **_validation(evidence)},
+            dataset=_variant_dataset(dataset, "rr5-legit-fp"),
+            status="VALIDATED", recorded_by="alice",
+        )
+        assert registry.best_run(experiment).run_id == run_id
+        registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is True
