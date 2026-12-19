@@ -2463,12 +2463,16 @@ def test_rereview9_folding_caches_still_cache_small_strings():
 
     _fold_text.cache_clear()
     _text_tokens.cache_clear()
-    assert _fold_text("Synthétic") == "synthetic"
-    assert _fold_text("Synthétic") == "synthetic"
+    assert _fold_text("Local_File") == "local_file"
+    assert _fold_text("Local_File") == "local_file"
     assert _text_tokens("isSynthetic") == ("is", "synthetic")
     assert _fold_text.cache_info().hits >= 1
     assert _fold_text.cache_info().currsize == 1
     assert _text_tokens.cache_info().currsize == 1
+    # Non-ASCII folds correctly but is never cached (re-review #10:
+    # folding expansion defeats input-length cache bounds).
+    assert _fold_text("Synthétic") == "synthetic"
+    assert _fold_text.cache_info().currsize == 1
 
 
 def _failing_cycle_with_events(tmp_path, monkeypatch, cycle_id, events_bytes):
@@ -2535,14 +2539,29 @@ def test_rereview10_expander_strings_not_retained_in_caches():
 def test_rereview10_expander_via_decision_not_retained():
     from apex.registry import _fold_text, _provenance_decision, _text_tokens
 
+    import gc
+    import weakref
+
     _fold_text.cache_clear()
     _text_tokens.cache_clear()
+
+    class _ExpanderStr(str):
+        pass  # plain str does not support weakrefs
+
+    refs = []
     for i in range(32):
         dataset = _real_dataset()
-        dataset["provider"] = _EXPANDER * 4090 + f"{i:06d}"
+        provider = _ExpanderStr(_EXPANDER * 4090 + f"{i:06d}")
+        refs.append(weakref.ref(provider))
+        dataset["provider"] = provider
         assert _provenance_decision(dataset).eligible is False
-    assert _fold_text.cache_info().currsize == 0
-    assert _text_tokens.cache_info().currsize == 0
+        del dataset, provider
+    gc.collect()
+    # Expander values are not retained; only legit short ASCII keys
+    # may occupy the caches.
+    assert all(ref() is None for ref in refs)
+    assert _fold_text.cache_info().currsize <= 16
+    assert _text_tokens.cache_info().currsize <= 16
 
 
 def test_rereview10_ascii_small_strings_still_cached():
@@ -2611,9 +2630,10 @@ def test_rereview10_expander_record_validated_rejected_fast(tmp_path):
         started = time.monotonic()
         with pytest.raises(RegistryError):
             registry.record_run(
-                experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+                experiment, config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
                 dataset=dataset, status="VALIDATED",
-                recorded_by="alice", **_validation(evidence),
+                recorded_by="alice",
             )
         assert time.monotonic() - started < 5.0
         # Ordinary COMPLETED recording of the same dataset is preserved.

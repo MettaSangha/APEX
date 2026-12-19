@@ -205,12 +205,23 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 #    occurrence — aliased/shared strings expand, they do not hide)
 #    fails closed — ineligible decision, RegistryError on record,
 #    resume refusal — never RecursionError and never exponential or
-#    aliasing-amplified time on aliased DAGs. Folding of a repeated
-#    short string (<=4,096 chars) is memoized in 128-entry caches
-#    retaining well under 8MB total worst case; larger strings are
-#    folded uncached, so cache retention is byte-bounded and never
-#    accumulates across calls. Scan cost is bounded by unique input
-#    plus the expanded byte budget. Stored JSON read
+#    aliasing-amplified time on aliased DAGs. Folding caches admit
+#    only ASCII strings of at most 512 chars (ASCII folding cannot
+#    expand; 128 entries per cache retain under ~2MB total worst
+#    case) — non-ASCII strings are never cached, because NFKC/
+#    casefold expansion (up to ~18x per char, e.g. U+FDFA) would
+#    defeat an input-length cache bound. Declaration keys/values
+#    longer than 4,096 chars, and long non-ASCII structured
+#    manifest strings, fail closed (ineligible / resume refusal)
+#    BEFORE any folding, free text exempt (long ASCII manifest
+#    values are legitimate and scanned streaming), so folding-expansion transient cost is never
+#    charged against an in-budget long value; legitimate
+#    declarations (source types, providers, fingerprints, symbols,
+#    paths) are far shorter. Remaining long-string folds (identity,
+#    synthetic-flag, standalone marker scans) are chunked/streaming
+#    with bounded memory and hash-sentinel results. Scan cost is
+#    bounded by unique input plus the expanded byte budget.
+#    Stored JSON read
 #    back from the registry is size-bounded
 #    (_MAX_STORED_JSON_BYTES, allowing canonical escaping overhead)
 #    and deep/oversized legacy rows surface RegistryError, never
@@ -331,18 +342,30 @@ _CONFUSABLES = str.maketrans(
 )
 
 
-#: Folding caches retain at most 128 entries each, and only strings of
-#: at most this many characters are cached at all. A cached entry holds
-#: the input plus its folded/tokenized form; at <=4 bytes/char the two
-#: caches together retain well under 8MB worst case. Larger strings
-#: (legitimate keys/declarations are short; in-budget values can be
-#: ~8MB) are folded uncached, so retention never accumulates across
-#: calls (APEX-002 re-review #9, finding 1Y).
-_FOLD_CACHE_MAX_CHARS = 4096
+#: Folding caches retain at most 128 entries each and admit ONLY ASCII
+#: strings of at most this many characters. ASCII folding cannot expand
+#: (NFKC/casefold/confusables are length-preserving on ASCII), so a
+#: cached entry holds the input, its folded form, and a token tuple
+#: whose total token chars cannot exceed the input; the two caches
+#: together retain under ~2MB worst case. Non-ASCII strings are never
+#: cached: NFKC/casefold expansion reaches ~18x per char (U+FDFA folds
+#: to 18 chars / 3 tokens), so an input-length threshold alone retained
+#: ~127MB across 128 distinct 4,096-char expanders (APEX-002
+#: re-review #10, finding 1Z). Larger strings are folded uncached, so
+#: retention never accumulates across calls.
+_FOLD_CACHE_MAX_CHARS = 512
+
+#: Strings longer than this are folded chunked/streaming with bounded
+#: memory and hash-sentinel results (see _fold_text/_text_tokens), and
+#: declaration/manifest structured strings longer than this fail
+#: closed before any folding (contract §13, finding 2Z). Legitimate
+#: declarations are short ASCII (source types, providers, venues,
+#: fingerprints, symbols, timeframes, paths); free text is exempt.
+_MAX_DECLARATION_CHARS = 4096
+_FOLD_STREAM_CHARS = 4096
 
 
-@functools.lru_cache(maxsize=128)
-def _fold_text_cached(value: str) -> str:
+def _fold_uncached(value: str) -> str:
     """Canonical form for provenance/claim matching (APEX-002).
 
     NFKC (fullwidth and compatibility forms fold to ASCII), zero-width
@@ -365,14 +388,8 @@ def _fold_text_cached(value: str) -> str:
     )
 
 
-@functools.lru_cache(maxsize=128)
-def _text_tokens_cached(value: str) -> tuple[str, ...]:
-    """Folded alphanumeric tokens, with camelCase boundaries split.
-
-    ``isSynthetic`` -> [is, synthetic]; ``paperTradingEligible`` ->
-    [paper, trading, eligible]; ``data_origin``/``data-origin`` ->
-    [data, origin]; ``synthétic`` -> [synthetic].
-    """
+def _token_text_uncached(value: str) -> str:
+    """Folded text with camelCase boundaries spaced, pre-tokenization."""
     folded = unicodedata.normalize("NFKC", value).translate(_ZERO_WIDTH)
     decomposed = unicodedata.normalize("NFD", folded)
     stripped = "".join(
@@ -382,20 +399,86 @@ def _text_tokens_cached(value: str) -> tuple[str, ...]:
     # lower/digit -> Upper, and acronym -> Word (XMLData -> XML Data).
     spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", stripped)
     spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
-    folded = spaced.casefold().translate(_CONFUSABLES)
-    return tuple(re.findall(r"[^\W_]+", folded, flags=re.UNICODE))
+    return spaced.casefold().translate(_CONFUSABLES)
+
+
+@functools.lru_cache(maxsize=128)
+def _fold_text_cached(value: str) -> str:
+    return _fold_uncached(value)
+
+
+@functools.lru_cache(maxsize=128)
+def _text_tokens_cached(value: str) -> tuple[str, ...]:
+    """Folded alphanumeric tokens, with camelCase boundaries split.
+
+    ``isSynthetic`` -> [is, synthetic]; ``paperTradingEligible`` ->
+    [paper, trading, eligible]; ``data_origin``/``data-origin`` ->
+    [data, origin]; ``synthétic`` -> [synthetic].
+    """
+    return tuple(
+        re.findall(r"[^\W_]+", _token_text_uncached(value), flags=re.UNICODE)
+    )
+
+
+def _cacheable(value: str) -> bool:
+    return len(value) <= _FOLD_CACHE_MAX_CHARS and value.isascii()
+
+
+def _fold_chunks(value: str):
+    """Yield folded chunks; transient memory is chunk-bounded.
+
+    Chunkwise folding can differ from whole-string folding only at
+    chunk boundaries (combining-sequence composition), which cannot
+    create or hide a Latin marker and fails closed for equality:
+    identical inputs still fold identically.
+    """
+    for start in range(0, len(value), _FOLD_STREAM_CHARS):
+        yield _fold_uncached(value[start : start + _FOLD_STREAM_CHARS])
 
 
 def _fold_text(value: str) -> str:
-    if len(value) <= _FOLD_CACHE_MAX_CHARS:
+    if _cacheable(value):
         return _fold_text_cached(value)
-    return _fold_text_cached.__wrapped__(value)
+    if len(value) <= _FOLD_STREAM_CHARS:
+        return _fold_uncached(value)
+    # Long value: never materialize the expanded fold (up to ~18x).
+    # A hash sentinel preserves equality discrimination for identity
+    # comparison while matching no known short value; a long
+    # synthetic-flag string is therefore truthy (fail closed).
+    digest = hashlib.sha256()
+    for chunk in _fold_chunks(value):
+        digest.update(chunk.encode("utf-8", "surrogatepass"))
+    return f"\x00long-fold:{digest.hexdigest()}"
 
 
 def _text_tokens(value: str) -> tuple[str, ...]:
-    if len(value) <= _FOLD_CACHE_MAX_CHARS:
+    if _cacheable(value):
         return _text_tokens_cached(value)
-    return _text_tokens_cached.__wrapped__(value)
+    if len(value) <= _FOLD_STREAM_CHARS:
+        return tuple(
+            re.findall(
+                r"[^\W_]+", _token_text_uncached(value), flags=re.UNICODE
+            )
+        )
+    # Long value: hash the token stream chunkwise instead of
+    # materializing a token tuple (finding 2Z). The sentinel token
+    # preserves normalized-equality discrimination and contains no
+    # marker token; substring marker scans use the streaming
+    # _joined_stream_contains, not tokens.
+    digest = hashlib.sha256()
+    previous_in_token = False
+    for start in range(0, len(value), _FOLD_STREAM_CHARS):
+        text = _token_text_uncached(value[start : start + _FOLD_STREAM_CHARS])
+        segments = list(re.finditer(r"[^\W_]+", text, flags=re.UNICODE))
+        for index, segment in enumerate(segments):
+            continues = (
+                index == 0 and segment.start() == 0 and previous_in_token
+            )
+            if not continues:
+                digest.update(b"\x00")
+            digest.update(segment.group().encode("utf-8", "surrogatepass"))
+        previous_in_token = bool(segments) and segments[-1].end() == len(text)
+    return (f"longtokens{digest.hexdigest()}",)
 
 
 _fold_text.cache_info = _fold_text_cached.cache_info  # type: ignore[attr-defined]
@@ -418,17 +501,118 @@ def _normalized_value(value: Any) -> str:
     return "_".join(_text_tokens(value))
 
 
-def _joined_marker_forms(value: str) -> list[str]:
-    """Alphanumeric stream(s) for marker substring matching.
+def _joined_stream_chunks(value: str):
+    """Yield the folded alphanumeric stream in bounded chunks.
 
-    Schwa (ə) visually impersonates both a and e (pəper_trading,
-    synthətic), so both foldings are checked; every other confusable
-    has a single skeleton mapping in _CONFUSABLES.
+    The stream is the concatenation of folded tokens (separators
+    removed), so concatenated spellings (``syntheticdata``,
+    ``test-data``) match substring needles. Schwa (ə) is preserved;
+    callers check both its a/e impersonations.
     """
-    joined = "".join(_text_tokens(value))
-    if "\u0259" not in joined:
-        return [joined]
-    return [joined.replace("\u0259", "a"), joined.replace("\u0259", "e")]
+    if len(value) <= _FOLD_STREAM_CHARS:
+        yield "".join(_text_tokens(value))
+        return
+    for chunk in _fold_chunks(value):
+        yield "".join(re.findall(r"[^\W_]+", chunk, flags=re.UNICODE))
+
+
+def _joined_stream_contains(value: str, needles: tuple[str, ...]) -> bool:
+    """Streaming substring scan of the joined alphanumeric stream.
+
+    Bounded transient memory at any input length: chunked folding
+    with a needle-length carry-over, never a token tuple. Schwa
+    counts as both a and e (pəper_trading, synthətic).
+    """
+    carry = ["", ""]
+    overlap = max(len(needle) for needle in needles) - 1
+    for chunk in _joined_stream_chunks(value):
+        for variant, replacement in enumerate(("a", "e")):
+            text = carry[variant] + chunk.replace("\u0259", replacement)
+            if any(needle in text for needle in needles):
+                return True
+            carry[variant] = text[-overlap:] if overlap else ""
+    return False
+
+
+def _joined_stream_equals(value: str, target: str) -> bool:
+    """Streaming equality of the joined stream against a short target."""
+    positions = [0, 0]
+    alive = [True, True]
+    for chunk in _joined_stream_chunks(value):
+        for variant, replacement in enumerate(("a", "e")):
+            if not alive[variant]:
+                continue
+            text = chunk.replace("\u0259", replacement)
+            end = positions[variant] + len(text)
+            if target[positions[variant] : end] != text:
+                alive[variant] = False
+            positions[variant] = end
+        if not any(alive):
+            return False
+    return any(
+        alive[variant] and positions[variant] == len(target)
+        for variant in range(2)
+    )
+
+
+def _oversized_structured_string(
+    node: Any, free_text_keys: frozenset, non_ascii_only: bool = False
+) -> bool:
+    """True when a key/structured string exceeds the declaration bound.
+
+    Iterative, DAG-aware pre-check run BEFORE any folding scan, so a
+    long in-budget value (e.g. 200,000 U+FDFA chars as provider) is
+    rejected on length alone instead of expanding ~18x through
+    repeated folding/tokenizing (finding 2Z). Free-text string values
+    (and lists of strings) under ``free_text_keys`` are exempt: they
+    are never folded. A container aliased under both free-text and
+    structured keys is checked in both contexts. With
+    ``non_ascii_only`` (manifest scan, where long ASCII values are
+    legitimate and folding cannot expand them), only long non-ASCII
+    strings — the expansion risk — fail closed; long ASCII strings
+    are scanned streaming with bounded memory.
+    """
+    stack: list[tuple[Any, bool]] = [(node, False)]
+    seen: set[tuple[int, bool]] = set()
+    while stack:
+        current, exempt = stack.pop()
+        if isinstance(current, str):
+            if (
+                not exempt
+                and len(current) > _MAX_DECLARATION_CHARS
+                and not (non_ascii_only and current.isascii())
+            ):
+                return True
+            continue
+        if isinstance(current, Mapping):
+            marker = (id(current), exempt)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            for key, value in current.items():
+                if (
+                    isinstance(key, str)
+                    and len(key) > _MAX_DECLARATION_CHARS
+                    and not (non_ascii_only and key.isascii())
+                ):
+                    return True
+                child_exempt = (
+                    isinstance(key, str)
+                    and len(key) <= _MAX_DECLARATION_CHARS
+                    and _normalized_key(key) in free_text_keys
+                )
+                stack.append((value, child_exempt))
+            continue
+        if isinstance(current, (list, tuple, set, frozenset)):
+            marker = (id(current), exempt)
+            if marker in seen:
+                continue
+            seen.add(marker)
+            for item in current:
+                # Exemption applies only to immediate free-text
+                # strings; nested containers are structured again.
+                stack.append((item, exempt and isinstance(item, str)))
+    return False
 
 
 #: Explicit false forms for a synthetic/eligible marker. Anything else
@@ -618,17 +802,9 @@ def _indicates_synthetic_synonym(value: Any) -> bool:
     """
     if not isinstance(value, str):
         return False
-    if any(
-        synonym in form
-        for form in _joined_marker_forms(value)
-        for synonym in _SYNTHETIC_SYNONYM_SUBSTRINGS
-    ):
-        return True
-    tokens = _text_tokens(value)
-    # "test data" / "test-data" as adjacent tokens.
-    return any(
-        pair == ("test", "data") for pair in zip(tokens, tokens[1:])
-    )
+    # Joined-stream substring scan (streaming, bounded memory);
+    # "test data"/"test-data" joins to the "testdata" needle.
+    return _joined_stream_contains(value, _SYNTHETIC_SYNONYM_SUBSTRINGS)
 
 
 def _synthetic_flag_is_truthy(value: Any) -> bool:
@@ -671,9 +847,7 @@ def _indicates_synthetic(value: Any) -> bool:
     """
     if not isinstance(value, str):
         return False
-    return any(
-        "synthetic" in form for form in _joined_marker_forms(value)
-    )
+    return _joined_stream_contains(value, ("synthetic",))
 
 
 def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = None) -> bool:
@@ -727,8 +901,8 @@ def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = Non
             return True
         # A key that itself declares synthetic origin with a truthy
         # value, e.g. {"syntheticdata": true} after concatenation.
-        if isinstance(key, str) and any(
-            "synthetic" in form for form in _joined_marker_forms(key)
+        if isinstance(key, str) and _joined_stream_contains(
+            key, ("synthetic",)
         ) and _synthetic_flag_is_truthy(value):
             return True
         # Every string value is scanned, under any key, except
@@ -933,6 +1107,16 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
             f"dataset provenance is {problem} and malformed "
             "(excessive nesting/size cannot be verified clean)",
         )
+    if _oversized_structured_string(dataset, _FREE_TEXT_KEYS):
+        # Length gate before any folding (contract §13, finding 2Z):
+        # a long declaration value is malformed/ineligible on length
+        # alone; its folding expansion is never materialized.
+        return ProvenanceDecision(
+            False,
+            False,
+            "dataset provenance is malformed: declaration string "
+            f"exceeds {_MAX_DECLARATION_CHARS} chars",
+        )
     if _is_synthetic_dataset(dataset):
         return ProvenanceDecision(False, True, "dataset is synthetic")
     if not isinstance(dataset, Mapping) or not dataset:
@@ -947,8 +1131,7 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
 
     def _scan_string(value: str, key_name: str) -> None:
         """Ambiguous-token and non-ASCII scan for one string value."""
-        forms = _joined_marker_forms(value)
-        if any("mixed" in form or "unknown" in form for form in forms):
+        if _joined_stream_contains(value, ("mixed", "unknown")):
             conflicts.append(
                 f"{key_name} declaration {value!r} is ambiguous"
             )
@@ -1293,6 +1476,12 @@ def _manifest_claims_paper_trading(
         # before any per-occurrence folding scan.
         if _structure_problem(node) is not None:
             return True
+        # Length gate before any folding (finding 2Z): a long
+        # structured manifest string refuses resume on length alone.
+        if _oversized_structured_string(
+            node, _MANIFEST_FREE_TEXT_KEYS, non_ascii_only=True
+        ):
+            return True
     if _depth > 20:
         return True
     if isinstance(node, (list, tuple, set, frozenset)):
@@ -1341,22 +1530,22 @@ def _manifest_claims_paper_trading(
                 or normalized_key.endswith("_status")
                 or normalized_key.endswith("_stage")
             ) and isinstance(value, str):
-                if any(
-                    "papertrading" in form or "papertrade" in form
-                    for form in _joined_marker_forms(value)
+                if _joined_stream_contains(
+                    value, ("papertrading", "papertrade")
                 ):
                     return True
         # Any truthy paper+trading/trade key is an eligibility claim,
         # whatever its exact spelling or word order.
-        key_forms = _joined_marker_forms(key) if isinstance(key, str) else []
         if (
             (
                 "paper" in key_tokens
                 and ("trading" in key_tokens or "trade" in key_tokens)
             )
-            or any(
-                "papertrading" in form or "papertrade" in form
-                for form in key_forms
+            or (
+                isinstance(key, str)
+                and _joined_stream_contains(
+                    key, ("papertrading", "papertrade")
+                )
             )
         ) and _synthetic_flag_is_truthy(value):
             return True
@@ -1383,6 +1572,10 @@ def _value_claims_paper_trading(
     if _seen is None:
         if _structure_problem(value) is not None:
             return True
+        if _oversized_structured_string(
+            value, _MANIFEST_FREE_TEXT_KEYS, non_ascii_only=True
+        ):
+            return True
         _seen = set()
     stack: list[tuple[Any, int]] = [(value, _depth)]
     while stack:
@@ -1390,9 +1583,8 @@ def _value_claims_paper_trading(
         if depth > 20:
             return True
         if isinstance(current, str):
-            if _normalized_value(current) == "paper_trading" or any(
-                form == "papertrading"
-                for form in _joined_marker_forms(current)
+            if _normalized_value(current) == "paper_trading" or (
+                _joined_stream_equals(current, "papertrading")
             ):
                 return True
             continue
@@ -1885,9 +2077,13 @@ class ExperimentRegistry:
             raise RegistryError("parent_run_id must be a non-empty string when provided")
         if seed is not None and (isinstance(seed, bool) or not isinstance(seed, int)):
             raise RegistryError("seed must be an integer when provided")
-        if not isinstance(status, str) or status.strip().upper() not in RUN_STATUSES:
+        if (
+            not isinstance(status, str)
+            or len(status) > 64
+            or status.strip().upper() not in RUN_STATUSES
+        ):
             raise RegistryError(
-                f"unknown run status {status!r}; expected one of {sorted(RUN_STATUSES)}"
+                f"unknown run status {status!r:.80}; expected one of {sorted(RUN_STATUSES)}"
             )
         status = status.strip().upper()
         if recorded_by is not None:
@@ -2068,9 +2264,13 @@ class ExperimentRegistry:
                 "a mapping with status, validator, evidence_ref, validated_at"
             )
         status = validation.get("status")
-        if not isinstance(status, str) or status.strip().upper() not in _VALIDATION_PASS_STATUSES:
+        if (
+            not isinstance(status, str)
+            or len(status) > 64
+            or status.strip().upper() not in _VALIDATION_PASS_STATUSES
+        ):
             raise RegistryError(
-                f"validation status {status!r} is not a passing result "
+                f"validation status {status!r:.80} is not a passing result "
                 f"(expected one of {sorted(_VALIDATION_PASS_STATUSES)})"
             )
         validator = validation.get("validator")
@@ -2263,7 +2463,8 @@ class ExperimentRegistry:
             # rows may carry lowercase/whitespace variants. Pool decisions
             # must hold against realistic legacy data, not only canonical
             # statuses.
-            return str(run.status).strip().upper()
+            status_text = str(run.status)
+            return status_text.strip().upper() if len(status_text) <= 64 else ""
 
         if status is None:
             # "Best" must never be a failed or rejected attempt (coverage

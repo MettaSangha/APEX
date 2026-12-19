@@ -48,7 +48,7 @@ with dated labels.
   walks are iterative or depth-bounded (nesting bound 100, expansion
   budget 100,000 nodes and 8,000,000 expanded UTF-8 string bytes
   counted per occurrence, so aliased/shared strings expand rather
-  than hide) with DAG memoization and byte-bounded memoized string folding (only strings <=4,096 chars cached, 128 entries per cache, well under 8MB retained worst case; larger strings folded uncached):
+  than hide) with DAG memoization and byte-bounded memoized string folding (only ASCII strings <=512 chars cached, 128 entries per cache, under ~2MB retained worst case; non-ASCII/larger strings folded uncached, declaration strings >4,096 chars and long non-ASCII structured manifest strings fail closed before folding, free text exempt):
   excessive depth or expansion fails closed (ineligible /
   RegistryError / resume refusal), never RecursionError,
   exponential, or aliasing-amplified scan/storage. Stored registry

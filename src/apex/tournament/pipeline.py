@@ -1433,6 +1433,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "source_type": (
                     source_type.strip().lower()
                     if isinstance(source_type, str)
+                    and len(source_type) <= 64
                     else None
                 ),
                 "paper_trading_eligible": False,
@@ -1659,6 +1660,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "source_type": (
                     source_type.strip().lower()
                     if isinstance(source_type, str)
+                    and len(source_type) <= 64
                     else None
                 ),
                 "paper_trading_eligible": False,
