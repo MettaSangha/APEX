@@ -2154,3 +2154,277 @@ def test_rereview7_cyclic_plus_deep_fails_cleanly(tmp_path):
                 experiment, config={"x": 1}, metrics={"sharpe": 1.0},
                 dataset=cyclic, status="COMPLETED", recorded_by="alice",
             )
+
+
+# --- Re-review #8 (1X/2X): expanded-byte budget + legacy read paths ---
+# Node budget did not bound expanded bytes: aliased shared strings were
+# re-folded/re-canonicalized per occurrence (500 keys x one 200KB string:
+# decision 28.7s, manifest 53s, record wrote ~100MB). Expanded string
+# bytes must count per occurrence toward a documented byte bound.
+# Legacy deep stored JSON crashed registry read paths with
+# RecursionError; deep-provenance reason mislabeled synthetic.
+
+def _shared_string_mapping(keys, size=200_000):
+    blob = "x" * size
+    return {f"k{i}": blob for i in range(keys)}
+
+
+def test_rereview8_shared_string_decision_byte_bounded():
+    import time
+
+    from apex.registry import _provenance_decision
+
+    dataset = {
+        "source_type": "local_file", "source": "fixture.csv",
+        "notes": _shared_string_mapping(100),
+    }
+    start = time.monotonic()
+    decision = _provenance_decision(dataset)
+    assert time.monotonic() - start < 2
+    assert decision.eligible is False
+    assert "too large" in decision.reason or "byte" in decision.reason
+
+
+def test_rereview8_shared_container_string_decision_byte_bounded():
+    import time
+
+    from apex.registry import _provenance_decision
+
+    shared = {"blob": "x" * 200_000}
+    dataset = {
+        "source_type": "local_file", "source": "fixture.csv",
+        "provenance": {f"k{i}": shared for i in range(100)},
+    }
+    start = time.monotonic()
+    decision = _provenance_decision(dataset)
+    assert time.monotonic() - start < 2
+    assert decision.eligible is False
+
+
+def test_rereview8_shared_unicode_string_bytes_counted():
+    import time
+
+    from apex.registry import _provenance_decision
+
+    blob = "é" * 200_000  # 400KB in UTF-8
+    dataset = {
+        "source_type": "local_file", "source": "fixture.csv",
+        "notes": {f"k{i}": blob for i in range(50)},  # 20MB expanded
+    }
+    start = time.monotonic()
+    decision = _provenance_decision(dataset)
+    assert time.monotonic() - start < 2
+    assert decision.eligible is False
+    assert "too large" in decision.reason or "byte" in decision.reason
+
+
+def test_rereview8_shared_string_manifest_scan_byte_bounded():
+    import time
+
+    from apex.registry import _manifest_claims_paper_trading
+
+    manifest = {"status": "COMPLETED", **_shared_string_mapping(100)}
+    start = time.monotonic()
+    # Oversized manifest refuses resume (claim=True), quickly.
+    assert _manifest_claims_paper_trading(manifest) is True
+    assert time.monotonic() - start < 2
+
+
+def test_rereview8_shared_string_record_refused(tmp_path):
+    import time
+
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr8-shared-record")
+        start = time.monotonic()
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config=_shared_string_mapping(500),
+                metrics={"sharpe": 1.0}, dataset=_real_dataset(),
+                status="COMPLETED", recorded_by="alice",
+            )
+        assert time.monotonic() - start < 5
+        assert registry.list_runs(experiment) == []
+
+
+@pytest.mark.parametrize("field", ["metrics", "dataset"])
+def test_rereview8_shared_string_other_fields_refused(tmp_path, field):
+    kwargs = {
+        "config": {"x": 1}, "metrics": {"sharpe": 1.0},
+        "dataset": _real_dataset(),
+    }
+    if field == "metrics":
+        kwargs["metrics"] = {"sharpe": 1.0, **_shared_string_mapping(100)}
+    else:
+        kwargs["dataset"] = {
+            **_real_dataset(), "notes": _shared_string_mapping(100),
+        }
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment(f"rr8-shared-{field}")
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, status="COMPLETED", recorded_by="alice",
+                **kwargs,
+            )
+
+
+def test_rereview8_shared_string_lifecycle_caps_quickly():
+    import time
+
+    from apex.registry import _provenance_decision
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    dataset = {
+        "source_type": "local_file", "source": "fixture.csv",
+        "notes": _shared_string_mapping(100),
+    }
+    start = time.monotonic()
+    decision = _lifecycle_decision(
+        validation_passed=True, source_type="local_file",
+        config={
+            "approve_for_review": True, "approved_by": "owner",
+            "approval_ref": "AUTH-1",
+        },
+        synthetic=not _provenance_decision(dataset).eligible,
+    )
+    assert time.monotonic() - start < 2
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
+def test_rereview8_canonical_and_jsonable_byte_bounded():
+    import time
+
+    from apex.registry import _canonical, _jsonable as registry_jsonable
+    from apex.tournament.pipeline import _jsonable as pipeline_jsonable
+
+    shared = _shared_string_mapping(100)
+    start = time.monotonic()
+    with pytest.raises(ValueError):
+        _canonical(shared)
+    with pytest.raises(RegistryError):
+        registry_jsonable(shared)
+    with pytest.raises(ValueError):
+        pipeline_jsonable(shared)
+    assert time.monotonic() - start < 2
+
+
+def test_rereview8_legit_large_config_still_records(tmp_path):
+    # 20 keys sharing one 200KB string = 4MB expanded: large but
+    # reasonable, under the documented byte bound.
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr8-legit-large")
+        run_id = registry.record_run(
+            experiment, config=_shared_string_mapping(20),
+            metrics={"sharpe": 1.0}, dataset=_real_dataset(),
+            status="COMPLETED", recorded_by="alice",
+        )
+        run = registry.get_run(run_id)
+        assert len(run.config) == 20
+        assert len(run.config["k0"]) == 200_000
+
+
+def test_rereview8_legit_manifest_under_byte_bound_not_claim():
+    from apex.registry import _manifest_claims_paper_trading
+
+    blob = "x" * 200_000
+    manifest = {"status": "COMPLETED", **{f"k{i}": blob for i in range(20)}}
+    assert _manifest_claims_paper_trading(manifest) is False
+
+
+def _legacy_registry_with_deep_json(tmp_path, column):
+    import sqlite3
+
+    path = tmp_path / "r.sqlite3"
+    with ExperimentRegistry(path) as registry:
+        experiment = registry.ensure_experiment("rr8-legacy")
+        run_id = registry.record_run(
+            experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+            dataset=_real_dataset(), status="COMPLETED",
+            recorded_by="alice",
+        )
+    deep = '{"a":' * 10_000 + "1" + "}" * 10_000
+    conn = sqlite3.connect(path)
+    if column == "payload_json":
+        conn.execute(
+            "UPDATE events SET payload_json = ? WHERE run_id = ?",
+            (deep, run_id),
+        )
+    else:
+        conn.execute(
+            f"UPDATE runs SET {column} = ? WHERE run_id = ?",
+            (deep, run_id),
+        )
+    conn.commit()
+    conn.close()
+    return path, experiment, run_id
+
+
+@pytest.mark.parametrize(
+    "column", ["dataset_json", "config_json", "metrics_json"]
+)
+def test_rereview8_legacy_deep_json_read_paths_fail_cleanly(tmp_path, column):
+    path, experiment, run_id = _legacy_registry_with_deep_json(tmp_path, column)
+    with ExperimentRegistry(path) as registry:
+        with pytest.raises(RegistryError):
+            registry.list_runs(experiment)
+        with pytest.raises(RegistryError):
+            registry.get_run(run_id)
+
+
+def test_rereview8_legacy_deep_payload_audit_fails_cleanly(tmp_path):
+    path, _experiment, run_id = _legacy_registry_with_deep_json(
+        tmp_path, "payload_json"
+    )
+    with ExperimentRegistry(path) as registry:
+        with pytest.raises(RegistryError):
+            registry.audit(run_id)
+
+
+def test_rereview8_legacy_deep_evidence_dataset_ineligible(tmp_path):
+    # Evidence path already converts unreadable dataset to ineligible;
+    # RecursionError must not escape it either.
+    path, experiment, evidence_id = _legacy_registry_with_deep_json(
+        tmp_path, "dataset_json"
+    )
+    with ExperimentRegistry(path) as registry:
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 2},
+                metrics={"sharpe": 1.5, **_validation(evidence_id)},
+                dataset=_real_dataset(), status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+def test_rereview8_legacy_oversized_stored_json_fails_cleanly(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "r.sqlite3"
+    with ExperimentRegistry(path) as registry:
+        experiment = registry.ensure_experiment("rr8-legacy-big")
+        run_id = registry.record_run(
+            experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+            dataset=_real_dataset(), status="COMPLETED",
+            recorded_by="alice",
+        )
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "UPDATE runs SET dataset_json = ? WHERE run_id = ?",
+        ('"' + "x" * 70_000_000 + '"', run_id),
+    )
+    conn.commit()
+    conn.close()
+    with ExperimentRegistry(path) as registry:
+        with pytest.raises(RegistryError):
+            registry.get_run(run_id)
+
+
+@pytest.mark.parametrize("depth", [11, 50, 99])
+def test_rereview8_deep_provenance_reason_not_synthetic(depth):
+    from apex.registry import _provenance_decision
+
+    decision = _provenance_decision(_deep_provenance(depth))
+    assert decision.eligible is False
+    assert decision.synthetic is False
+    assert "synthetic" not in decision.reason
+    assert "deep" in decision.reason or "malformed" in decision.reason
