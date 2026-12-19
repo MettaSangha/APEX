@@ -375,6 +375,18 @@ def test_panel_quality_rejects_shifted_expected_window() -> None:
     assert panel.quality().passed is True
 
 
+def test_panel_quality_expected_rows_and_timeframe_contract() -> None:
+    panel = _make_panel(start=0, bars=20, symbols=("A", "B"))
+    assert panel.quality(expected_rows=40).passed is True
+    assert panel.quality(expected_rows=39).passed is False
+    assert panel.quality(start=5, end=9, expected_rows=10).passed is True
+    assert panel.quality(start=5, end=9, expected_rows=9).passed is False
+    assert panel.quality(expected_timeframe="1h").passed is True
+    assert panel.quality(expected_timeframe="4h").passed is False
+    assert panel.quality(expected_rows=True).passed is False
+    assert panel.quality(expected_rows=-1).passed is False
+
+
 def test_run_backtest_data_quality_reflects_requested_window() -> None:
     panel = _make_panel(start=0, bars=20, symbols=("A",))
 

@@ -590,6 +590,8 @@ class Panel:
         expected_start: int | None = None,
         expected_end: int | None = None,
         expected_symbols: Sequence[str] | None = None,
+        expected_rows: int | None = None,
+        expected_timeframe: str | None = None,
     ) -> DataQuality:
         """Return a data-quality report for the panel or a run window.
 
@@ -597,8 +599,13 @@ class Panel:
         supplied, the report covers only that window. ``expected_start``/
         ``expected_end`` are epoch-millisecond window boundaries; when supplied
         they must match the covered window exactly. ``expected_symbols``
-        requires the same symbol set. Row counts alone are not treated as
-        window identity.
+        requires the same symbol set. ``expected_rows`` is an optional
+        total-row contract for the covered window (integral values, including
+        NumPy integers; bool/negative/non-integral values fail closed).
+        ``expected_timeframe`` optionally overrides the panel-timeframe
+        contract; when supplied it must match the panel timeframe. Window
+        indices/symbols provide window identity; row counts alone are not
+        treated as window identity.
         """
         bars = self.to_long()
         if start is not None or end is not None:
@@ -648,10 +655,13 @@ class Panel:
             expected_end = window_end if expected_end is None else expected_end
         return assess_quality(
             bars,
-            expected_timeframe=self.timeframe,
+            expected_timeframe=(
+                self.timeframe if expected_timeframe is None else expected_timeframe
+            ),
             expected_start=expected_start,
             expected_end=expected_end,
             expected_symbols=expected_symbols,
+            expected_rows=expected_rows,
         )
 
     def to_long(self) -> pd.DataFrame:
