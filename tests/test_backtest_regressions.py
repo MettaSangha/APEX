@@ -271,7 +271,7 @@ def test_run_cycle_marks_failed_manifest_and_utc_timestamps(tmp_path):
         "embargo": 24,
         "bootstrap_n": 20,
         "bootstrap_block": 10,
-        "fold_bounds": [[0, 100]],
+        "fold_bounds": [[0, 100], [100, 100]],  # APEX-002: length must equal folds at config validation; invalid bounds still fail inside the cycle and mark the manifest FAILED
     }
     with pytest.raises(BacktestError):
         run_cycle(config)
