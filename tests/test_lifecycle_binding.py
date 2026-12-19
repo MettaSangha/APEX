@@ -2428,3 +2428,79 @@ def test_rereview8_deep_provenance_reason_not_synthetic(depth):
     assert decision.synthetic is False
     assert "synthetic" not in decision.reason
     assert "deep" in decision.reason or "malformed" in decision.reason
+
+
+# --- Re-review #9: cache retention bound (1Y) + failure-path events (2Y) ---
+
+def test_rereview9_folding_caches_do_not_retain_large_strings():
+    import gc
+    import weakref
+
+    from apex.registry import _fold_text, _text_tokens
+
+    _fold_text.cache_clear()
+    _text_tokens.cache_clear()
+    refs = []
+    for i in range(32):
+        big = ("x" * 100_000) + str(i)  # distinct, >> cache threshold
+        refs.append(weakref.ref(big))
+        _fold_text(big)
+        _text_tokens(big)
+        del big
+    gc.collect()
+    # Deterministic retention check: no large string may be held by the
+    # caches after the caller drops it, and cache occupancy must not grow.
+    assert all(ref() is None for ref in refs)
+    assert _fold_text.cache_info().currsize == 0
+    assert _text_tokens.cache_info().currsize == 0
+
+
+def test_rereview9_folding_caches_still_cache_small_strings():
+    from apex.registry import _fold_text, _text_tokens
+
+    _fold_text.cache_clear()
+    _text_tokens.cache_clear()
+    assert _fold_text("Synthétic") == "synthetic"
+    assert _fold_text("Synthétic") == "synthetic"
+    assert _text_tokens("isSynthetic") == ("is", "synthetic")
+    assert _fold_text.cache_info().hits >= 1
+    assert _fold_text.cache_info().currsize == 1
+    assert _text_tokens.cache_info().currsize == 1
+
+
+def _failing_cycle_with_events(tmp_path, monkeypatch, cycle_id, events_bytes):
+    root = tmp_path / "reports" / cycle_id
+    (root / "evidence").mkdir(parents=True)
+    (root / "evidence" / "events.jsonl").write_bytes(events_bytes)
+
+    def failing_record_run(self, *args, **kwargs):
+        raise RegistryError("injected registry failure")
+
+    monkeypatch.setattr(ExperimentRegistry, "record_run", failing_record_run)
+    with pytest.raises(Exception, match="registry persistence failed"):
+        run_cycle(_config(tmp_path, cycle_id))
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "FAILED"
+    return (root / "evidence" / "events.jsonl").read_text(encoding="utf-8")
+
+
+def test_rereview9_failure_handler_survives_deep_events_line(tmp_path, monkeypatch):
+    deep = ("[" * 10_000 + "]" * 10_000).encode()
+    events = _failing_cycle_with_events(
+        tmp_path, monkeypatch, "TEST-R9-DEEP-EVENTS",
+        b'{"event": "cycle_started"}\n' + deep + b"\n",
+    )
+    assert "cycle_failed" in events
+    assert "cycle_started" in events  # readable prior rows preserved
+
+
+def test_rereview9_failure_handler_size_guards_events(tmp_path, monkeypatch):
+    monkeypatch.setattr(pipeline, "_MAX_STORED_JSON_BYTES", 1024)
+    padding = b'{"event": "cycle_started", "pad": "' + b"x" * 4096 + b'"}\n'
+    events = _failing_cycle_with_events(
+        tmp_path, monkeypatch, "TEST-R9-BIG-EVENTS", padding
+    )
+    assert "cycle_failed" in events
+    # Oversized file is treated as unreadable, not read whole: the prior
+    # row is not carried over.
+    assert "cycle_started" not in events
