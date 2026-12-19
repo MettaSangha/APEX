@@ -62,15 +62,20 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   paper trading, thresholds have immutable policy floors at the existing
   defaults, tournament config fails closed, and the registry rejects
   promotion-eligible status/evidence on synthetic, conflicting,
-  malformed, or unknown provenance in any declared form (matching
-  folds Unicode/camelCase/case/separator variants and scans all
+  malformed, or unknown provenance in any declared form within the
+  documented normalization contract (matching folds Unicode/
+  camelCase/case/separator/confusable-homoglyph variants, ambiguous/
+  conflicting/duplicate source declarations fail closed, and scans all
   provenance string values except free-text `notes`/`description`;
   substring matches outside free text fail closed, so a filename
   containing "synthetic" is treated as synthetic). Historical
   rows are preserved and fail closed at promotion/best-run; resume
-  refuses normalized/nested `PAPER_TRADING` and
-  `paper_trading_eligible` manifest claims. Residuals: identities remain attested, not
-  authenticated; evidence semantic relevance remains human attestation.
+  refuses normalized/nested `PAPER_TRADING` manifest claims.
+  Residuals: identities remain attested, not authenticated; evidence
+  semantic relevance remains human attestation; encoded/split markers
+  (percent/base64, literal `\uXXXX`, HTML entities, leet,
+  `["syn", "thetic"]`) are not decoded — caller obfuscation
+  equivalent to omission, under APEX-010/011 provenance binding.
 
 ## Leads and open risks
 

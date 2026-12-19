@@ -90,9 +90,12 @@ approval and paper trading under any configuration; immutable policy
 floors at existing threshold defaults (tighten-only); strict tournament
 config validation; registry rejects promotion-eligible status and
 validation evidence on synthetic, conflicting, malformed, or unknown
-provenance (explicit synthetic markers in any form, nested included;
+provenance (explicit synthetic markers in any form within the
+documented normalization contract, nested and homoglyph included;
 keys/values folded for Unicode NFKC, accents, zero-width characters,
-camelCase, and case/separators; every provenance string value scanned
+camelCase, case/separators, and confusable homoglyphs; ambiguous/
+conflicting/duplicate source declarations fail closed at every gate;
+every provenance string value scanned
 under any key except free-text `notes`/`description`; substring
 matches fail closed) and refuses promotion/best-run selection of
 legacy ineligible rows without modifying them; resume refuses

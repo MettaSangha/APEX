@@ -1061,11 +1061,11 @@ def test_rereview3_mixed_source_file_panel_is_ineligible(tmp_path):
     from apex.registry import _provenance_decision
 
     csv_path = tmp_path / "bars.csv"
-    rows = ["timestamp,symbol,open,high,low,close,volume,source"]
+    rows = ["timestamp,symbol,timeframe,open,high,low,close,volume,source"]
     for i in range(4):
         source = "exchange" if i % 2 == 0 else "synthetic"
         rows.append(
-            f"2024-01-01T0{i}:00:00Z,AAA/USD,100,101,99,100.5,10,{source}"
+            f"{1704067200000 + i * 3600000},AAA/USD,1h,100,101,99,100.5,10,{source}"
         )
     csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     panel = load_panel({"data_path": str(csv_path)})
@@ -1168,3 +1168,15 @@ def test_rereview3_resume_legitimate_candidate_not_a_paper_claim(tmp_path):
         tmp_path, existing, "TEST-002-RESUME-RR3-LEGIT", config
     )
     assert reason is None or "claims PAPER_TRADING" not in reason
+
+
+def test_rereview3_sourceless_file_panel_remains_eligible(tmp_path):
+    from apex.registry import _provenance_decision
+
+    csv_path = tmp_path / "bars.csv"
+    rows = ["timestamp,symbol,timeframe,open,high,low,close,volume"]
+    for i in range(4):
+        rows.append(f"{1704067200000 + i * 3600000},AAA/USD,1h,100,101,99,100.5,10")
+    csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    panel = load_panel({"data_path": str(csv_path)})
+    assert _provenance_decision(panel.provenance).eligible is True

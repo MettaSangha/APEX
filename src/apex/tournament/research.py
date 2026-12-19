@@ -343,9 +343,29 @@ def load_panel(config: Mapping[str, Any]) -> Panel:
             frame = pd.read_csv(path)
         normalized = normalize_bars(frame)
         panel = build_panel(normalized)
+        # APEX-002: declared bar sources must survive into
+        # provenance so the canonical decision can cap the
+        # lifecycle: multi-source bars (which can include synthetic
+        # rows) declare "mixed", a single declared source declares
+        # itself; overwriting either with the file path would
+        # launder ambiguous/synthetic provenance into declared-real
+        # local_file evidence. No source column: the file path is
+        # the declared source, as before.
+        declared_sources = (
+            set(normalized["source"].dropna().astype(str))
+            if "source" in normalized
+            else set()
+        )
+        if len(declared_sources) > 1:
+            declared_source = "mixed"
+        elif declared_sources:
+            declared_source = next(iter(declared_sources))
+        else:
+            declared_source = path
         provenance = {
             "source_type": "local_file",
-            "source": path,
+            "source": declared_source,
+            "path": path,
             "source_sha256": _sha256_file(path),
             "rows": int(len(normalized)),
             "symbols": list(panel.symbols),

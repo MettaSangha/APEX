@@ -17,11 +17,15 @@ with dated labels.
   Tournament config validation fails closed on unknown keys, non-boolean
   flags, and malformed values. Registry rejects promotion-eligible
   status and validation evidence on synthetic, conflicting, malformed,
-  or unknown provenance (explicit synthetic markers in any form,
-  including nested declarations, fail closed); historical rows are
+  or unknown provenance (explicit synthetic markers in any form
+  within the documented normalization contract, including nested
+  and homoglyph declarations, fail closed; ambiguous/conflicting/
+  duplicate source declarations fail closed identically at every
+  gate); historical rows are
   preserved and fail closed at promotion and best-run selection.
   Marker matching folds keys and values (Unicode NFKC, accents,
-  zero-width characters, camelCase, case/separators), scans every
+  zero-width characters, camelCase, case/separators, confusable
+  homoglyphs), scans every
   provenance string value under any key except free-text
   `notes`/`description`, and treats a synthetic-bearing key with any
   non-false value (empty containers included) as synthetic; substring

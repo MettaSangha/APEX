@@ -147,10 +147,12 @@ assigns `PAPER_TRADING` itself: it caps candidates at
 `APPROVED_FOR_REVIEW` (non-synthetic source plus named review approval) or
 `CONDITIONALLY_ACCEPTED`, and synthetic, conflicting, malformed,
 or unknown provenance is categorically ineligible for both paper trading
-and review approval — explicit synthetic markers in any form fail
-closed at recording, evidence qualification, promotion, and best-run
-selection. Matching folds keys and values (Unicode NFKC, accents,
-zero-width characters, camelCase, case/separators) and scans every
+and review approval — explicit synthetic markers in any form within
+the documented normalization contract fail closed at recording,
+evidence qualification, promotion, and best-run selection. Matching
+folds keys and values (Unicode NFKC, accents, zero-width characters,
+camelCase, case/separators, Cyrillic/Greek confusable homoglyphs) and
+scans every
 string value in the provenance structure under any key, except
 free-text `notes`/`description` strings; a synthetic-bearing key with
 any value that is not an explicit false form (empty containers

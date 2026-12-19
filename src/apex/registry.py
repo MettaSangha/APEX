@@ -87,9 +87,17 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 #    (accent folding: "synthétic" -> "synthetic"), then NFC. Zero-width
 #    and soft-hyphen characters (U+200B-U+200D, U+2060, U+FEFF, U+00AD)
 #    are removed wherever they appear, including inside a token.
-#    Homoglyph/confusable folding is deliberately NOT performed: a
-#    lookalike declaration is unknown provenance and fails closed at
-#    the eligibility layer instead of being guessed at.
+#    Confusable folding: common Cyrillic/Greek/Latin lookalikes are
+#    mapped to their Latin skeleton (UTS#39-style subset: Cyrillic
+#    ѕ/е/с/р/а/о/у/х/і/ј/һ/т/н/к/м/в, Greek ο/ρ/τ/υ/χ/ι/κ/ν/ε/α/η/μ/ω,
+#    and similar), so a visually identical homoglyph declaration
+#    ("ѕynthetic", "pаper_trading") folds to the same token as the
+#    ASCII spelling and fails closed identically. Encoded or split
+#    markers (percent/base64 encoding, literal \uXXXX, HTML entities,
+#    leet, ["syn", "thetic"]) are NOT decoded: no supported consumer
+#    interprets them, so they are caller obfuscation equivalent to
+#    omission — a documented caller-attestation residual
+#    (APEX-010/011), not a form this contract claims to catch.
 # 2. Case folding: Unicode casefold after normalization.
 # 3. Key normalization: camelCase boundaries split (isSynthetic ->
 #    is_synthetic; paperTradingEligible -> paper_trading_eligible;
@@ -125,21 +133,85 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 # 8. Malformed/ambiguous treatment: conflicting declarations resolve
 #    toward ineligible; unknown source types, missing/malformed
 #    provenance, excessive nesting, and ambiguous sources
-#    (mixed/unknown/empty) are ineligible. Eligible provenance must
-#    be positively declared real: a recognized source_type
+#    (mixed/unknown/empty) are ineligible. ALL source/source_type
+#    declarations anywhere in the structure must agree and each be
+#    eligible: a recognized source_type does not short-circuit an
+#    ambiguous or conflicting source/origin/sources declaration, and
+#    multiple distinct source values conflict. Duplicate keys that
+#    normalize to the same provenance key (source/Source) with
+#    differing values are a conflict, identically at every gate and
+#    independent of insertion/serialization order; duplicates that
+#    agree are not a conflict. Eligible provenance must be positively
+#    declared real: a recognized source_type
 #    (local_file/exchange/public_exchange/market_data/
 #    real_market_data) or structured source+fingerprint. Ordinary
 #    COMPLETED/REJECTED recording is unaffected; historical records
 #    are preserved and fail closed at promotion gates.
 # 9. Resume claims: only claim-bearing keys are inspected
-#    (lifecycle/life_cycle/status/state values normalizing to
-#    paper_trading; truthy paper_trading_eligible or paper_trading
-#    keys in any spelling). Free text mentioning PAPER_TRADING
-#    (e.g. lifecycle_cap_reason) is not a claim.
+#    (lifecycle/life_cycle/status/state/promotion values normalizing
+#    to paper_trading, including list/set forms and promotion
+#    to/target forms; truthy keys whose tokens contain paper +
+#    trading/trade in any spelling, e.g. eligibleForPaperTrading,
+#    canPaperTrade). Free text mentioning PAPER_TRADING (e.g.
+#    lifecycle_cap_reason, promotion_requirements) is not a claim.
 # ---------------------------------------------------------------------------
 
 _ZERO_WIDTH = dict.fromkeys(
     map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None
+)
+
+#: Confusable skeleton (UTS#39-style subset): Cyrillic/Greek/Latin
+#: lookalikes mapped to the Latin letter they visually impersonate.
+#: Applied after casefolding, so only lowercase forms are listed.
+#: This makes a homoglyph declaration ("ѕynthetic" with Cyrillic
+#: dze, "pаper_trading" with Cyrillic a) fold to the same token as
+#: the ASCII spelling, instead of slipping past as an unknown key.
+_CONFUSABLES = str.maketrans(
+    {
+        # Cyrillic lookalikes.
+        "\u0430": "a",  # а
+        "\u0435": "e",  # е
+        "\u043e": "o",  # о
+        "\u0440": "p",  # р
+        "\u0441": "c",  # с
+        "\u0443": "y",  # у
+        "\u0445": "x",  # х
+        "\u0455": "s",  # ѕ
+        "\u0456": "i",  # і
+        "\u0458": "j",  # ј
+        "\u04bb": "h",  # һ
+        "\u0442": "t",  # т
+        "\u043d": "h",  # н (visual H)
+        "\u043a": "k",  # к
+        "\u043c": "m",  # м
+        "\u0432": "b",  # в (visual B)
+        "\u0433": "r",  # г
+        "\u0501": "d",  # ԁ
+        "\u051d": "w",  # ԝ
+        # Greek lookalikes.
+        "\u03b1": "a",  # α
+        "\u03b5": "e",  # ε
+        "\u03b9": "i",  # ι
+        "\u03ba": "k",  # κ
+        "\u03bd": "v",  # ν
+        "\u03bf": "o",  # ο
+        "\u03c1": "p",  # ρ
+        "\u03c4": "t",  # τ
+        "\u03c5": "u",  # υ
+        "\u03c7": "x",  # χ
+        "\u03b3": "y",  # γ
+        "\u03b7": "n",  # η
+        "\u03bc": "u",  # μ
+        "\u03c9": "w",  # ω
+        "\u03b2": "b",  # β
+        # Latin/IPA lookalikes.
+        "\u0251": "a",  # ɑ
+        "\u0261": "g",  # ɡ
+        "\u0269": "i",  # ɩ
+        "\u2113": "l",  # ℓ
+        "\u028f": "y",  # ʏ
+        "\u0274": "n",  # ɴ
+    }
 )
 
 
@@ -147,19 +219,23 @@ def _fold_text(value: str) -> str:
     """Canonical form for provenance/claim matching (APEX-002).
 
     NFKC (fullwidth and compatibility forms fold to ASCII), zero-width
-    removal, accent stripping (``synthétic`` -> ``synthetic``), and
-    casefolding. Applied identically to keys and string values so a
-    declaration cannot hide behind encoding or spelling form. This is
-    deliberately not confusable/homoglyph folding: a Cyrillic lookalike
-    is a different declaration, and unknown provenance fails closed at
-    the eligibility layer regardless.
+    removal, accent stripping (``synthétic`` -> ``synthetic``),
+    casefolding, and confusable-skeleton folding (Cyrillic/Greek
+    lookalikes map to the Latin letter they impersonate, so
+    ``ѕynthetic`` -> ``synthetic``). Applied identically to keys and
+    string values so a declaration cannot hide behind encoding,
+    spelling, or homoglyph form.
     """
     folded = unicodedata.normalize("NFKC", value).translate(_ZERO_WIDTH)
     decomposed = unicodedata.normalize("NFD", folded)
     stripped = "".join(
         ch for ch in decomposed if unicodedata.category(ch) != "Mn"
     )
-    return unicodedata.normalize("NFC", stripped).casefold()
+    return (
+        unicodedata.normalize("NFC", stripped)
+        .casefold()
+        .translate(_CONFUSABLES)
+    )
 
 
 def _text_tokens(value: str) -> list[str]:
@@ -178,7 +254,8 @@ def _text_tokens(value: str) -> list[str]:
     # lower/digit -> Upper, and acronym -> Word (XMLData -> XML Data).
     spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", stripped)
     spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
-    return re.findall(r"[^\W_]+", spaced.casefold(), flags=re.UNICODE)
+    folded = spaced.casefold().translate(_CONFUSABLES)
+    return re.findall(r"[^\W_]+", folded, flags=re.UNICODE)
 
 
 def _normalized_key(key: Any) -> str:
@@ -221,6 +298,23 @@ _RECOGNIZED_SOURCE_TYPES = frozenset(
 #: Source values that do not identify a specific origin. "mixed" can
 #: hide a synthetic component among real ones, so it is ambiguous.
 _AMBIGUOUS_SOURCES = frozenset({"", "mixed", "unknown", "none", "null"})
+
+#: Provenance keys where duplicate normalized spellings in one mapping
+#: (``source``/``Source``) with differing values are a conflict: the
+#: canonical decision must not depend on insertion or JSON
+#: serialization order. Synthetic-bearing keys are checked as well.
+_DUPLICATE_CHECKED_KEYS = frozenset(
+    {
+        "source",
+        "origin",
+        "sources",
+        "source_type",
+        "data_source",
+        "fingerprint",
+        "provenance",
+        "dataset",
+    }
+)
 
 
 def _synthetic_flag_is_truthy(value: Any) -> bool:
@@ -375,7 +469,24 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
             False, False, "dataset provenance is missing or malformed"
         )
     declared_source_types: set[str] = set()
+    declared_sources: set[str] = set()
     malformed: list[str] = []
+    conflicts: list[str] = []
+
+    def declare_source(value: Any, key_name: str) -> None:
+        if not isinstance(value, str):
+            malformed.append(f"{key_name} is not a string")
+            return
+        normalized = _normalized_value(value)
+        if normalized in _AMBIGUOUS_SOURCES:
+            # Ambiguous source (mixed/unknown/empty) can hide a
+            # synthetic component; it disqualifies regardless of any
+            # recognized source_type declared alongside it.
+            conflicts.append(
+                f"{key_name} declaration {value!r} is ambiguous"
+            )
+        else:
+            declared_sources.add(normalized)
 
     def walk(node: Any, depth: int, seen: set) -> None:
         if depth > 10:
@@ -393,6 +504,25 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
         if id(node) in seen:
             return
         seen.add(id(node))
+        # Duplicate keys that normalize to the same provenance key
+        # (source/Source) with differing values are a conflict:
+        # the verdict must not depend on insertion or JSON
+        # serialization order. Duplicates that agree are fine.
+        seen_keys: dict[str, str] = {}
+        for key, value in node.items():
+            normalized_key = _normalized_key(key)
+            if normalized_key in _DUPLICATE_CHECKED_KEYS or (
+                "synthetic" in "".join(normalized_key.split("_"))
+            ):
+                try:
+                    canonical = _canonical(value)
+                except (TypeError, ValueError):
+                    canonical = repr(value)
+                previous = seen_keys.setdefault(normalized_key, canonical)
+                if previous != canonical:
+                    conflicts.append(
+                        f"duplicate {normalized_key} declarations conflict"
+                    )
         for key, value in node.items():
             normalized_key = _normalized_key(key)
             if normalized_key in {"source_type", "data_source"}:
@@ -403,8 +533,7 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
                     # "local file" all declare local_file.
                     declared_source_types.add(_normalized_value(value))
             elif normalized_key in {"source", "origin"}:
-                if not isinstance(value, str):
-                    malformed.append(f"{normalized_key} is not a string")
+                declare_source(value, normalized_key)
             elif normalized_key in {"provenance", "dataset"}:
                 if not isinstance(value, (Mapping, list, tuple)):
                     malformed.append(f"{normalized_key} is not a mapping")
@@ -413,6 +542,10 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
                     isinstance(item, (str, Mapping)) for item in value
                 ):
                     malformed.append("sources is not a list of declarations")
+                else:
+                    for item in value:
+                        if isinstance(item, str):
+                            declare_source(item, "sources")
             if isinstance(value, (Mapping, list, tuple)):
                 walk(value, depth + 1, seen)
 
@@ -423,6 +556,18 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
             False,
             "dataset provenance is malformed: "
             + "; ".join(sorted(set(malformed))),
+        )
+    if len(declared_sources) > 1:
+        conflicts.append(
+            "source declarations conflict: "
+            + ", ".join(sorted(declared_sources))
+        )
+    if conflicts:
+        return ProvenanceDecision(
+            False,
+            False,
+            "dataset provenance declarations conflict or are ambiguous: "
+            + "; ".join(sorted(set(conflicts))),
         )
     if len(declared_source_types) > 1:
         return ProvenanceDecision(
@@ -465,17 +610,20 @@ def _manifest_claims_paper_trading(
     """Canonical resume-claim decision under the contract above (§9).
 
     True when a manifest structure claims paper-trading status:
-    lifecycle/life_cycle/status/state values normalizing to
-    paper_trading in any spelling (paper-trading, "paper trading",
-    paperTrading, fullwidth, zero-width), truthy
-    paper_trading_eligible or paper_trading keys in any spelling,
-    nested at any depth. Free text mentioning PAPER_TRADING (e.g.
-    lifecycle_cap_reason) is not a claim. Tournament resume consumes
-    this decision and does not reinterpret manifest claims itself.
+    lifecycle/life_cycle/status/state/promotion values normalizing
+    to paper_trading in any spelling (paper-trading, "paper
+    trading", paperTrading, fullwidth, zero-width, homoglyph),
+    including list/set forms and promotion to/target forms; or a
+    truthy key whose folded tokens contain paper + trading/trade
+    (paper_trading_eligible, eligibleForPaperTrading, canPaperTrade)
+    in any spelling, nested at any depth. Free text mentioning
+    PAPER_TRADING (e.g. lifecycle_cap_reason, promotion_requirements)
+    is not a claim. Tournament resume consumes this decision and
+    does not reinterpret manifest claims itself.
     """
     if _depth > 20:
         return True
-    if isinstance(node, (list, tuple)):
+    if isinstance(node, (list, tuple, set, frozenset)):
         if _seen is None:
             _seen = set()
         if id(node) in _seen:
@@ -494,21 +642,59 @@ def _manifest_claims_paper_trading(
     _seen.add(id(node))
     for key, value in node.items():
         normalized_key = _normalized_key(key)
-        if normalized_key in {"lifecycle", "life_cycle", "status", "state"}:
-            if isinstance(value, str) and (
-                _normalized_value(value) == "paper_trading"
-                or "".join(_text_tokens(value)) == "papertrading"
-            ):
-                return True
+        key_tokens = normalized_key.split("_") if normalized_key else []
         if normalized_key in {
-            "paper_trading_eligible",
-            "paper_trading",
-        } and _synthetic_flag_is_truthy(value):
+            "lifecycle",
+            "life_cycle",
+            "status",
+            "state",
+            "promotion",
+        } and _value_claims_paper_trading(value):
             return True
-        if isinstance(value, (Mapping, list, tuple)) and (
+        # Any truthy paper+trading/trade key is an eligibility claim,
+        # whatever its exact spelling or word order.
+        joined_key = "".join(key_tokens)
+        if (
+            (
+                "paper" in key_tokens
+                and ("trading" in key_tokens or "trade" in key_tokens)
+            )
+            or "papertrading" in joined_key
+            or "papertrade" in joined_key
+        ) and _synthetic_flag_is_truthy(value):
+            return True
+        if isinstance(value, (Mapping, list, tuple, set, frozenset)) and (
             _manifest_claims_paper_trading(value, _depth + 1, _seen)
         ):
             return True
+    return False
+
+
+def _value_claims_paper_trading(value: Any, _depth: int = 0) -> bool:
+    """True when a lifecycle/status/promotion value claims paper trading.
+
+    String, list/set, and promotion-mapping (to/target/status/...)
+    forms, all under the canonical folding (homoglyphs included).
+    """
+    if _depth > 20:
+        return True
+    if isinstance(value, str):
+        return (
+            _normalized_value(value) == "paper_trading"
+            or "".join(_text_tokens(value)) == "papertrading"
+        )
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(
+            _value_claims_paper_trading(item, _depth + 1) for item in value
+        )
+    if isinstance(value, Mapping):
+        return any(
+            _normalized_key(key)
+            in {"to", "target", "status", "lifecycle", "life_cycle", "state",
+                "destination"}
+            and _value_claims_paper_trading(item, _depth + 1)
+            for key, item in value.items()
+        )
     return False
 
 
