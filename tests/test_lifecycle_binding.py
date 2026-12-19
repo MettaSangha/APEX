@@ -1965,3 +1965,192 @@ def test_rereview6_shared_dag_provenance_still_eligible(tmp_path):
         )
         registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
         assert registry.is_promoted(run_id) is True
+
+
+# --- Re-review #7 (1W): unbounded recursion on deep acyclic provenance ---
+# _contains_cycle recursed without a depth bound or memoization and ran
+# before every other check, so deep acyclic provenance (depth >= ~500)
+# crashed the canonical decision with RecursionError instead of failing
+# closed, and a doubling DAG took exponential time. Every provenance /
+# config / dataset / metrics / manifest walk must be iterative,
+# depth-bounded, and DAG-memoized: excessive depth is ineligible /
+# RegistryError, never RecursionError, in bounded time.
+
+def _deep_provenance(depth):
+    node = {"provider": "binance"}
+    for _ in range(depth):
+        node = {"provenance": node}
+    return {"source_type": "local_file", "source": "fixture.csv", **node}
+
+
+def _deep_mapping(depth):
+    node = {"leaf": 1}
+    for _ in range(depth):
+        node = {"nested": node}
+    return node
+
+
+def _doubling_dag(depth):
+    node = {"provider": "binance"}
+    for _ in range(depth):
+        node = {"provenance": node, "dataset": node}
+    return node
+
+
+@pytest.mark.parametrize("depth", [100, 500, 2000])
+def test_rereview7_deep_acyclic_provenance_decision_fails_closed(depth):
+    import time
+
+    from apex.registry import _provenance_decision
+
+    start = time.monotonic()
+    decision = _provenance_decision(_deep_provenance(depth))
+    assert time.monotonic() - start < 5
+    assert decision.eligible is False
+    assert decision.reason  # ineligible with a reason, not a crash
+
+
+def test_rereview7_doubling_dag_decision_bounded_time():
+    import time
+
+    from apex.registry import _provenance_decision
+
+    dataset = {
+        "source_type": "local_file", "source": "fixture.csv",
+        "provenance": _doubling_dag(22),
+    }
+    start = time.monotonic()
+    decision = _provenance_decision(dataset)
+    assert time.monotonic() - start < 5
+    assert decision.eligible is False  # nested too deeply / unverifiable
+
+
+@pytest.mark.parametrize("status", ["COMPLETED", "VALIDATED"])
+def test_rereview7_deep_dataset_record_fails_cleanly(tmp_path, status):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr7-deep-dataset")
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+                dataset=_deep_provenance(2000), status=status,
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("field", ["config", "metrics"])
+def test_rereview7_deep_config_metrics_record_fails_cleanly(tmp_path, field):
+    kwargs = {"config": {"x": 1}, "metrics": {"sharpe": 1.0}}
+    kwargs[field] = _deep_mapping(2000)
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr7-deep-field")
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, dataset=_real_dataset(), status="COMPLETED",
+                recorded_by="alice", **kwargs,
+            )
+
+
+def test_rereview7_doubling_dag_config_record_bounded_time(tmp_path):
+    import time
+
+    dag = {"leaf": 1}
+    for _ in range(22):
+        dag = {"left": dag, "right": dag}
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr7-dag-config")
+        start = time.monotonic()
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config=dag, metrics={"sharpe": 1.0},
+                dataset=_real_dataset(), status="COMPLETED",
+                recorded_by="alice",
+            )
+        assert time.monotonic() - start < 10
+
+
+def test_rereview7_moderately_nested_config_still_records(tmp_path):
+    # The depth bound must not reject legitimate shallow nesting.
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr7-shallow")
+        run_id = registry.record_run(
+            experiment, config=_deep_mapping(50),
+            metrics={"sharpe": 1.0}, dataset=_real_dataset(),
+            status="COMPLETED", recorded_by="alice",
+        )
+        assert registry.get_run(run_id).status == "COMPLETED"
+
+
+def test_rereview7_deep_provenance_lifecycle_caps_not_crashes():
+    from apex.registry import _provenance_decision
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    decision = _lifecycle_decision(
+        validation_passed=True,
+        source_type="local_file",
+        config={
+            "approve_for_review": True,
+            "approved_by": "owner",
+            "approval_ref": "AUTH-1",
+        },
+        synthetic=not _provenance_decision(_deep_provenance(2000)).eligible,
+    )
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
+def test_rereview7_deep_and_dag_manifest_claim_scan_bounded():
+    import time
+
+    from apex.registry import _manifest_claims_paper_trading
+
+    deep = {"status": "COMPLETED"}
+    node = deep
+    for _ in range(2000):
+        node["nested"] = {}
+        node = node["nested"]
+    start = time.monotonic()
+    assert _manifest_claims_paper_trading(deep) is True  # refuse resume
+    assert time.monotonic() - start < 5
+
+    dag = {"status": "COMPLETED"}
+    for _ in range(22):
+        dag = {"left": dag, "right": dag}
+    start = time.monotonic()
+    _manifest_claims_paper_trading(dag)  # must terminate quickly either way
+    assert time.monotonic() - start < 5
+
+
+def test_rereview7_pipeline_jsonable_deep_and_dag_bounded():
+    import time
+
+    from apex.tournament.pipeline import _jsonable
+
+    with pytest.raises(ValueError):
+        _jsonable(_deep_mapping(2000))
+    dag = {"leaf": 1}
+    for _ in range(22):
+        dag = {"left": dag, "right": dag}
+    start = time.monotonic()
+    with pytest.raises(ValueError):
+        _jsonable(dag)
+    assert time.monotonic() - start < 10
+    assert _jsonable(_deep_mapping(50))  # shallow still works
+
+
+def test_rereview7_cyclic_plus_deep_fails_cleanly(tmp_path):
+    from apex.registry import _provenance_decision
+
+    cyclic = _deep_provenance(500)
+    node = cyclic
+    while "provenance" in node:
+        node = node["provenance"]
+    node["provenance"] = cyclic  # cycle at the bottom of a deep chain
+    decision = _provenance_decision(cyclic)
+    assert decision.eligible is False
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr7-cyclic-deep")
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+                dataset=cyclic, status="COMPLETED", recorded_by="alice",
+            )
