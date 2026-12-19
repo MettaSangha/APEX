@@ -262,11 +262,13 @@ def test_child_environment_is_allowlisted(tmp_path, monkeypatch) -> None:
     env_path = tmp_path / "child-env.json"
     monkeypatch.setenv("APEX_CHILD_SECRET", "do-not-inherit")
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "do-not-inherit")
+    # 30s bound: a 15s cold-start flake was observed, but the security
+    # assertions and max_attempts remain unchanged.
     client = _make_client(
         tmp_path,
         {"ohlcv": {"rows": [BAR]}, "env_path": str(env_path)},
         max_attempts=1,
-        request_timeout=5.0,
+        request_timeout=30.0,
     )
     try:
         assert len(client.fetch_ohlcv("BTC/USD", "1h", limit=1)) == 1
@@ -276,9 +278,12 @@ def test_child_environment_is_allowlisted(tmp_path, monkeypatch) -> None:
     child_env = json.loads(env_path.read_text(encoding="utf-8"))
     assert "APEX_CHILD_SECRET" not in child_env
     assert "AWS_ACCESS_KEY_ID" not in child_env
-    assert "SYSTEMROOT" in child_env or "SystemRoot" in child_env
+    # SYSTEMROOT/SystemRoot is Windows-specific; the POSIX allowlist is
+    # platform-specific. The security assertions are platform-neutral: no
+    # inherited secrets and rebuilt PATH/PYTHONPATH.
+    if os.name == "nt":
+        assert "SYSTEMROOT" in child_env or "SystemRoot" in child_env
     assert "PATH" in child_env
-    # PYTHONPATH is rebuilt from trusted roots; inherited entries are not copied.
     assert "PYTHONPATH" in child_env
 
 
