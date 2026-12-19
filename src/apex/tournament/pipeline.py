@@ -28,7 +28,10 @@ from ..registry import (
     ExperimentNotFound,
     ExperimentRegistry,
     RegistryError,
-    _is_synthetic_dataset,
+    _manifest_claims_paper_trading,
+    _normalized_key,
+    _normalized_value,
+    _provenance_decision,
     _synthetic_flag_is_truthy,
 )
 from . import stats as stats_lib
@@ -284,10 +287,14 @@ def _lifecycle_decision(
     synthetic source, explicit review approval with named approver) or
     CONDITIONALLY_ACCEPTED. Synthetic or unknown-source evidence is
     categorically ineligible for both paper trading and review
-    approval, under any configuration.
+    approval, under any configuration. ``synthetic`` carries the
+    canonical registry provenance decision (not eligible == True)
+    from the caller; this function does not reinterpret provenance.
     """
     normalized = (
-        source_type.strip().lower() if isinstance(source_type, str) else None
+        _normalized_value(source_type) or None
+        if isinstance(source_type, str)
+        else None
     )
     decision: dict[str, Any] = {
         "source_type": normalized,
@@ -921,46 +928,9 @@ def _statistical_audit(
     }
 
 
-def _claims_paper_trading(node: Any, _depth: int = 0, _seen: set | None = None) -> bool:
-    """True when a manifest structure claims paper-trading status.
-
-    Normalized (strip/case) lifecycle values, nested lifecycle fields,
-    and truthy paper_trading_eligible claims all count. A tournament
-    manifest can never legitimately contain any of them (APEX-002).
-    """
-    if _depth > 20:
-        return True
-    if isinstance(node, (list, tuple)):
-        if _seen is None:
-            _seen = set()
-        if id(node) in _seen:
-            return False
-        _seen.add(id(node))
-        return any(_claims_paper_trading(item, _depth + 1, _seen) for item in node)
-    if not isinstance(node, Mapping):
-        return False
-    if _seen is None:
-        _seen = set()
-    if id(node) in _seen:
-        return False
-    _seen.add(id(node))
-    for key, value in node.items():
-        normalized_key = key.strip().lower() if isinstance(key, str) else ""
-        if (
-            normalized_key == "lifecycle"
-            and isinstance(value, str)
-            and value.strip().upper() == "PAPER_TRADING"
-        ):
-            return True
-        if normalized_key == "paper_trading_eligible" and _synthetic_flag_is_truthy(
-            value
-        ):
-            return True
-        if isinstance(value, (Mapping, list, tuple)) and _claims_paper_trading(
-            value, _depth + 1, _seen
-        ):
-            return True
-    return False
+# Resume claim detection is the canonical registry decision under the
+# APEX-002 normalization contract; pipeline does not reinterpret claims.
+_claims_paper_trading = _manifest_claims_paper_trading
 
 
 def _verify_resume_bundle(
@@ -1166,7 +1136,14 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             )
 
         panel = load_panel(config)
-        source_type = panel.provenance.get("source_type")
+        source_type = next(
+            (
+                value
+                for key, value in panel.provenance.items()
+                if _normalized_key(key) == "source_type"
+            ),
+            None,
+        )
         quality = panel.quality()
         folds = make_folds(
             len(panel),
@@ -1823,9 +1800,12 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     validation_passed=True,
                     source_type=source_type,
                     config=config,
-                    # Full provenance scan: truthy/nested synthetic
-                    # markers fail closed, not only synthetic is True.
-                    synthetic=_is_synthetic_dataset(panel.provenance),
+                    # Canonical provenance decision (registry.py):
+                    # synthetic or otherwise ineligible provenance
+                    # caps the lifecycle; no local reinterpretation.
+                    synthetic=not _provenance_decision(
+                        panel.provenance
+                    ).eligible,
                 )
                 candidate["lifecycle"] = decision["lifecycle"]
                 candidate["source_type"] = decision["source_type"]

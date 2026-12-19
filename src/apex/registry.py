@@ -24,8 +24,10 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -69,27 +71,144 @@ PROMOTION_ELIGIBLE_STATUSES = frozenset({"VALIDATED", "PROMOTABLE", "READY_FOR_P
 
 _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 
-_ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"), None)
+# ---------------------------------------------------------------------------
+# APEX-002 normalization contract (canonical; defined before implementation)
+#
+# Every provenance and lifecycle-claim decision in APEX — recording a
+# promotion-eligible status, evidence qualification, promotion,
+# best-run selection, tournament lifecycle capping, and resume-manifest
+# claim refusal — is made by the canonical decision functions in this
+# module (_provenance_decision, _manifest_claims_paper_trading) under
+# this single contract. No downstream path re-normalizes, reinterprets,
+# or bypasses them.
+#
+# 1. Unicode normalization: NFKC first (fullwidth/compatibility forms
+#    fold to ASCII), then NFD with combining-mark (Mn) stripping
+#    (accent folding: "synthétic" -> "synthetic"), then NFC. Zero-width
+#    and soft-hyphen characters (U+200B-U+200D, U+2060, U+FEFF, U+00AD)
+#    are removed wherever they appear, including inside a token.
+#    Homoglyph/confusable folding is deliberately NOT performed: a
+#    lookalike declaration is unknown provenance and fails closed at
+#    the eligibility layer instead of being guessed at.
+# 2. Case folding: Unicode casefold after normalization.
+# 3. Key normalization: camelCase boundaries split (isSynthetic ->
+#    is_synthetic; paperTradingEligible -> paper_trading_eligible;
+#    acronym boundaries XMLData -> xml_data), then every run of
+#    non-alphanumeric characters (underscore, hyphen, space, dot,
+#    slash, colon...) is a separator. Canonical key form is folded
+#    tokens joined by "_". The same tokenization applies to declared
+#    string values (localFile / LOCAL-FILE / "local file" all declare
+#    local_file; paper-trading / "paper trading" / paperTrading all
+#    claim paper_trading).
+# 4. Whitespace/separators: leading/trailing whitespace is ignored;
+#    internal separator runs collapse. Concatenated forms with no
+#    separator (syntheticdata, papertrading) match by substring /
+#    concatenation, so removing a separator cannot hide a marker.
+# 5. Synthetic indication: after folding, any occurrence of the
+#    substring "synthetic" in the alphanumeric stream of a string
+#    value counts, under any key, nested at any depth — except the
+#    free-text allowlist below. Substring matching is deliberately
+#    fail-closed: filenames/unrelated words containing it
+#    (photosynthetic.csv, nonsynthetic) are treated as synthetic.
+# 6. Synthetic-bearing keys: a key whose folded tokens contain
+#    "synthetic" (synthetic, isSynthetic, syntheticFlag, synthétic)
+#    with any value that is not an explicit false form counts.
+#    Explicit false forms are exactly: False, None, numeric zero,
+#    and the strings false/no/n/0/none/null/off (folded). Everything
+#    else explicit — true/yes/1, empty containers, empty string,
+#    bytes, objects, NaN — is ambiguous/malformed and fails closed.
+# 7. Free-text allowlist (narrow): only the keys "notes" and
+#    "description", and only when the value is a string or a list of
+#    strings, may mention synthetic data without declaring it.
+#    Structured values under those keys are scanned normally. No
+#    other key is exempt.
+# 8. Malformed/ambiguous treatment: conflicting declarations resolve
+#    toward ineligible; unknown source types, missing/malformed
+#    provenance, excessive nesting, and ambiguous sources
+#    (mixed/unknown/empty) are ineligible. Eligible provenance must
+#    be positively declared real: a recognized source_type
+#    (local_file/exchange/public_exchange/market_data/
+#    real_market_data) or structured source+fingerprint. Ordinary
+#    COMPLETED/REJECTED recording is unaffected; historical records
+#    are preserved and fail closed at promotion gates.
+# 9. Resume claims: only claim-bearing keys are inspected
+#    (lifecycle/life_cycle/status/state values normalizing to
+#    paper_trading; truthy paper_trading_eligible or paper_trading
+#    keys in any spelling). Free text mentioning PAPER_TRADING
+#    (e.g. lifecycle_cap_reason) is not a claim.
+# ---------------------------------------------------------------------------
+
+_ZERO_WIDTH = dict.fromkeys(
+    map(ord, "\u200b\u200c\u200d\u2060\ufeff\u00ad"), None
+)
 
 
+def _fold_text(value: str) -> str:
+    """Canonical form for provenance/claim matching (APEX-002).
+
+    NFKC (fullwidth and compatibility forms fold to ASCII), zero-width
+    removal, accent stripping (``synthétic`` -> ``synthetic``), and
+    casefolding. Applied identically to keys and string values so a
+    declaration cannot hide behind encoding or spelling form. This is
+    deliberately not confusable/homoglyph folding: a Cyrillic lookalike
+    is a different declaration, and unknown provenance fails closed at
+    the eligibility layer regardless.
+    """
+    folded = unicodedata.normalize("NFKC", value).translate(_ZERO_WIDTH)
+    decomposed = unicodedata.normalize("NFD", folded)
+    stripped = "".join(
+        ch for ch in decomposed if unicodedata.category(ch) != "Mn"
+    )
+    return unicodedata.normalize("NFC", stripped).casefold()
+
+
+def _text_tokens(value: str) -> list[str]:
+    """Folded alphanumeric tokens, with camelCase boundaries split.
+
+    ``isSynthetic`` -> [is, synthetic]; ``paperTradingEligible`` ->
+    [paper, trading, eligible]; ``data_origin``/``data-origin`` ->
+    [data, origin]; ``synthétic`` -> [synthetic].
+    """
+    folded = unicodedata.normalize("NFKC", value).translate(_ZERO_WIDTH)
+    decomposed = unicodedata.normalize("NFD", folded)
+    stripped = "".join(
+        ch for ch in decomposed if unicodedata.category(ch) != "Mn"
+    )
+    # Split camelCase before casefolding destroys the boundary:
+    # lower/digit -> Upper, and acronym -> Word (XMLData -> XML Data).
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", stripped)
+    spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
+    return re.findall(r"[^\W_]+", spaced.casefold(), flags=re.UNICODE)
+
+
+def _normalized_key(key: Any) -> str:
+    """Canonical ``snake_case`` form of a mapping key, or "" if not text."""
+    if not isinstance(key, str):
+        return ""
+    return "_".join(_text_tokens(key))
+
+
+def _normalized_value(value: Any) -> str:
+    """Canonical ``snake_case`` form of a declared string value."""
+    if not isinstance(value, str):
+        return ""
+    return "_".join(_text_tokens(value))
+
+
+#: Explicit false forms for a synthetic/eligible marker. Anything else
+#: explicit — including empty containers and the empty string — is
+#: ambiguous and fails closed.
 _SYNTHETIC_FALSE_STRINGS = frozenset(
-    {"", "false", "no", "n", "0", "none", "null", "off"}
+    {"false", "no", "n", "0", "none", "null", "off"}
 )
 
-#: Provenance-bearing keys whose string values are checked for a synthetic
-#: token. Free-text keys (notes, descriptions) are deliberately excluded so
-#: a legitimate run mentioning the word is not misclassified.
-_PROVENANCE_KEYS = frozenset(
-    {
-        "source",
-        "sources",
-        "source_type",
-        "data_source",
-        "provenance",
-        "dataset",
-        "origin",
-    }
-)
+#: Free-text keys whose *string* values may mention synthetic data
+#: without declaring it (e.g. notes="compared to a synthetic
+#: baseline"). The exemption is string-only: structured values under
+#: these keys are scanned like everything else. Every other string
+#: value in a dataset/provenance structure is scanned for a synthetic
+#: indication, under any key.
+_FREE_TEXT_KEYS = frozenset({"notes", "description"})
 
 #: Source types recognized as declared real (non-synthetic) provenance.
 #: Anything else declared as a source_type is unknown and fails closed
@@ -109,9 +228,10 @@ def _synthetic_flag_is_truthy(value: Any) -> bool:
 
     Canonical ``True``/``False`` behave as expected; explicit false forms
     (``"false"``, ``0``, ``"no"``, ``None``, absent) are not synthetic.
-    Every other explicit value — ``"true"``, ``1``, ``"yes"``, or any
-    ambiguous non-empty marker — is treated as synthetic. An explicit
-    synthetic declaration is never ignored on type strictness.
+    Every other explicit value — ``"true"``, ``1``, ``"yes"``, empty
+    containers, the empty string, or any ambiguous marker — is treated
+    as synthetic. An explicit synthetic declaration is never ignored on
+    type strictness, and a malformed one is never treated as absent.
     """
     if value is None or value is False:
         return False
@@ -121,22 +241,30 @@ def _synthetic_flag_is_truthy(value: Any) -> bool:
         # NaN compares unequal to itself; ambiguous markers fail closed.
         return value != 0 or value != value
     if isinstance(value, str):
-        normalized = value.translate(_ZERO_WIDTH).strip().lower()
-        return normalized not in _SYNTHETIC_FALSE_STRINGS
-    return bool(value)
+        return _fold_text(value).strip() not in _SYNTHETIC_FALSE_STRINGS
+    # Bytes, containers (empty included), objects, anything else explicit:
+    # not an explicit false form, so fail closed.
+    return True
 
 
 def _indicates_synthetic(value: Any) -> bool:
-    """True when a provenance string carries ``synthetic`` as a token.
+    """True when a string carries a synthetic indication in any form.
 
-    Covers ``"synthetic"``, ``"synthetic:seed=1"``, ``"synthetic_data"``
-    and path-like variants, case/whitespace-insensitively.
+    After folding (NFKC, accents, zero-width, case), any occurrence of
+    the substring ``synthetic`` in the alphanumeric stream counts:
+    ``"synthetic"``, ``"synthetic:seed=1"``, ``"synthetic_data"``,
+    concatenated ``"syntheticdata"``, ``"synthetic\\u200bdata"``,
+    ``"synthétic"``, and path-like variants. Substring matching is a
+    deliberate fail-closed decision: filenames or unrelated words
+    containing the substring (``photosynthetic.csv``,
+    ``nonsynthetic``) also fail closed outside the free-text
+    allowlist, because distinguishing declaration from coincidence in
+    provenance fields is exactly the ambiguity APEX-002 removes.
     """
     if not isinstance(value, str):
         return False
-    normalized = value.translate(_ZERO_WIDTH).strip().lower()
-    tokens = "".join(ch if ch.isalnum() else " " for ch in normalized).split()
-    return "synthetic" in tokens
+    alphanumeric = "".join(_text_tokens(value))
+    return "synthetic" in alphanumeric
 
 
 def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = None) -> bool:
@@ -144,15 +272,24 @@ def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = Non
 
     APEX-002: synthetic evidence is categorically ineligible for
     promotion-eligible status and promotion. Any explicit synthetic
-    indication in any form counts — truthy ``synthetic`` flags of any
-    type, synthetic tokens in source/source_type variants, and markers
-    nested inside provenance/dataset structures (scanned recursively).
-    Conflicting declarations resolve toward synthetic: a synthetic
-    marker anywhere overrides synthetic=false / local_file claims.
+    indication in any form counts: keys and values are folded (NFKC,
+    accents, zero-width, camelCase splitting, case) before matching;
+    a synthetic-bearing key (``synthetic``, ``isSynthetic``,
+    ``synthetic_flag``, ``synthétic``...) with any value that is not an
+    explicit false form counts, empty containers included; and every
+    string value in the structure — under any key, nested at any
+    depth — is scanned for a synthetic indication, except free-text
+    ``notes``/``description`` strings. Conflicting declarations
+    resolve toward synthetic: a marker anywhere overrides
+    synthetic=false / local_file claims. This is the single shared
+    function for registry gates and tournament lifecycle capping.
     """
     if _depth > 10:
         # Pathologically nested provenance cannot be verified clean.
         return True
+    if isinstance(dataset, str):
+        # Bare string inside a nested list, e.g. sources=["synthetic"].
+        return _indicates_synthetic(dataset)
     if isinstance(dataset, (list, tuple)):
         if _seen is None:
             _seen = set()
@@ -170,26 +307,27 @@ def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = Non
         return False
     _seen.add(id(dataset))
     for key, value in dataset.items():
-        normalized_key = (
-            key.translate(_ZERO_WIDTH).strip().lower()
-            if isinstance(key, str)
-            else ""
-        )
-        key_tokens = (
-            "".join(
-                ch if ch.isalnum() else " " for ch in normalized_key
-            ).split()
-            if normalized_key
-            else []
-        )
+        normalized_key = _normalized_key(key)
+        key_tokens = normalized_key.split("_") if normalized_key else []
+        # Synthetic-bearing key in any form (synthetic, isSynthetic,
+        # syntheticFlag, synthétic): any non-false value counts.
         if "synthetic" in key_tokens and _synthetic_flag_is_truthy(value):
             return True
-        if normalized_key in _PROVENANCE_KEYS and _indicates_synthetic(value):
+        # A key that itself declares synthetic origin with a truthy
+        # value, e.g. {"syntheticdata": true} after concatenation.
+        if "synthetic" in "".join(key_tokens) and _synthetic_flag_is_truthy(
+            value
+        ):
             return True
-        if normalized_key in _PROVENANCE_KEYS and isinstance(value, (list, tuple)):
-            # Lists containing markers, e.g. sources=["fixture", "synthetic"].
-            if any(_indicates_synthetic(item) for item in value):
+        # Every string value is scanned, under any key, except
+        # free-text notes/description strings.
+        if isinstance(value, str) and normalized_key not in _FREE_TEXT_KEYS:
+            if _indicates_synthetic(value):
                 return True
+        if normalized_key in _FREE_TEXT_KEYS and isinstance(
+            value, (list, tuple)
+        ) and all(isinstance(item, str) for item in value):
+            continue  # free-text list of strings: same exemption
         if isinstance(value, (Mapping, list, tuple)) and _is_synthetic_dataset(
             value, _depth + 1, _seen
         ):
@@ -197,27 +335,45 @@ def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = Non
     return False
 
 
-def _provenance_ineligibility_reason(dataset: Any) -> str | None:
-    """Why dataset provenance cannot support promotion, or None if eligible.
+@dataclass(frozen=True)
+class ProvenanceDecision:
+    """Canonical APEX-002 provenance decision (see contract above).
 
-    APEX-002 fail-closed rule: synthetic, conflicting, malformed, and
-    unknown/ambiguous provenance are all ineligible at every promotion
-    gate (recording a promotion-eligible status, evidence
-    qualification, promotion, best_run). Ordinary COMPLETED/REJECTED
-    recording is unaffected, so historical and synthetic records are
-    preserved — they simply can never be certified.
-
-    Eligible provenance is positively declared real data: a recognized
-    source_type, or structured panel provenance naming a specific
-    source with a fingerprint. Caller attestation limits remain (a
-    caller can lie about a local file); what is enforced is that no
-    explicit, conflicting, malformed, or unknown declaration slips
-    through on form.
+    ``eligible`` is the only promotion-relevant verdict; ``synthetic``
+    distinguishes explicit synthetic indication from other
+    ineligibility (unknown/malformed/conflicting); ``reason`` is the
+    human-readable ineligibility reason or None; ``source_type`` is
+    the single declared normalized source type, if any.
     """
+
+    eligible: bool
+    synthetic: bool
+    reason: str | None
+    source_type: str | None = None
+
+
+def _provenance_decision(dataset: Any) -> ProvenanceDecision:
+    """THE canonical provenance decision for every APEX-002 gate.
+
+    Recording a promotion-eligible status, evidence qualification,
+    promotion, best-run selection, and tournament lifecycle capping
+    all consume this decision; none re-normalizes or reinterprets
+    provenance. Synthetic, conflicting, malformed, and
+    unknown/ambiguous provenance are ineligible. Ordinary
+    COMPLETED/REJECTED recording is unaffected, so historical and
+    synthetic records are preserved — they simply can never be
+    certified. Caller attestation limits remain (a caller can lie
+    about a local file); what is enforced is that no explicit,
+    conflicting, malformed, or unknown declaration slips through on
+    form.
+    """
+
     if _is_synthetic_dataset(dataset):
-        return "dataset is synthetic"
+        return ProvenanceDecision(False, True, "dataset is synthetic")
     if not isinstance(dataset, Mapping) or not dataset:
-        return "dataset provenance is missing or malformed"
+        return ProvenanceDecision(
+            False, False, "dataset provenance is missing or malformed"
+        )
     declared_source_types: set[str] = set()
     malformed: list[str] = []
 
@@ -238,22 +394,14 @@ def _provenance_ineligibility_reason(dataset: Any) -> str | None:
             return
         seen.add(id(node))
         for key, value in node.items():
-            normalized_key = (
-                key.translate(_ZERO_WIDTH).strip().lower()
-                if isinstance(key, str)
-                else ""
-            )
+            normalized_key = _normalized_key(key)
             if normalized_key in {"source_type", "data_source"}:
                 if not isinstance(value, str) or not value.strip():
                     malformed.append(f"{normalized_key} is not a non-empty string")
                 else:
-                    declared_source_types.add(
-                        value.translate(_ZERO_WIDTH)
-                        .strip()
-                        .lower()
-                        .replace("-", "_")
-                        .replace(" ", "_")
-                    )
+                    # Folded token form: localFile / LOCAL-FILE /
+                    # "local file" all declare local_file.
+                    declared_source_types.add(_normalized_value(value))
             elif normalized_key in {"source", "origin"}:
                 if not isinstance(value, str):
                     malformed.append(f"{normalized_key} is not a string")
@@ -270,29 +418,98 @@ def _provenance_ineligibility_reason(dataset: Any) -> str | None:
 
     walk(dataset, 0, set())
     if malformed:
-        return "dataset provenance is malformed: " + "; ".join(sorted(set(malformed)))
+        return ProvenanceDecision(
+            False,
+            False,
+            "dataset provenance is malformed: "
+            + "; ".join(sorted(set(malformed))),
+        )
     if len(declared_source_types) > 1:
-        return (
+        return ProvenanceDecision(
+            False,
+            False,
             "dataset provenance declarations conflict: "
-            + ", ".join(sorted(declared_source_types))
+            + ", ".join(sorted(declared_source_types)),
         )
     if declared_source_types:
         declared = next(iter(declared_source_types))
         if declared not in _RECOGNIZED_SOURCE_TYPES:
-            return f"dataset source_type {declared!r} is unknown"
-        return None
+            return ProvenanceDecision(
+                False, False, f"dataset source_type {declared!r} is unknown", declared
+            )
+        return ProvenanceDecision(True, False, None, declared)
     # Structured panel provenance: a specific named source plus a
     # fingerprint positively declares origin without a source_type.
-    source = dataset.get("source")
-    fingerprint = dataset.get("fingerprint")
+    # Keys are matched in normalized form (source/fingerprint in any
+    # case/camelCase/unicode spelling).
+    by_normalized_key = {
+        _normalized_key(key): value for key, value in dataset.items()
+    }
+    source = by_normalized_key.get("source")
+    fingerprint = by_normalized_key.get("fingerprint")
     if (
         isinstance(source, str)
-        and source.translate(_ZERO_WIDTH).strip().lower() not in _AMBIGUOUS_SOURCES
+        and _normalized_value(source) not in _AMBIGUOUS_SOURCES
         and isinstance(fingerprint, str)
         and fingerprint.strip()
     ):
-        return None
-    return "dataset provenance is unknown or ambiguous"
+        return ProvenanceDecision(True, False, None)
+    return ProvenanceDecision(
+        False, False, "dataset provenance is unknown or ambiguous"
+    )
+
+
+def _manifest_claims_paper_trading(
+    node: Any, _depth: int = 0, _seen: set | None = None
+) -> bool:
+    """Canonical resume-claim decision under the contract above (§9).
+
+    True when a manifest structure claims paper-trading status:
+    lifecycle/life_cycle/status/state values normalizing to
+    paper_trading in any spelling (paper-trading, "paper trading",
+    paperTrading, fullwidth, zero-width), truthy
+    paper_trading_eligible or paper_trading keys in any spelling,
+    nested at any depth. Free text mentioning PAPER_TRADING (e.g.
+    lifecycle_cap_reason) is not a claim. Tournament resume consumes
+    this decision and does not reinterpret manifest claims itself.
+    """
+    if _depth > 20:
+        return True
+    if isinstance(node, (list, tuple)):
+        if _seen is None:
+            _seen = set()
+        if id(node) in _seen:
+            return False
+        _seen.add(id(node))
+        return any(
+            _manifest_claims_paper_trading(item, _depth + 1, _seen)
+            for item in node
+        )
+    if not isinstance(node, Mapping):
+        return False
+    if _seen is None:
+        _seen = set()
+    if id(node) in _seen:
+        return False
+    _seen.add(id(node))
+    for key, value in node.items():
+        normalized_key = _normalized_key(key)
+        if normalized_key in {"lifecycle", "life_cycle", "status", "state"}:
+            if isinstance(value, str) and (
+                _normalized_value(value) == "paper_trading"
+                or "".join(_text_tokens(value)) == "papertrading"
+            ):
+                return True
+        if normalized_key in {
+            "paper_trading_eligible",
+            "paper_trading",
+        } and _synthetic_flag_is_truthy(value):
+            return True
+        if isinstance(value, (Mapping, list, tuple)) and (
+            _manifest_claims_paper_trading(value, _depth + 1, _seen)
+        ):
+            return True
+    return False
 
 
 def _identity_key(value: str) -> str:
@@ -301,7 +518,7 @@ def _identity_key(value: str) -> str:
     Separation enforces distinct strings, not distinct humans (see module
     docstring); normalization just removes the cheapest disguises.
     """
-    return value.translate(_ZERO_WIDTH).strip().casefold()
+    return _fold_text(value).strip()
 
 
 def utcnow() -> str:
@@ -701,7 +918,7 @@ class ExperimentRegistry:
             )
         dataset_dict, dataset_fingerprint = _normalize_dataset(dataset)
         if status in PROMOTION_ELIGIBLE_STATUSES:
-            reason = _provenance_ineligibility_reason(dataset_dict)
+            reason = _provenance_decision(dataset_dict).reason
             if reason is not None:
                 raise RegistryError(
                     f"status {status} cannot be recorded: {reason}; "
@@ -909,7 +1126,7 @@ class ExperimentRegistry:
             evidence_dataset = json.loads(row["dataset_json"])
         except (TypeError, ValueError):
             evidence_dataset = None
-        reason = _provenance_ineligibility_reason(evidence_dataset)
+        reason = _provenance_decision(evidence_dataset).reason
         if reason is not None:
             raise RegistryError(
                 f"validation evidence run is ineligible: {reason}; "
@@ -1066,7 +1283,7 @@ class ExperimentRegistry:
                 continue
             if not run.recorded_by or not run.recorded_by.strip():
                 continue
-            if _provenance_ineligibility_reason(run.dataset) is not None:
+            if not _provenance_decision(run.dataset).eligible:
                 continue
             try:
                 self._validate_validation_evidence(
@@ -1113,7 +1330,7 @@ class ExperimentRegistry:
         if not isinstance(approval_ref, str) or not approval_ref.strip():
             raise InvalidPromotion("approval_ref is required")
         run = self.get_run(run_id)
-        reason = _provenance_ineligibility_reason(run.dataset)
+        reason = _provenance_decision(run.dataset).reason
         if reason is not None:
             raise InvalidPromotion(
                 f"run provenance is ineligible: {reason}; synthetic, "

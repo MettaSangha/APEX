@@ -147,9 +147,24 @@ assigns `PAPER_TRADING` itself: it caps candidates at
 `APPROVED_FOR_REVIEW` (non-synthetic source plus named review approval) or
 `CONDITIONALLY_ACCEPTED`, and synthetic, conflicting, malformed,
 or unknown provenance is categorically ineligible for both paper trading
-and review approval — explicit synthetic markers in any form (truthy
-flags, source tokens, nested declarations) fail closed at recording,
-evidence qualification, promotion, and best-run selection. Promotion thresholds have
+and review approval — explicit synthetic markers in any form fail
+closed at recording, evidence qualification, promotion, and best-run
+selection. Matching folds keys and values (Unicode NFKC, accents,
+zero-width characters, camelCase, case/separators) and scans every
+string value in the provenance structure under any key, except
+free-text `notes`/`description` strings; a synthetic-bearing key with
+any value that is not an explicit false form (empty containers
+included) also fails closed. Substring matching is deliberately
+fail-closed: a filename or unrelated word containing "synthetic"
+outside free text is treated as synthetic. One canonical provenance
+decision function in `registry.py`, under a documented normalization
+contract (Unicode NFKC/accent folding, zero-width removal, camelCase
+and separator/case folding, malformed/ambiguous declarations fail
+closed), governs recording, evidence qualification, promotion,
+best-run selection, tournament lifecycle capping, and resume-claim
+refusal; no path reinterprets provenance downstream. The free-text
+allowlist is narrow: only `notes`/`description` strings (or lists of
+strings) are exempt from the synthetic scan. Promotion thresholds have
 immutable policy floors — configuration may tighten them, never weaken them.
 These identities are
 attested strings, **not authenticated humans** — separation of duties is

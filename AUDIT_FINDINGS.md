@@ -90,10 +90,14 @@ approval and paper trading under any configuration; immutable policy
 floors at existing threshold defaults (tighten-only); strict tournament
 config validation; registry rejects promotion-eligible status and
 validation evidence on synthetic, conflicting, malformed, or unknown
-provenance (explicit synthetic markers in any form, nested included)
-and refuses promotion/best-run selection of legacy ineligible rows
-without modifying them; resume refuses normalized/nested
-`PAPER_TRADING` and `paper_trading_eligible` manifest claims. Reproduction tests: `tests/test_lifecycle_binding.py`.
+provenance (explicit synthetic markers in any form, nested included;
+keys/values folded for Unicode NFKC, accents, zero-width characters,
+camelCase, and case/separators; every provenance string value scanned
+under any key except free-text `notes`/`description`; substring
+matches fail closed) and refuses promotion/best-run selection of
+legacy ineligible rows without modifying them; resume refuses
+normalized/nested `PAPER_TRADING` and `paper_trading_eligible`
+manifest claims. Reproduction tests: `tests/test_lifecycle_binding.py`.
 Residuals: attestation is not authentication; a local-file panel's
 provenance is still caller-attested; evidence semantic relevance remains
 human attestation (APEX-011 scope).

@@ -20,8 +20,16 @@ with dated labels.
   or unknown provenance (explicit synthetic markers in any form,
   including nested declarations, fail closed); historical rows are
   preserved and fail closed at promotion and best-run selection.
-  Resume refuses manifests claiming `PAPER_TRADING` in any normalized
-  or nested form, including `paper_trading_eligible` claims.
+  Marker matching folds keys and values (Unicode NFKC, accents,
+  zero-width characters, camelCase, case/separators), scans every
+  provenance string value under any key except free-text
+  `notes`/`description`, and treats a synthetic-bearing key with any
+  non-false value (empty containers included) as synthetic; substring
+  matches outside free text fail closed. Resume refuses manifests
+  claiming `PAPER_TRADING` in any normalized or nested form,
+  including `paper_trading_eligible` claims. All gates consume one
+  canonical provenance decision under a documented normalization
+  contract; the free-text allowlist is only `notes`/`description`.
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 
