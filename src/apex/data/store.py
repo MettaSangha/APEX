@@ -17,7 +17,7 @@ import numpy as np
 import pandas as pd
 
 from .adapter import DataValidationError
-from .timeframes import _timeframe_ms
+from .timeframes import _timeframe_ms, first_grid_bar, grid_bar_count
 
 SCHEMA_VERSION = "1"
 
@@ -269,31 +269,6 @@ class LocalDataStore:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
-
-_WEEK_MS = 604_800_000
-_DAY_MS = 86_400_000
-
-
-def first_grid_bar(start: int, timeframe_ms: int) -> int:
-    """Return the first regular grid bar at or after ``start``.
-
-    Binance 1w candles open Monday 00:00 UTC. The epoch week is Thursday, so
-    the weekly grid uses a four-day offset.
-    """
-    if timeframe_ms == _WEEK_MS:
-        return start + ((4 * _DAY_MS - start) % _WEEK_MS)
-    return start + ((-start) % timeframe_ms)
-
-
-def grid_bar_count(start: int, end: int, timeframe_ms: int) -> int:
-    """Number of regular grid bars in the half-open [start, end) range."""
-    if end <= start or timeframe_ms <= 0:
-        return 0
-    first = first_grid_bar(start, timeframe_ms)
-    if first >= end:
-        return 0
-    return (end - 1 - first) // timeframe_ms + 1
-
 
 def _validate_timeframe(timeframe: str) -> int:
     try:

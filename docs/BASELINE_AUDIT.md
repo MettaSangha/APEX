@@ -5,6 +5,11 @@
 **Branch:** `main`  
 **Baseline commit:** the commit that adds this document (verify with `git log -1 --oneline`)
 
+> **Historical baseline snapshot — not current.** This audit covers the
+> original repository scaffold at 2026-12-04 and a different repository state;
+> it is not the cleanroom PR #5. Current cleanroom evidence is in
+> `docs/CURRENT_PR5.md`, `docs/DEVELOPMENT_LEDGER.md`, and the PR #5 body.
+
 ## 1. Scope and ordering
 
 The user ordered: workspace verification and baseline audit **before implementation**. This baseline covers the repository scaffold, configuration validation, the public-only safety boundary, and smoke tests. It does **not** yet contain real research, backtest, or paper-trading execution paths. Those are next, behind the same safety contract.
@@ -87,6 +92,8 @@ The baseline audit prerequisite was therefore satisfied before the first commit,
 - Credential-like keys (`api_key`, `apikey`, `secret`, `password`, `private_key`, `token`) are rejected anywhere in the parsed config.
 - The pytest conftest blocks socket connections for non-integration tests, so the baseline cannot silently require a network.
 - The Binance.US data adapter is a scaffold: it constructs a `ccxt.binanceus` spot exchange and exposes only the allowed public methods, but it is not yet wired into research, backtest, or paper execution.
+
+> Change after this baseline: the in-process `PublicExchangeView`/`enforce_public_only` helpers were removed because they retained the raw exchange and allowed recovery through attributes/introspection. The production data path now uses a process-isolated gateway child that owns the exchange and exposes a strict JSON-RPC allowlist. See `docs/DEVELOPMENT_LEDGER.md`.
 
 ## 5. Cross-workspace facts (read-only; no writes made)
 
