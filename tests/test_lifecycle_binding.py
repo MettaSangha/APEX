@@ -2507,3 +2507,164 @@ def test_rereview9_failure_handler_size_guards_events(tmp_path, monkeypatch):
     # Oversized file is treated as unreadable, not read whole: the prior
     # row is not carried over.
     assert "cycle_started" not in events
+
+
+# --- Re-review #10: folding-expansion cache retention (1Z) + transient (2Z) ---
+
+_EXPANDER = "\ufdfa"  # NFKC/casefold expands ~18x per char
+
+
+def test_rereview10_expander_strings_not_retained_in_caches():
+    from apex.registry import _fold_text, _text_tokens
+
+    _fold_text.cache_clear()
+    _text_tokens.cache_clear()
+    for i in range(128):
+        # Exactly at the old 4,096-char cache threshold: input length
+        # was bounded, retained folded/token bytes were not (~127MB).
+        value = _EXPANDER * 4090 + f"{i:06d}"
+        assert len(value) == 4096
+        _fold_text(value)
+        _text_tokens(value)
+    # Deterministic retention bound: expanding (non-ASCII) strings are
+    # never admitted to either cache, whatever their input length.
+    assert _fold_text.cache_info().currsize == 0
+    assert _text_tokens.cache_info().currsize == 0
+
+
+def test_rereview10_expander_via_decision_not_retained():
+    from apex.registry import _fold_text, _provenance_decision, _text_tokens
+
+    _fold_text.cache_clear()
+    _text_tokens.cache_clear()
+    for i in range(32):
+        dataset = _real_dataset()
+        dataset["provider"] = _EXPANDER * 4090 + f"{i:06d}"
+        assert _provenance_decision(dataset).eligible is False
+    assert _fold_text.cache_info().currsize == 0
+    assert _text_tokens.cache_info().currsize == 0
+
+
+def test_rereview10_ascii_small_strings_still_cached():
+    from apex.registry import _fold_text, _text_tokens
+
+    _fold_text.cache_clear()
+    _text_tokens.cache_clear()
+    assert _fold_text("Local_File") == "local_file"
+    assert _fold_text("Local_File") == "local_file"
+    assert _text_tokens("isSynthetic") == ("is", "synthetic")
+    assert _fold_text.cache_info().hits >= 1
+    assert _fold_text.cache_info().currsize == 1
+    assert _text_tokens.cache_info().currsize == 1
+    # Non-ASCII folding still correct, just never retained.
+    assert _fold_text("Synthétic") == "synthetic"
+    assert _fold_text.cache_info().currsize == 1
+
+
+def test_rereview10_expander_decision_transient_bounded():
+    import time
+    import tracemalloc
+
+    from apex.registry import _provenance_decision
+
+    dataset = _real_dataset()
+    dataset["provider"] = _EXPANDER * 200_000  # 600KB UTF-8, in budget
+    tracemalloc.start()
+    started = time.monotonic()
+    decision = _provenance_decision(dataset)
+    elapsed = time.monotonic() - started
+    _current, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert decision.eligible is False
+    # Pre-fix: 19.5s and +120MB RSS from repeated token-tuple folding.
+    assert elapsed < 5.0
+    assert peak < 32 * 1024 * 1024
+
+
+def test_rereview10_expander_manifest_scan_bounded():
+    import time
+
+    from apex.registry import _manifest_claims_paper_trading
+
+    manifest = {"status": "completed", "provider": _EXPANDER * 200_000}
+    started = time.monotonic()
+    claims = _manifest_claims_paper_trading(manifest)
+    elapsed = time.monotonic() - started
+    # Long structured manifest values refuse resume (fail closed)
+    # without folding-expansion amplification.
+    assert claims is True
+    assert elapsed < 5.0
+
+
+def test_rereview10_expander_record_validated_rejected_fast(tmp_path):
+    import time
+
+    dataset = _real_dataset()
+    dataset["provider"] = _EXPANDER * 200_000
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("expander-validated")
+        evidence = registry.record_run(
+            experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+            dataset=_real_dataset(), status="COMPLETED",
+            recorded_by="alice",
+        )
+        started = time.monotonic()
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+                dataset=dataset, status="VALIDATED",
+                recorded_by="alice", **_validation(evidence),
+            )
+        assert time.monotonic() - started < 5.0
+        # Ordinary COMPLETED recording of the same dataset is preserved.
+        run_id = registry.record_run(
+            experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+            dataset=dataset, status="COMPLETED", recorded_by="alice",
+        )
+        assert len(registry.get_run(run_id).dataset["provider"]) == 200_000
+
+
+def test_rereview10_long_declaration_and_key_fail_closed():
+    from apex.registry import _provenance_decision
+
+    dataset = _real_dataset()
+    dataset["provider"] = "a" * 5000  # ASCII but beyond declaration bound
+    assert _provenance_decision(dataset).eligible is False
+    dataset = _real_dataset()
+    dataset[_EXPANDER * 5000] = "x"
+    assert _provenance_decision(dataset).eligible is False
+    dataset = _real_dataset()
+    dataset["source"] = "/" + "a" * 5000 + ".csv"
+    assert _provenance_decision(dataset).eligible is False
+
+
+def test_rereview10_legit_shapes_still_eligible():
+    from apex.registry import _provenance_decision
+
+    dataset = _real_dataset()
+    dataset["provider"] = "binance-us"
+    assert _provenance_decision(dataset).eligible is True
+    # Long free text is exempt from the declaration bound and not folded.
+    dataset = _real_dataset()
+    dataset["notes"] = _EXPANDER * 100_000
+    assert _provenance_decision(dataset).eligible is True
+    # Path-like source within the bound remains eligible.
+    dataset = _real_dataset()
+    dataset["source"] = "/" + "a" * 3000 + ".csv"
+    assert _provenance_decision(dataset).eligible is True
+
+
+def test_rereview10_long_fold_is_bounded_and_discriminating():
+    import time
+
+    from apex.registry import _fold_text, _normalized_value
+
+    started = time.monotonic()
+    folded = _fold_text(_EXPANDER * 100_000)
+    assert time.monotonic() - started < 5.0
+    assert len(folded) < 128
+    assert folded == _fold_text(_EXPANDER * 100_000)
+    assert folded != _fold_text(_EXPANDER * 100_000 + "x")
+    normalized = _normalized_value("a" * 100_000)
+    assert len(normalized) < 128
+    assert normalized != _normalized_value("a" * 99_999 + "b")
