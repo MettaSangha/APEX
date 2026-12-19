@@ -1180,3 +1180,268 @@ def test_rereview3_sourceless_file_panel_remains_eligible(tmp_path):
     csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     panel = load_panel({"data_path": str(csv_path)})
     assert _provenance_decision(panel.provenance).eligible is True
+
+
+# --- APEX-002 re-review #4 correction (Findings 1T/2T/3T) -----------------
+# Endgame principle: whitelist eligibility. Promotion-eligible provenance
+# must match a recognized schema (explicit allowlist of structured keys
+# and value shapes inventoried from in-repo producers); any structured
+# key outside the allowlist, any mixed/unknown/synthetic token in a
+# string value outside free text, and any non-ASCII key or non-ASCII
+# value outside path-like/free-text fields is ineligible. Ordinary
+# COMPLETED recording is preserved.
+
+_REREVIEW4_DECLARATION_KEYS = [
+    "data_origin", "provenance_type", "origin_type", "kind", "generator",
+    "provider", "feed", "vendor", "channel", "dataset_source",
+    "source_name", "origin_source", "origin_kind", "feed_type",
+]
+
+_REREVIEW4_INELIGIBLE_DATASETS = (
+    [
+        {"source_type": "local_file", "source": "fixture.csv", key: value}
+        for key in _REREVIEW4_DECLARATION_KEYS
+        for value in ("mixed", "unknown")
+    ]
+    + [
+        # Concatenated declaration keys are outside the allowlist.
+        {"source_type": "local_file", "source": "fixture.csv", "sourcetype": "csv"},
+        {"source_type": "local_file", "source": "fixture.csv", "datasource": "mixed"},
+        {"source_type": "local_file", "source": "fixture.csv", "sourceorigin": "unknown"},
+        # Nested / list-nested other-name declarations.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"data_origin": "mixed"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "sources": [{"data_origin": "mixed"}]},
+        # Duplicate normalized other-name keys with differing values.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "data_origin": "exchange", "DataOrigin": "local_file"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provider": "binance", "Provider": "coinbase"},
+        # Ambiguous token forms under the canonical key.
+        {"source_type": "local_file", "source": "mixed_sources"},
+        {"source_type": "local_file", "source": "unknown-origin"},
+        {"source_type": "local_file", "source": "mixed/unknown"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"source": "mixed_sources"}},
+        # Structured keys outside the allowlist, any depth.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "collector": "binance"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "custom_field": 123},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"vendor_id": "x"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"nested": {"source_type": "local_file"}}},
+        # Wrong value shapes for allowlisted keys.
+        {"source_type": "local_file", "source": "fixture.csv", "rows": "100"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "symbols": "AAA/USD"},
+        {"source_type": "local_file", "source": "fixture.csv", "timeframe": 123},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "rows_by_symbol": {"AAA/USD": "100"}},
+    ]
+    + [
+        # 2T: confusables beyond the prior subset, as key and as value.
+        {"source_type": "local_file", "source": "fixture.csv", variant: True}
+        for variant in (
+            "synth\u0259tic", "synthet\u0131c", "syntheti\u03f2",
+            "s\u04efthetic", "sy\u014bthetic", "syn\u0167hetic",
+            "syn\u0127etic", "\u057dynthetic",
+        )
+    ]
+    + [
+        {"source_type": "local_file", "source": "fixture.csv",
+         "data_origin": variant}
+        for variant in (
+            "synth\u0259tic", "synthet\u0131c", "syntheti\u03f2",
+            "s\u04efthetic", "sy\u014bthetic", "syn\u0167hetic",
+            "syn\u0127etic", "\u057dynthetic",
+        )
+    ]
+    + [
+        # Non-ASCII keys / values outside path-like and free-text fields.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "provenance": {"\u00fcber": "x"}},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "venue": "binance\u00fc"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "timeframe": "1h\u00fc"},
+        {"source_type": "local_file", "source": "fixture.csv",
+         "symbols": ["AAA\u00fc/USD"]},
+    ]
+)
+
+
+@pytest.mark.parametrize("variant", _REREVIEW4_INELIGIBLE_DATASETS)
+def test_rereview4_ineligible_rejected_at_record(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr4-record")
+    with registry:
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_variant_dataset(variant, "rr4-record-fp"),
+                status="VALIDATED", recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW4_INELIGIBLE_DATASETS)
+def test_rereview4_ineligible_rejected_as_evidence(tmp_path, variant):
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("rr4-evidence")
+        evidence = registry.record_run(
+            experiment, config={"evidence": True}, metrics={"sharpe": 1.0},
+            dataset=_variant_dataset(variant, "rr4-evidence-fp"),
+            status="COMPLETED", recorded_by="validation-harness",
+        )
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=_real_dataset(), status="VALIDATED",
+                recorded_by="alice",
+            )
+
+
+@pytest.mark.parametrize("variant", _REREVIEW4_INELIGIBLE_DATASETS)
+def test_rereview4_ineligible_rejected_at_promote_and_best_run(tmp_path, variant):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr4-promote")
+    with registry:
+        run_id = registry.record_run(
+            experiment, config={"x": 1},
+            metrics={"sharpe": 2.0, **_validation(evidence)},
+            dataset=_real_dataset(), status="VALIDATED", recorded_by="alice",
+        )
+        registry._conn.execute(
+            "UPDATE runs SET dataset_json = ? WHERE run_id = ?",
+            (json.dumps(_variant_dataset(variant, "rr4-promote-fp")), run_id),
+        )
+        registry._conn.commit()
+        with pytest.raises(InvalidPromotion):
+            registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is False
+        assert registry.best_run(experiment) is None
+
+
+@pytest.mark.parametrize("variant", _REREVIEW4_INELIGIBLE_DATASETS)
+def test_rereview4_ineligible_caps_lifecycle_order_independent(variant):
+    from apex.registry import _provenance_decision
+    from apex.tournament.pipeline import _lifecycle_decision
+
+    dataset = _variant_dataset(variant, "rr4-lifecycle-fp")
+    round_tripped = json.loads(json.dumps(dataset, sort_keys=True))
+    assert _provenance_decision(dataset).eligible is False
+    assert _provenance_decision(round_tripped).eligible is False
+    decision = _lifecycle_decision(
+        validation_passed=True, source_type="local_file",
+        synthetic=not _provenance_decision(dataset).eligible,
+        config={"allow_paper_trading": True, "approve_for_review": True,
+                "approved_by": "owner", "approval_ref": "AUTH-TEST"},
+    )
+    assert decision["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert decision["paper_trading_eligible"] is False
+
+
+@pytest.mark.parametrize(
+    "dataset",
+    [
+        # build_panel provenance shape (backtest/panel.py).
+        {"source": "binanceus.public", "symbols": ["AAA/USD"], "rows": 100,
+         "rows_by_symbol": {"AAA/USD": 100}, "aligned_rows": 100,
+         "timeframe": "1h", "start_ms": 1704067200000,
+         "end_ms": 1704070800000, "fingerprint": "sha256:abc",
+         "alignment": "intersection", "dropped_rows": {"AAA/USD": 0}},
+        # load_panel local_file merged shape (tournament/research.py).
+        {"source_type": "local_file", "source": "data/bars.csv",
+         "path": "data/bars.csv", "source_sha256": "abc123", "rows": 100,
+         "symbols": ["AAA/USD"], "timeframe": "1h",
+         "rows_by_symbol": {"AAA/USD": 100}, "aligned_rows": 100,
+         "start_ms": 1704067200000, "end_ms": 1704070800000,
+         "alignment": "intersection", "dropped_rows": {"AAA/USD": 0}},
+        # CLI _dataset_from_report shape (cli.py).
+        {"source": "exchange", "symbol": "AAA/USD", "timeframe": "1h",
+         "start_ms": 1704067200000, "end_ms": 1704070800000, "rows": 100,
+         "first_timestamp": "2024-01-01T00:00:00Z",
+         "last_timestamp": "2024-01-01T01:00:00Z",
+         "store_path": "data/apex.sqlite3"},
+        # Prior legitimate declaration-extra shapes remain eligible.
+        {"source_type": "local_file", "source": "fixture.csv",
+         "data_origin": "exchange"},
+        {"source_type": "exchange", "source": "binanceus.public",
+         "kind": "market_data"},
+        {"source": "binanceus.public", "generator": "exchange-feed"},
+        # Unicode in path-like fields and free text remains legitimate.
+        {"source_type": "local_file", "source": "data/b\u00e4rs.csv",
+         "path": "data/b\u00e4rs.csv",
+         "notes": "caf\u00e9 fixture, compared to synthetic baseline"},
+    ],
+)
+def test_rereview4_legitimate_in_repo_shapes_still_promote(tmp_path, dataset):
+    registry, experiment, evidence = _registry_with_evidence(tmp_path, "rr4-legit")
+    with registry:
+        run_id = registry.record_run(
+            experiment, config={"x": 1},
+            metrics={"sharpe": 1.5, **_validation(evidence)},
+            dataset=_variant_dataset(dataset, "rr4-legit-fp"),
+            status="VALIDATED", recorded_by="alice",
+        )
+        assert registry.best_run(experiment).run_id == run_id
+        registry.promote(run_id, approved_by="owner", approval_ref="AUTH-1")
+        assert registry.is_promoted(run_id) is True
+
+
+_REREVIEW4_RESUME_TAMPER_CANDIDATES = [
+    {"promotion_status": "paper_trading"},
+    {"lifecycle_status": "paper_trading"},
+    {"current_status": "paper_trading"},
+    {"target_status": "paper_trading"},
+    {"stage": "paper_trading"},
+    {"promotion": {"next": "paper_trading"}},
+    {"status": {"value": "paper_trading"}},
+    {"p\u0259per_trading_eligible": True},
+    {"next_stage": "paper_trading"},
+    {"promotion_target": "paper_trading"},
+    {"lifecycle": "paper_trading_pending"},
+    {"stage": "PAPER-TRADING"},
+]
+
+
+@pytest.mark.parametrize("candidate", _REREVIEW4_RESUME_TAMPER_CANDIDATES)
+def test_rereview4_resume_rejects_paper_claim_variants(tmp_path, candidate):
+    from apex.tournament.pipeline import _verify_resume_bundle
+
+    config = _default_config(_config(tmp_path, "TEST-002-RESUME-RR4"))
+    existing = {
+        "status": "COMPLETED",
+        "cycle_id": "TEST-002-RESUME-RR4",
+        "config": config,
+        "candidates": [candidate],
+    }
+    reason = _verify_resume_bundle(tmp_path, existing, "TEST-002-RESUME-RR4", config)
+    assert reason is not None
+    assert "PAPER_TRADING" in reason
+
+
+def test_rereview4_resume_legitimate_candidate_not_a_paper_claim(tmp_path):
+    from apex.tournament.pipeline import _verify_resume_bundle
+
+    config = _default_config(_config(tmp_path, "TEST-002-RESUME-RR4-LEGIT"))
+    existing = {
+        "status": "COMPLETED",
+        "cycle_id": "TEST-002-RESUME-RR4-LEGIT",
+        "config": config,
+        "candidates": [
+            {
+                "lifecycle": "APPROVED_FOR_REVIEW",
+                "status": "COMPLETED",
+                "stage": "validation",
+                "paper_trading_eligible": False,
+                "lifecycle_cap_reason": "PAPER_TRADING requires registry promotion",
+            }
+        ],
+    }
+    reason = _verify_resume_bundle(
+        tmp_path, existing, "TEST-002-RESUME-RR4-LEGIT", config
+    )
+    assert reason is None or "claims PAPER_TRADING" not in reason
