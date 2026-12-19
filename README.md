@@ -196,7 +196,9 @@ provenance/config/dataset/metrics/manifest walks are iterative or
 depth-bounded (nesting bound 100, expansion budget 100,000 nodes
 and 8,000,000 expanded UTF-8 string bytes counted per occurrence,
 so aliased/shared strings expand rather than hide) with DAG
-memoization and memoized string folding: excessive depth or
+memoization and byte-bounded memoized string folding (only strings
+<=4,096 chars cached, 128 entries per cache, well under 8MB retained
+worst case; larger strings folded uncached): excessive depth or
 expansion fails closed — ineligible decision, RegistryError on
 record, resume refusal — never a crash, exponential scan, or
 aliasing-amplified scan/storage. Stored registry JSON is read back

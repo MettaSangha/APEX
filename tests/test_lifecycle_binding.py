@@ -2440,9 +2440,12 @@ def test_rereview9_folding_caches_do_not_retain_large_strings():
 
     _fold_text.cache_clear()
     _text_tokens.cache_clear()
+    class _BigStr(str):
+        pass  # plain str does not support weakrefs
+
     refs = []
     for i in range(32):
-        big = ("x" * 100_000) + str(i)  # distinct, >> cache threshold
+        big = _BigStr(("x" * 100_000) + str(i))  # distinct, >> threshold
         refs.append(weakref.ref(big))
         _fold_text(big)
         _text_tokens(big)

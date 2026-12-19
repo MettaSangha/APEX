@@ -205,9 +205,12 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 #    occurrence — aliased/shared strings expand, they do not hide)
 #    fails closed — ineligible decision, RegistryError on record,
 #    resume refusal — never RecursionError and never exponential or
-#    aliasing-amplified time on aliased DAGs. Folding/canonicalization
-#    of a repeated string is memoized, so scan cost is bounded by
-#    unique input plus the expanded byte budget. Stored JSON read
+#    aliasing-amplified time on aliased DAGs. Folding of a repeated
+#    short string (<=4,096 chars) is memoized in 128-entry caches
+#    retaining well under 8MB total worst case; larger strings are
+#    folded uncached, so cache retention is byte-bounded and never
+#    accumulates across calls. Scan cost is bounded by unique input
+#    plus the expanded byte budget. Stored JSON read
 #    back from the registry is size-bounded
 #    (_MAX_STORED_JSON_BYTES, allowing canonical escaping overhead)
 #    and deep/oversized legacy rows surface RegistryError, never
@@ -328,8 +331,18 @@ _CONFUSABLES = str.maketrans(
 )
 
 
+#: Folding caches retain at most 128 entries each, and only strings of
+#: at most this many characters are cached at all. A cached entry holds
+#: the input plus its folded/tokenized form; at <=4 bytes/char the two
+#: caches together retain well under 8MB worst case. Larger strings
+#: (legitimate keys/declarations are short; in-budget values can be
+#: ~8MB) are folded uncached, so retention never accumulates across
+#: calls (APEX-002 re-review #9, finding 1Y).
+_FOLD_CACHE_MAX_CHARS = 4096
+
+
 @functools.lru_cache(maxsize=128)
-def _fold_text(value: str) -> str:
+def _fold_text_cached(value: str) -> str:
     """Canonical form for provenance/claim matching (APEX-002).
 
     NFKC (fullwidth and compatibility forms fold to ASCII), zero-width
@@ -353,7 +366,7 @@ def _fold_text(value: str) -> str:
 
 
 @functools.lru_cache(maxsize=128)
-def _text_tokens(value: str) -> tuple[str, ...]:
+def _text_tokens_cached(value: str) -> tuple[str, ...]:
     """Folded alphanumeric tokens, with camelCase boundaries split.
 
     ``isSynthetic`` -> [is, synthetic]; ``paperTradingEligible`` ->
@@ -371,6 +384,24 @@ def _text_tokens(value: str) -> tuple[str, ...]:
     spaced = re.sub(r"(?<=[A-Z])(?=[A-Z][a-z])", " ", spaced)
     folded = spaced.casefold().translate(_CONFUSABLES)
     return tuple(re.findall(r"[^\W_]+", folded, flags=re.UNICODE))
+
+
+def _fold_text(value: str) -> str:
+    if len(value) <= _FOLD_CACHE_MAX_CHARS:
+        return _fold_text_cached(value)
+    return _fold_text_cached.__wrapped__(value)
+
+
+def _text_tokens(value: str) -> tuple[str, ...]:
+    if len(value) <= _FOLD_CACHE_MAX_CHARS:
+        return _text_tokens_cached(value)
+    return _text_tokens_cached.__wrapped__(value)
+
+
+_fold_text.cache_info = _fold_text_cached.cache_info  # type: ignore[attr-defined]
+_fold_text.cache_clear = _fold_text_cached.cache_clear  # type: ignore[attr-defined]
+_text_tokens.cache_info = _text_tokens_cached.cache_info  # type: ignore[attr-defined]
+_text_tokens.cache_clear = _text_tokens_cached.cache_clear  # type: ignore[attr-defined]
 
 
 def _normalized_key(key: Any) -> str:

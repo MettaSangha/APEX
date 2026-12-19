@@ -2239,15 +2239,20 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             if events_path.is_file():
                 rows = []
                 try:
-                    lines = events_path.read_text(encoding="utf-8").splitlines()
-                except UnicodeDecodeError:
+                    if events_path.stat().st_size > _MAX_STORED_JSON_BYTES:
+                        lines = []
+                    else:
+                        lines = events_path.read_text(
+                            encoding="utf-8"
+                        ).splitlines()
+                except (OSError, UnicodeDecodeError):
                     lines = []
                 for line in lines:
                     if not line.strip():
                         continue
                     try:
                         row = json.loads(line)
-                    except json.JSONDecodeError:
+                    except (json.JSONDecodeError, RecursionError):
                         continue
                     if isinstance(row, dict) and row.get("event") != "cycle_completed":
                         rows.append(row)
