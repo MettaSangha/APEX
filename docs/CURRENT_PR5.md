@@ -30,6 +30,14 @@ trigger, so the PR body is the final evidence.
   and two consecutive full suites pass 268/2. That earlier run is recorded as
   an environmental/leftover timeout, not a reproducible defect; no retry or
   order masking was added.
+- CI run `50448918283` (Python 3.11/3.12) initially failed at
+  `test_child_environment_is_allowlisted` because it asserted Windows-only
+  `SYSTEMROOT`/`SystemRoot` on Linux. Fixed by making that assertion
+  conditional (`os.name == "nt"`); the security assertions (no inherited
+  secrets, rebuilt `PATH`/`PYTHONPATH`) are unchanged. A cold-start flake at
+  5s/15s was handled by a 30s child-startup bound (security assertions and
+  `max_attempts` unchanged). Final CI results are in the PR #5 body after the
+  rerun.
 
 ## Remediation items and evidence
 
