@@ -61,9 +61,11 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   synthetic/unknown-source evidence is ineligible for review approval and
   paper trading, thresholds have immutable policy floors at the existing
   defaults, tournament config fails closed, and the registry rejects
-  promotion-eligible status/evidence on synthetic data. Historical rows
-  are preserved and fail closed at promotion; resume refuses manifests
-  claiming `PAPER_TRADING`. Residuals: identities remain attested, not
+  promotion-eligible status/evidence on synthetic, conflicting,
+  malformed, or unknown provenance in any declared form. Historical
+  rows are preserved and fail closed at promotion/best-run; resume
+  refuses normalized/nested `PAPER_TRADING` and
+  `paper_trading_eligible` manifest claims. Residuals: identities remain attested, not
   authenticated; evidence semantic relevance remains human attestation.
 
 ## Leads and open risks

@@ -16,9 +16,12 @@ with dated labels.
   floors (the existing defaults): callers may tighten, never weaken.
   Tournament config validation fails closed on unknown keys, non-boolean
   flags, and malformed values. Registry rejects promotion-eligible
-  status and validation evidence on synthetic data; historical rows are
-  preserved and fail closed at promotion. Resume refuses manifests
-  claiming `PAPER_TRADING`.
+  status and validation evidence on synthetic, conflicting, malformed,
+  or unknown provenance (explicit synthetic markers in any form,
+  including nested declarations, fail closed); historical rows are
+  preserved and fail closed at promotion and best-run selection.
+  Resume refuses manifests claiming `PAPER_TRADING` in any normalized
+  or nested form, including `paper_trading_eligible` claims.
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 

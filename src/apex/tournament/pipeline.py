@@ -24,7 +24,13 @@ import pandas as pd
 from ..backtest.costs import CostModel
 from ..backtest.engine import BacktestError, RiskConfig
 from ..backtest.panel import DataQuality, Panel
-from ..registry import ExperimentNotFound, ExperimentRegistry, RegistryError
+from ..registry import (
+    ExperimentNotFound,
+    ExperimentRegistry,
+    RegistryError,
+    _is_synthetic_dataset,
+    _synthetic_flag_is_truthy,
+)
 from . import stats as stats_lib
 from .research import (
     Hypothesis,
@@ -292,7 +298,7 @@ def _lifecycle_decision(
     if not validation_passed:
         decision["lifecycle"] = "REJECTED"
         return decision
-    if synthetic is True or normalized not in _REVIEW_ELIGIBLE_SOURCE_TYPES:
+    if _synthetic_flag_is_truthy(synthetic) or normalized not in _REVIEW_ELIGIBLE_SOURCE_TYPES:
         decision["lifecycle"] = "CONDITIONALLY_ACCEPTED"
         decision["lifecycle_cap_reason"] = (
             f"source_type {normalized!r} is not eligible for review "
@@ -915,6 +921,48 @@ def _statistical_audit(
     }
 
 
+def _claims_paper_trading(node: Any, _depth: int = 0, _seen: set | None = None) -> bool:
+    """True when a manifest structure claims paper-trading status.
+
+    Normalized (strip/case) lifecycle values, nested lifecycle fields,
+    and truthy paper_trading_eligible claims all count. A tournament
+    manifest can never legitimately contain any of them (APEX-002).
+    """
+    if _depth > 20:
+        return True
+    if isinstance(node, (list, tuple)):
+        if _seen is None:
+            _seen = set()
+        if id(node) in _seen:
+            return False
+        _seen.add(id(node))
+        return any(_claims_paper_trading(item, _depth + 1, _seen) for item in node)
+    if not isinstance(node, Mapping):
+        return False
+    if _seen is None:
+        _seen = set()
+    if id(node) in _seen:
+        return False
+    _seen.add(id(node))
+    for key, value in node.items():
+        normalized_key = key.strip().lower() if isinstance(key, str) else ""
+        if (
+            normalized_key == "lifecycle"
+            and isinstance(value, str)
+            and value.strip().upper() == "PAPER_TRADING"
+        ):
+            return True
+        if normalized_key == "paper_trading_eligible" and _synthetic_flag_is_truthy(
+            value
+        ):
+            return True
+        if isinstance(value, (Mapping, list, tuple)) and _claims_paper_trading(
+            value, _depth + 1, _seen
+        ):
+            return True
+    return False
+
+
 def _verify_resume_bundle(
     output_root: Path,
     existing: Mapping[str, Any],
@@ -949,12 +997,10 @@ def _verify_resume_bundle(
     # PAPER_TRADING (that status requires registry promotion outside
     # the cycle). A manifest claiming it — legacy, forged, or from a
     # pre-fix run — is not replayed as truth; it is a fresh attempt.
-    recorded_candidates = existing.get("candidates")
-    if isinstance(recorded_candidates, list) and any(
-        isinstance(candidate, Mapping)
-        and candidate.get("lifecycle") == "PAPER_TRADING"
-        for candidate in recorded_candidates
-    ):
+    # The claim scan is normalized and recursive: case/whitespace
+    # variants, nested lifecycle fields, and paper_trading_eligible
+    # claims anywhere in the manifest all refuse resume.
+    if _claims_paper_trading(existing):
         return (
             "existing manifest claims PAPER_TRADING lifecycle, which a "
             "tournament cycle cannot grant (APEX-002)"
@@ -1777,7 +1823,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     validation_passed=True,
                     source_type=source_type,
                     config=config,
-                    synthetic=panel.provenance.get("synthetic"),
+                    # Full provenance scan: truthy/nested synthetic
+                    # markers fail closed, not only synthetic is True.
+                    synthetic=_is_synthetic_dataset(panel.provenance),
                 )
                 candidate["lifecycle"] = decision["lifecycle"]
                 candidate["source_type"] = decision["source_type"]

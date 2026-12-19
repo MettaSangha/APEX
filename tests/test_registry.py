@@ -57,6 +57,9 @@ def _panel(symbols: list[str] = ("AAA", "BBB")):
                 "volume": [1000.0 + i for i in range(24)],
                 "symbol": symbol,
                 "timeframe": "1h",
+                # Declared specific source: unknown/"mixed" provenance
+                # fails closed at promotion gates (APEX-002).
+                "source": "fixture",
             }
         )
         frames.append(frame)

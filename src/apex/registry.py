@@ -72,24 +72,227 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 _ZERO_WIDTH = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"), None)
 
 
-def _is_synthetic_dataset(dataset: Any) -> bool:
+_SYNTHETIC_FALSE_STRINGS = frozenset(
+    {"", "false", "no", "n", "0", "none", "null", "off"}
+)
+
+#: Provenance-bearing keys whose string values are checked for a synthetic
+#: token. Free-text keys (notes, descriptions) are deliberately excluded so
+#: a legitimate run mentioning the word is not misclassified.
+_PROVENANCE_KEYS = frozenset(
+    {
+        "source",
+        "sources",
+        "source_type",
+        "data_source",
+        "provenance",
+        "dataset",
+        "origin",
+    }
+)
+
+#: Source types recognized as declared real (non-synthetic) provenance.
+#: Anything else declared as a source_type is unknown and fails closed
+#: at promotion gates; the tournament itself only ever produces
+#: "local_file" (eligible) or "synthetic" (categorically ineligible).
+_RECOGNIZED_SOURCE_TYPES = frozenset(
+    {"local_file", "exchange", "public_exchange", "market_data", "real_market_data"}
+)
+
+#: Source values that do not identify a specific origin. "mixed" can
+#: hide a synthetic component among real ones, so it is ambiguous.
+_AMBIGUOUS_SOURCES = frozenset({"", "mixed", "unknown", "none", "null"})
+
+
+def _synthetic_flag_is_truthy(value: Any) -> bool:
+    """Fail-closed truthiness for an explicit ``synthetic`` marker.
+
+    Canonical ``True``/``False`` behave as expected; explicit false forms
+    (``"false"``, ``0``, ``"no"``, ``None``, absent) are not synthetic.
+    Every other explicit value — ``"true"``, ``1``, ``"yes"``, or any
+    ambiguous non-empty marker — is treated as synthetic. An explicit
+    synthetic declaration is never ignored on type strictness.
+    """
+    if value is None or value is False:
+        return False
+    if value is True:
+        return True
+    if isinstance(value, (int, float)):
+        # NaN compares unequal to itself; ambiguous markers fail closed.
+        return value != 0 or value != value
+    if isinstance(value, str):
+        normalized = value.translate(_ZERO_WIDTH).strip().lower()
+        return normalized not in _SYNTHETIC_FALSE_STRINGS
+    return bool(value)
+
+
+def _indicates_synthetic(value: Any) -> bool:
+    """True when a provenance string carries ``synthetic`` as a token.
+
+    Covers ``"synthetic"``, ``"synthetic:seed=1"``, ``"synthetic_data"``
+    and path-like variants, case/whitespace-insensitively.
+    """
+    if not isinstance(value, str):
+        return False
+    normalized = value.translate(_ZERO_WIDTH).strip().lower()
+    tokens = "".join(ch if ch.isalnum() else " " for ch in normalized).split()
+    return "synthetic" in tokens
+
+
+def _is_synthetic_dataset(dataset: Any, _depth: int = 0, _seen: set | None = None) -> bool:
     """True when dataset provenance explicitly marks synthetic data.
 
     APEX-002: synthetic evidence is categorically ineligible for
-    promotion-eligible status and promotion. Only explicit synthetic
-    markers count; unknown provenance keeps its existing A6 treatment
-    (evidence linkage + separation of duties), so historical records
-    are preserved and fail closed only where synthetic is proven.
+    promotion-eligible status and promotion. Any explicit synthetic
+    indication in any form counts — truthy ``synthetic`` flags of any
+    type, synthetic tokens in source/source_type variants, and markers
+    nested inside provenance/dataset structures (scanned recursively).
+    Conflicting declarations resolve toward synthetic: a synthetic
+    marker anywhere overrides synthetic=false / local_file claims.
     """
+    if _depth > 10:
+        # Pathologically nested provenance cannot be verified clean.
+        return True
+    if isinstance(dataset, (list, tuple)):
+        if _seen is None:
+            _seen = set()
+        if id(dataset) in _seen:
+            return False
+        _seen.add(id(dataset))
+        return any(
+            _is_synthetic_dataset(item, _depth + 1, _seen) for item in dataset
+        )
     if not isinstance(dataset, Mapping):
         return False
-    source_type = dataset.get("source_type")
-    if isinstance(source_type, str) and source_type.strip().lower() == "synthetic":
-        return True
-    if dataset.get("synthetic") is True:
-        return True
+    if _seen is None:
+        _seen = set()
+    if id(dataset) in _seen:
+        return False
+    _seen.add(id(dataset))
+    for key, value in dataset.items():
+        normalized_key = (
+            key.translate(_ZERO_WIDTH).strip().lower()
+            if isinstance(key, str)
+            else ""
+        )
+        key_tokens = (
+            "".join(
+                ch if ch.isalnum() else " " for ch in normalized_key
+            ).split()
+            if normalized_key
+            else []
+        )
+        if "synthetic" in key_tokens and _synthetic_flag_is_truthy(value):
+            return True
+        if normalized_key in _PROVENANCE_KEYS and _indicates_synthetic(value):
+            return True
+        if normalized_key in _PROVENANCE_KEYS and isinstance(value, (list, tuple)):
+            # Lists containing markers, e.g. sources=["fixture", "synthetic"].
+            if any(_indicates_synthetic(item) for item in value):
+                return True
+        if isinstance(value, (Mapping, list, tuple)) and _is_synthetic_dataset(
+            value, _depth + 1, _seen
+        ):
+            return True
+    return False
+
+
+def _provenance_ineligibility_reason(dataset: Any) -> str | None:
+    """Why dataset provenance cannot support promotion, or None if eligible.
+
+    APEX-002 fail-closed rule: synthetic, conflicting, malformed, and
+    unknown/ambiguous provenance are all ineligible at every promotion
+    gate (recording a promotion-eligible status, evidence
+    qualification, promotion, best_run). Ordinary COMPLETED/REJECTED
+    recording is unaffected, so historical and synthetic records are
+    preserved — they simply can never be certified.
+
+    Eligible provenance is positively declared real data: a recognized
+    source_type, or structured panel provenance naming a specific
+    source with a fingerprint. Caller attestation limits remain (a
+    caller can lie about a local file); what is enforced is that no
+    explicit, conflicting, malformed, or unknown declaration slips
+    through on form.
+    """
+    if _is_synthetic_dataset(dataset):
+        return "dataset is synthetic"
+    if not isinstance(dataset, Mapping) or not dataset:
+        return "dataset provenance is missing or malformed"
+    declared_source_types: set[str] = set()
+    malformed: list[str] = []
+
+    def walk(node: Any, depth: int, seen: set) -> None:
+        if depth > 10:
+            malformed.append("provenance nested too deeply to verify")
+            return
+        if isinstance(node, (list, tuple)):
+            if id(node) in seen:
+                return
+            seen.add(id(node))
+            for item in node:
+                walk(item, depth + 1, seen)
+            return
+        if not isinstance(node, Mapping):
+            return
+        if id(node) in seen:
+            return
+        seen.add(id(node))
+        for key, value in node.items():
+            normalized_key = (
+                key.translate(_ZERO_WIDTH).strip().lower()
+                if isinstance(key, str)
+                else ""
+            )
+            if normalized_key in {"source_type", "data_source"}:
+                if not isinstance(value, str) or not value.strip():
+                    malformed.append(f"{normalized_key} is not a non-empty string")
+                else:
+                    declared_source_types.add(
+                        value.translate(_ZERO_WIDTH)
+                        .strip()
+                        .lower()
+                        .replace("-", "_")
+                        .replace(" ", "_")
+                    )
+            elif normalized_key in {"source", "origin"}:
+                if not isinstance(value, str):
+                    malformed.append(f"{normalized_key} is not a string")
+            elif normalized_key in {"provenance", "dataset"}:
+                if not isinstance(value, (Mapping, list, tuple)):
+                    malformed.append(f"{normalized_key} is not a mapping")
+            elif normalized_key == "sources":
+                if not isinstance(value, (list, tuple)) or not all(
+                    isinstance(item, (str, Mapping)) for item in value
+                ):
+                    malformed.append("sources is not a list of declarations")
+            if isinstance(value, (Mapping, list, tuple)):
+                walk(value, depth + 1, seen)
+
+    walk(dataset, 0, set())
+    if malformed:
+        return "dataset provenance is malformed: " + "; ".join(sorted(set(malformed)))
+    if len(declared_source_types) > 1:
+        return (
+            "dataset provenance declarations conflict: "
+            + ", ".join(sorted(declared_source_types))
+        )
+    if declared_source_types:
+        declared = next(iter(declared_source_types))
+        if declared not in _RECOGNIZED_SOURCE_TYPES:
+            return f"dataset source_type {declared!r} is unknown"
+        return None
+    # Structured panel provenance: a specific named source plus a
+    # fingerprint positively declares origin without a source_type.
     source = dataset.get("source")
-    return isinstance(source, str) and source.strip().lower().startswith("synthetic:")
+    fingerprint = dataset.get("fingerprint")
+    if (
+        isinstance(source, str)
+        and source.translate(_ZERO_WIDTH).strip().lower() not in _AMBIGUOUS_SOURCES
+        and isinstance(fingerprint, str)
+        and fingerprint.strip()
+    ):
+        return None
+    return "dataset provenance is unknown or ambiguous"
 
 
 def _identity_key(value: str) -> str:
@@ -497,14 +700,15 @@ class ExperimentRegistry:
                 recorded_by=recorded_by,
             )
         dataset_dict, dataset_fingerprint = _normalize_dataset(dataset)
-        if status in PROMOTION_ELIGIBLE_STATUSES and _is_synthetic_dataset(
-            dataset_dict
-        ):
-            raise RegistryError(
-                f"status {status} cannot be recorded on synthetic data: "
-                "synthetic evidence is categorically ineligible for "
-                "promotion (APEX-002)"
-            )
+        if status in PROMOTION_ELIGIBLE_STATUSES:
+            reason = _provenance_ineligibility_reason(dataset_dict)
+            if reason is not None:
+                raise RegistryError(
+                    f"status {status} cannot be recorded: {reason}; "
+                    "synthetic, conflicting, malformed, and unknown "
+                    "provenance is categorically ineligible for "
+                    "promotion (APEX-002)"
+                )
         code_version = str(code_version or detect_code_version())
 
         config_hash = _sha256(_canonical(config_dict))
@@ -705,10 +909,13 @@ class ExperimentRegistry:
             evidence_dataset = json.loads(row["dataset_json"])
         except (TypeError, ValueError):
             evidence_dataset = None
-        if _is_synthetic_dataset(evidence_dataset):
+        reason = _provenance_ineligibility_reason(evidence_dataset)
+        if reason is not None:
             raise RegistryError(
-                "validation evidence run is synthetic: synthetic evidence "
-                "cannot validate a promotion-eligible run (APEX-002)"
+                f"validation evidence run is ineligible: {reason}; "
+                "synthetic, conflicting, malformed, and unknown "
+                "provenance cannot validate a promotion-eligible "
+                "run (APEX-002)"
             )
         pinned = validation.get("evidence_metrics_hash")
         if pinned is not None and str(pinned) != str(row["metrics_hash"]):
@@ -859,7 +1066,7 @@ class ExperimentRegistry:
                 continue
             if not run.recorded_by or not run.recorded_by.strip():
                 continue
-            if _is_synthetic_dataset(run.dataset):
+            if _provenance_ineligibility_reason(run.dataset) is not None:
                 continue
             try:
                 self._validate_validation_evidence(
@@ -906,9 +1113,11 @@ class ExperimentRegistry:
         if not isinstance(approval_ref, str) or not approval_ref.strip():
             raise InvalidPromotion("approval_ref is required")
         run = self.get_run(run_id)
-        if _is_synthetic_dataset(run.dataset):
+        reason = _provenance_ineligibility_reason(run.dataset)
+        if reason is not None:
             raise InvalidPromotion(
-                "run dataset is synthetic: synthetic evidence is "
+                f"run provenance is ineligible: {reason}; synthetic, "
+                "conflicting, malformed, and unknown provenance is "
                 "categorically ineligible for promotion (APEX-002); "
                 "the historical record is preserved unmodified"
             )
