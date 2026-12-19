@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 
+import numpy as np
 import pytest
 
 from apex.tournament.pipeline import _pbo_status, run_cycle
+from apex.tournament.stats import deflated_sharpe_ratio as tournament_dsr
 
 
 @pytest.mark.parametrize(
@@ -80,3 +82,73 @@ def test_run_cycle_marks_pbo_not_evaluable_for_two_folds_and_min_folds(tmp_path)
         assert candidate["statistical"]["pbo_evaluated"] is False
         assert candidate["statistical"]["pass"] is False
         assert "PBO not evaluable" in candidate["rejection_reason"]
+
+
+def test_tournament_dsr_normal_approximation_fallback_and_trial_sensitivity() -> None:
+    """T9 closure: document approximation, exercise fallback and trial sensitivity.
+
+    The tournament DSR uses a normal approximation to E[max]; ``sr_variance`` is
+    a reported observed-variance diagnostic/fallback.  This test pins the
+    fallback and the trial-count sensitivity without changing the statistical
+    formula.  A formula change requires independent statistical review.
+    """
+    returns = np.array(
+        [0.001 + 0.00015 * np.sin(i / 7.0) + 0.00005 * np.cos(i / 3.0) for i in range(240)]
+    )
+    mean = float(np.mean(returns))
+    std = float(np.std(returns, ddof=1))
+    assert std > 0
+    observed = mean / std
+    centered = (returns - mean) / std
+    skew = float(np.mean(centered**3))
+    kurtosis = float(np.mean(centered**4))
+
+    one = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=1,
+        skew=skew,
+        kurtosis=kurtosis,
+    )
+    many = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=50,
+        skew=skew,
+        kurtosis=kurtosis,
+    )
+    fallback = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=None,
+    )
+    finite = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=1e-6,
+    )
+    invalid = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=float("nan"),
+    )
+
+    assert one["evaluated"] is True
+    assert 0.0 <= one["dsr"] <= 1.0
+    assert many["dsr"] <= one["dsr"]
+    assert many["n_trials"] == 50
+    assert fallback["evaluated"] is True
+    assert fallback["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
+    assert finite["evaluated"] is True
+    assert finite["sr_variance"] == pytest.approx(1e-6)
+    assert invalid["evaluated"] is True
+    assert invalid["sr_variance"] == pytest.approx(max(observed**2, 1e-12))

@@ -472,6 +472,63 @@ def _risk_audit(
     }
 
 
+def _parameter_sensitivity(
+    records: Iterable[Mapping[str, Any]],
+    selected_records: Iterable[Mapping[str, Any]],
+    all_fold_ids: Iterable[int],
+    hypothesis_variant_ids: Iterable[str] | None = None,
+) -> tuple[dict[str, Any], dict[str, list[int]]]:
+    """Compute parameter sensitivity from selected per-fold evidence.
+
+    The T5 pre-registration requires sensitivity to use selected per-fold
+    records and does not require every variant to cover every fold.  Incomplete
+    variants are reported as coverage diagnostics, not rejection reasons.  The
+    selected-records completeness check remains in ``run_cycle``.
+    """
+    all_folds = {int(fold_id) for fold_id in all_fold_ids}
+    selected_list = list(selected_records)
+    variant_fold_ids: dict[str, set[int]] = {
+        str(variant_id): set() for variant_id in (hypothesis_variant_ids or [])
+    }
+    for record in records:
+        variant_id = str(record.get("variant_id"))
+        fold_id = int(record.get("fold_id", -1))
+        variant_fold_ids.setdefault(variant_id, set()).add(fold_id)
+    incomplete_variants = {
+        variant_id: sorted(all_folds - fold_ids)
+        for variant_id, fold_ids in variant_fold_ids.items()
+        if fold_ids != all_folds
+    }
+    selected_values = [
+        float(record["test_sharpe"])
+        for record in selected_list
+        if record.get("test_sharpe") is not None
+    ]
+    selection_frequency = {
+        variant_id: sum(
+            1
+            for record in selected_list
+            if str(record.get("variant_id")) == variant_id
+        )
+        for variant_id in variant_fold_ids
+    }
+    sensitivity = {
+        "variant_count": len(hypothesis_variant_ids or variant_fold_ids),
+        "selected_variant_count": len(
+            {str(record.get("variant_id")) for record in selected_list}
+        ),
+        "test_sharpe_mean": float(np.mean(selected_values)) if selected_values else 0.0,
+        "test_sharpe_std": float(np.std(selected_values, ddof=1))
+        if len(selected_values) > 1
+        else 0.0,
+        "test_sharpe_min": float(np.min(selected_values)) if selected_values else 0.0,
+        "test_sharpe_max": float(np.max(selected_values)) if selected_values else 0.0,
+        "selection_frequency": selection_frequency,
+        "incomplete_variants": incomplete_variants,
+    }
+    return sensitivity, incomplete_variants
+
+
 def _adversarial_audit(
     summary: Mapping[str, Any],
     stress: Mapping[str, Any],
@@ -900,73 +957,23 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "error": stress_error or "stress evidence is incomplete",
                 }
 
-            # Parameter sensitivity: all variants of this hypothesis across
-            # their own folds, reported separately from the walk-forward winner.
+            # Parameter sensitivity: T5 uses the hypothesis's selected
+            # per-fold evidence.  Incomplete non-selected variants are
+            # coverage diagnostics, not rejection reasons; the selected
+            # records have already been validated to cover every fold exactly
+            # once.
             hypothesis_variants = [variant for variant in variants if variant.hypothesis_id == hypothesis.id]
             if not hypothesis_variants:
                 coverage_rejections[hypothesis.id] = "no parameter variants for hypothesis"
                 continue
-            variant_folds: dict[str, list[float]] = {}
-            variant_fold_ids: dict[str, set[int]] = {variant.id: set() for variant in hypothesis_variants}
-            for variant in hypothesis_variants:
-                values: list[float] = []
-                for record in records:
-                    if record.get("variant_id") != variant.id:
-                        continue
-                    fold_id = int(record.get("fold_id", -1))
-                    if fold_id not in all_fold_ids:
-                        continue
-                    variant_fold_ids[variant.id].add(fold_id)
-                    value = record.get("test_sharpe")
-                    if value is None:
-                        coverage_error = (
-                            f"variant {variant.id} fold {fold_id} has no test Sharpe"
-                        )
-                        break
-                    value = float(value)
-                    if not math.isfinite(value):
-                        coverage_error = (
-                            f"variant {variant.id} fold {fold_id} has non-finite test Sharpe"
-                        )
-                        break
-                    values.append(value)
-                variant_folds[variant.id] = values
-            if coverage_error is not None:
-                coverage_rejections[hypothesis.id] = coverage_error
-                continue
-            incomplete_variants = {
-                variant.id: sorted(all_fold_ids - variant_fold_ids[variant.id])
-                for variant in hypothesis_variants
-                if variant_fold_ids[variant.id] != all_fold_ids
-            }
+            sensitivity, incomplete_variants = _parameter_sensitivity(
+                records,
+                selected_records,
+                all_fold_ids,
+                [variant.id for variant in hypothesis_variants],
+            )
             if incomplete_variants:
-                missing_detail = ", ".join(
-                    f"{variant_id}=[{', '.join(str(fold_id) for fold_id in fold_ids)}]"
-                    for variant_id, fold_ids in sorted(incomplete_variants.items())
-                )
-                coverage_rejections[hypothesis.id] = (
-                    "incomplete parameter-sensitivity fold coverage: " + missing_detail
-                )
-                continue
-            all_values = [
-                value
-                for values in variant_folds.values()
-                for value in values
-                if math.isfinite(value)
-            ]
-            sensitivity = {
-                "variant_count": len(hypothesis_variants),
-                "test_sharpe_mean": float(np.mean(all_values)) if all_values else 0.0,
-                "test_sharpe_std": float(np.std(all_values, ddof=1)) if len(all_values) > 1 else 0.0,
-                "test_sharpe_min": float(np.min(all_values)) if all_values else 0.0,
-                "test_sharpe_max": float(np.max(all_values)) if all_values else 0.0,
-                "selection_frequency": {
-                    variant.id: sum(
-                        1 for selected in selected_records if selected["variant_id"] == variant.id
-                    )
-                    for variant in hypothesis_variants
-                },
-            }
+                sensitivity["incomplete_variant_coverage"] = incomplete_variants
 
             regime = stats_lib.regime_metrics(
                 oos_returns,

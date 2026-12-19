@@ -165,6 +165,11 @@ def deflated_sharpe_ratio(
     ``observed_sharpe`` is per-bar.  ``kurtosis`` is raw (non-excess) fourth
     central moment.  ``n_trials`` must include every configuration that could
     have been selected; passing a smaller count is an anti-conservative error.
+
+    The expected maximum uses a normal approximation.  ``sr_variance`` is a
+    reported observed-variance diagnostic/fallback; it does not change the
+    normal-approximation z statistic in this implementation.  A formula change
+    requires independent statistical review.
     """
     if n_observations < 30 or n_trials < 1:
         return {"dsr": 0.0, "z": -math.inf, "p_value": 1.0, "evaluated": False}
