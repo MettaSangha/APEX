@@ -53,7 +53,7 @@ The broker exposes `persisted` on each `Rejection`: `True` when the rejection ha
 | T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Fixed (`8f99145`) | Explicit cycle `pbo_status`, manifest/result exposure, warnings, fail-closed statistical gate, PBO-not-evaluable rejection reason, 174/2 verified; no remaining T4 action. |
 | T5 | Parameter-sensitivity gate vetoes a hypothesis if any variant is invalid in any fold, even when selected variants cover every fold | Medium latent | Open | Gate on selected variants/complete coverage |
 | T6 | Manifest `fold_results` shows the global winner, not the per-hypothesis selected variants | Low-medium | Open | Add per-hypothesis fold table |
-| T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Fixed (uncommitted, review re-required) | Rejected lifecycle/registry records, full per-fold coverage evidence, non-eligible `rejected_candidates`, reconciled research-universe/MT counts, `sqlite3.Error` retention with `registry_warnings` and `COMPLETED_WITH_REGISTRY_WARNING`, mixed eligible+coverage-rejected test, and the multiple-testing inversion fix; F1 candidate-level MT reason branch (dedicated helper + unit test) and F5 docs/status corrections applied; full suite 184/2/182; re-review pending with Low residuals. |
+| T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Fixed (committed `b846c06`; final review pending) | Rejected lifecycle/registry records, full per-fold coverage evidence, non-eligible `rejected_candidates`, reconciled research-universe/MT counts, `sqlite3.Error` retention with `registry_warnings` and `COMPLETED_WITH_REGISTRY_WARNING`, mixed eligible+coverage-rejected test, and the multiple-testing inversion fix; F1 candidate-level MT reason branch (dedicated helper + unit test) and F5 docs/status corrections applied; full suite 184/2/182; final review pending with Low docs/fixture residuals. |
 | T8 | Manifest marked `COMPLETED` before evidence writes; registry creation outside the failure handler | Process | Open | Atomic completion/cleanup |
 | T9 | DSR `sr_variance` fallback; pooled per-fold variants; `n_trials=16` | Low methodological | Unverified | Document approximation or pass observed variance |
 | A5 | `enforce_exposure_limits` can exceed `max_weight` after renormalization | Low | Open | Reorder clip/normalize or document |
@@ -64,7 +64,7 @@ The broker exposes `persisted` on each `Rejection`: `True` when the rejection ha
 | A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Open | Add type checks/`__post_init__` |
 | A11 | Local API has no auth/origin check; `--host` is unrestricted | Low/UNVERIFIED | Open | Bind loopback/auth docs |
 
-### T7 implementation/schema note (uncommitted)
+### T7 implementation/schema note (committed `b846c06`)
 
 - Manifest/result/evidence: `rejected_candidates` carries structured `coverage`
   (all/selected/missing fold IDs, selected count, observed/attempted variant
