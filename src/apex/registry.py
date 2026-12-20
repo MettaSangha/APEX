@@ -15,6 +15,7 @@ import os
 import sqlite3
 import subprocess
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -242,6 +243,53 @@ class ExperimentRegistry:
         if str(self.path) != ":memory:":
             self._conn.execute("PRAGMA journal_mode = WAL")
         self._create_schema()
+
+    @classmethod
+    @contextmanager
+    def open_readonly(cls, path: str | os.PathLike[str]):
+        """Open an existing registry read-only without creating it or changing its journal mode.
+
+        A clean registry is opened with SQLite's immutable mode. A complete
+        WAL/SHM pair is opened read-only so committed WAL data remains visible.
+        An incomplete pair is rejected instead of allowing SQLite to create a
+        missing sidecar file. The schema is never created or modified.
+        """
+        registry_path = Path(path)
+        if str(registry_path) == ":memory:":
+            raise RegistryError("in-memory registry has no read-only file form")
+        if not registry_path.exists():
+            raise RegistryError(f"registry not found: {registry_path}")
+
+        wal_path = Path(str(registry_path) + "-wal")
+        shm_path = Path(str(registry_path) + "-shm")
+        wal_exists = wal_path.is_file()
+        shm_exists = shm_path.is_file()
+        if wal_exists and shm_exists:
+            uri = registry_path.resolve().as_uri() + "?mode=ro"
+        elif not wal_exists and not shm_exists:
+            uri = registry_path.resolve().as_uri() + "?mode=ro&immutable=1"
+        else:
+            raise RegistryError(
+                "registry has an incomplete WAL/SHM pair; refusing read-only access"
+            )
+
+        conn = sqlite3.connect(uri, uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            if not {"runs", "experiments"}.issubset(tables):
+                raise RegistryError(f"registry schema not found: {registry_path}")
+            registry = cls.__new__(cls)
+            registry.path = registry_path
+            registry._conn = conn
+            yield registry
+        finally:
+            conn.close()
 
     def _create_schema(self) -> None:
         self._conn.executescript(

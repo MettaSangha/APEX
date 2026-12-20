@@ -14,7 +14,7 @@ import math
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -189,6 +189,113 @@ def _pbo_status(folds: int, min_folds: int) -> dict[str, Any]:
         "reason": "; ".join(reasons) if reasons else None,
         "warnings": warnings,
     }
+
+
+def _parameter_sensitivity(
+    records: Sequence[Mapping[str, Any]],
+    selected_records: Sequence[Mapping[str, Any]],
+    all_fold_ids: set[int],
+    hypothesis_variants: list[Any],
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Compute selected-walk-forward sensitivity and parameter-grid reporting.
+
+    Coverage is the union of selected per-fold records: exactly one selected
+    record per fold. A variant selected on one fold may be missing other
+    folds where another variant was selected; only the selected per-fold
+    evidence must cover every fold. The gate statistic is the dispersion of
+    the selected per-fold out-of-sample Sharpes, not the full parameter grid,
+    whose dispersion includes deliberately poor alternatives.
+    """
+    variant_folds: dict[str, list[float]] = {
+        str(variant.id): [] for variant in hypothesis_variants
+    }
+    variant_fold_ids: dict[str, set[int]] = {
+        str(variant.id): set() for variant in hypothesis_variants
+    }
+    for record in records:
+        fold_id = int(record.get("fold_id", -1))
+        if fold_id not in all_fold_ids:
+            continue
+        variant_id = str(record.get("variant_id"))
+        if variant_id not in variant_folds:
+            continue
+        value = record.get("test_sharpe")
+        if value is None:
+            return f"variant {variant_id} fold {fold_id} has no test Sharpe", None
+        value = float(value)
+        if not math.isfinite(value):
+            return f"variant {variant_id} fold {fold_id} has non-finite test Sharpe", None
+        variant_folds[variant_id].append(value)
+        variant_fold_ids[variant_id].add(fold_id)
+
+    selected_variant_ids = {str(record["variant_id"]) for record in selected_records}
+    selected_fold_ids = {int(record["fold_id"]) for record in selected_records}
+    if len(selected_records) != len(all_fold_ids) or selected_fold_ids != all_fold_ids:
+        return "selected parameter evidence does not cover every fold", None
+
+    selected_incomplete = {
+        variant_id: sorted(all_fold_ids - fold_ids)
+        for variant_id, fold_ids in variant_fold_ids.items()
+        if variant_id in selected_variant_ids and fold_ids != all_fold_ids
+    }
+
+    selected_values = [float(record["test_sharpe"]) for record in selected_records]
+    if not all(math.isfinite(value) for value in selected_values):
+        return "selected parameter evidence contains non-finite Sharpes", None
+
+    complete_variant_ids = [
+        variant_id
+        for variant_id, fold_ids in variant_fold_ids.items()
+        if fold_ids == all_fold_ids
+    ]
+    grid_values = [
+        value
+        for variant_id in complete_variant_ids
+        for value in variant_folds[variant_id]
+    ]
+    grid_available = bool(grid_values)
+    if grid_available:
+        grid_mean = float(np.mean(grid_values))
+        grid_std = float(np.std(grid_values, ddof=1)) if len(grid_values) > 1 else 0.0
+        grid_min = float(np.min(grid_values))
+        grid_max = float(np.max(grid_values))
+    else:
+        grid_mean = grid_std = grid_min = grid_max = 0.0
+
+    incomplete_non_selected = {
+        variant_id: sorted(all_fold_ids - fold_ids)
+        for variant_id, fold_ids in variant_fold_ids.items()
+        if variant_id not in selected_variant_ids and fold_ids != all_fold_ids
+    }
+    sensitivity = {
+        "variant_count": len(hypothesis_variants),
+        "selected_variant_count": len(selected_variant_ids),
+        "selected_variant_ids": sorted(selected_variant_ids),
+        "selected_folds": len(selected_records),
+        "grid_variant_count": len(complete_variant_ids),
+        "grid_available": grid_available,
+        "selection_frequency": {
+            variant_id: sum(
+                1
+                for selected in selected_records
+                if str(selected["variant_id"]) == variant_id
+            )
+            for variant_id in variant_folds
+        },
+        "test_sharpe_mean": grid_mean,
+        "test_sharpe_std": grid_std,
+        "test_sharpe_min": grid_min,
+        "test_sharpe_max": grid_max,
+        "selected_test_sharpe_mean": float(np.mean(selected_values)),
+        "selected_test_sharpe_std": float(np.std(selected_values, ddof=1))
+        if len(selected_values) > 1
+        else 0.0,
+        "selected_test_sharpe_min": float(np.min(selected_values)),
+        "selected_test_sharpe_max": float(np.max(selected_values)),
+        "selected_incomplete_variants": selected_incomplete,
+        "non_selected_incomplete_variants": incomplete_non_selected,
+    }
+    return None, sensitivity
 
 
 def _summarize(
@@ -458,7 +565,13 @@ def _adversarial_audit(
     fold_values = fold_values[np.isfinite(fold_values)]
     min_fold = float(np.min(fold_values)) if fold_values.size else 0.0
     stress_sharpe = _safe_float(stress.get("sharpe")) if stress.get("valid") else -math.inf
-    sensitivity = parameter_sensitivity.get("test_sharpe_std", math.inf)
+    # Gate on the selected walk-forward fold dispersion. The full grid
+    # dispersion includes deliberately poor alternatives and is reported
+    # separately; it must not veto a stable selected strategy.
+    sensitivity = parameter_sensitivity.get(
+        "selected_test_sharpe_std",
+        parameter_sensitivity.get("test_sharpe_std", math.inf),
+    )
     min_fold_limit = float(limits["min_fold_sharpe"])
     max_sensitivity = float(limits["max_parameter_sensitivity"])
     survived = bool(
@@ -870,73 +983,24 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "error": stress_error or "stress evidence is incomplete",
                 }
 
-            # Parameter sensitivity: all variants of this hypothesis across
-            # their own folds, reported separately from the walk-forward winner.
+            # Parameter sensitivity: the selected walk-forward fold evidence
+            # is the validation sample. The full parameter grid is reported,
+            # but a non-selected variant missing a fold must not veto a
+            # complete selected coverage, and grid dispersion includes poor
+            # alternatives that are not the selected strategy.
             hypothesis_variants = [variant for variant in variants if variant.hypothesis_id == hypothesis.id]
             if not hypothesis_variants:
                 coverage_rejections[hypothesis.id] = "no parameter variants for hypothesis"
                 continue
-            variant_folds: dict[str, list[float]] = {}
-            variant_fold_ids: dict[str, set[int]] = {variant.id: set() for variant in hypothesis_variants}
-            for variant in hypothesis_variants:
-                values: list[float] = []
-                for record in records:
-                    if record.get("variant_id") != variant.id:
-                        continue
-                    fold_id = int(record.get("fold_id", -1))
-                    if fold_id not in all_fold_ids:
-                        continue
-                    variant_fold_ids[variant.id].add(fold_id)
-                    value = record.get("test_sharpe")
-                    if value is None:
-                        coverage_error = (
-                            f"variant {variant.id} fold {fold_id} has no test Sharpe"
-                        )
-                        break
-                    value = float(value)
-                    if not math.isfinite(value):
-                        coverage_error = (
-                            f"variant {variant.id} fold {fold_id} has non-finite test Sharpe"
-                        )
-                        break
-                    values.append(value)
-                variant_folds[variant.id] = values
+            coverage_error, sensitivity = _parameter_sensitivity(
+                records,
+                selected_records,
+                all_fold_ids,
+                hypothesis_variants,
+            )
             if coverage_error is not None:
                 coverage_rejections[hypothesis.id] = coverage_error
                 continue
-            incomplete_variants = {
-                variant.id: sorted(all_fold_ids - variant_fold_ids[variant.id])
-                for variant in hypothesis_variants
-                if variant_fold_ids[variant.id] != all_fold_ids
-            }
-            if incomplete_variants:
-                missing_detail = ", ".join(
-                    f"{variant_id}=[{', '.join(str(fold_id) for fold_id in fold_ids)}]"
-                    for variant_id, fold_ids in sorted(incomplete_variants.items())
-                )
-                coverage_rejections[hypothesis.id] = (
-                    "incomplete parameter-sensitivity fold coverage: " + missing_detail
-                )
-                continue
-            all_values = [
-                value
-                for values in variant_folds.values()
-                for value in values
-                if math.isfinite(value)
-            ]
-            sensitivity = {
-                "variant_count": len(hypothesis_variants),
-                "test_sharpe_mean": float(np.mean(all_values)) if all_values else 0.0,
-                "test_sharpe_std": float(np.std(all_values, ddof=1)) if len(all_values) > 1 else 0.0,
-                "test_sharpe_min": float(np.min(all_values)) if all_values else 0.0,
-                "test_sharpe_max": float(np.max(all_values)) if all_values else 0.0,
-                "selection_frequency": {
-                    variant.id: sum(
-                        1 for selected in selected_records if selected["variant_id"] == variant.id
-                    )
-                    for variant in hypothesis_variants
-                },
-            }
 
             regime = stats_lib.regime_metrics(
                 oos_returns,

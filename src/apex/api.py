@@ -28,7 +28,7 @@ import pandas as pd
 from .backtest.engine import run_backtest
 from .backtest.panel import build_panel, synthetic_bars
 from .backtest.signals import make_strategy
-from .registry import ExperimentRegistry
+from .registry import ExperimentRegistry, RegistryError, RunNotFound
 
 DEFAULT_REGISTRY = os.environ.get("APEX_REGISTRY_PATH", "data/apex_registry.sqlite3")
 
@@ -190,10 +190,6 @@ def _summary(run: Any) -> dict[str, Any]:
     }
 
 
-def _registry(path: str) -> ExperimentRegistry:
-    return ExperimentRegistry(path)
-
-
 class APIServer:
     """Configurable local server wrapper around the HTTP handler."""
 
@@ -251,19 +247,37 @@ class APIServer:
                         return
                     limit = max(1, min(1000, limit))
                     try:
-                        with _registry(self.server.registry_path) as registry:  # type: ignore[attr-defined]
+                        with ExperimentRegistry.open_readonly(
+                            self.server.registry_path  # type: ignore[attr-defined]
+                        ) as registry:
                             runs = registry.list_runs(limit=limit)
                         self._json(200, {"runs": [_summary(run) for run in runs], "count": len(runs)})
-                    except Exception as exc:
-                        self._error(500, f"registry error: {exc}")
+                    except RegistryError as exc:
+                        message = str(exc)
+                        if message.startswith("registry not found"):
+                            self._error(404, message)
+                        elif "incomplete WAL/SHM" in message:
+                            self._error(409, message)
+                        else:
+                            self._error(500, f"registry error: {exc}")
                     return
                 if path.startswith("/api/runs/"):
                     run_id = path.split("/", 3)[-1]
                     try:
-                        with _registry(self.server.registry_path) as registry:  # type: ignore[attr-defined]
+                        with ExperimentRegistry.open_readonly(
+                            self.server.registry_path  # type: ignore[attr-defined]
+                        ) as registry:
                             self._json(200, registry.get_run(run_id).to_dict())
-                    except Exception as exc:
+                    except RunNotFound as exc:
                         self._error(404, str(exc))
+                    except RegistryError as exc:
+                        message = str(exc)
+                        if message.startswith("registry not found"):
+                            self._error(404, message)
+                        elif "incomplete WAL/SHM" in message:
+                            self._error(409, message)
+                        else:
+                            self._error(500, f"registry error: {exc}")
                     return
                 if path == "/api/backtest" and self.command == "GET":
                     self._error(405, "POST /api/backtest is required")

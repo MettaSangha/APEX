@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import stat
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from apex.api import APIServer
+from apex.backtest.panel import build_panel, synthetic_bars
 from apex.registry import ExperimentRegistry
 
 
@@ -58,6 +63,14 @@ def _post(base: str, body: object) -> tuple[int, Any]:
         return exc.code, json.loads(exc.read())
 
 
+def _snapshot(root: Path) -> dict[str, str]:
+    return {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in root.iterdir()
+        if path.is_file()
+    }
+
+
 def test_health_is_paper_only(api) -> None:
     base, db = api
     status, payload = _get(base, "/api/health")
@@ -76,11 +89,162 @@ def test_dashboard_is_served_from_root(api) -> None:
     assert "Synthetic backtest" in body
 
 
-def test_empty_registry_lists_no_runs(api) -> None:
-    base, _ = api
+def test_missing_registry_lists_404_and_creates_nothing(api) -> None:
+    base, db = api
+    root = Path(db).parent
+    before = _snapshot(root)
+
     status, payload = _get(base, "/api/runs?limit=20")
+
+    assert status == 404
+    assert "registry not found" in payload["error"].lower()
+    assert _snapshot(root) == before
+    assert not Path(db).exists()
+    assert not Path(str(db) + "-wal").exists()
+    assert not Path(str(db) + "-shm").exists()
+
+
+def test_existing_empty_registry_lists_no_runs(api) -> None:
+    base, db = api
+    with ExperimentRegistry(db) as registry:
+        registry.ensure_experiment("existing-empty")
+
+    root = Path(db).parent
+    before = _snapshot(root)
+
+    status, payload = _get(base, "/api/runs?limit=20")
+
     assert status == 200
     assert payload == {"runs": [], "count": 0}
+    assert _snapshot(root) == before
+
+
+def test_existing_run_is_read_without_creating_files(api) -> None:
+    base, db = api
+    bars = synthetic_bars(bars=120, symbol="BTC/USD", timeframe="1h", seed=7)
+    panel = build_panel(bars)
+    with ExperimentRegistry(db) as registry:
+        experiment_id = registry.ensure_experiment("read-only")
+        run_id = registry.record_run(
+            experiment_id,
+            config={"lookback": 20},
+            metrics={"sharpe": 1.25},
+            dataset=panel,
+            seed=7,
+        )
+
+    root = Path(db).parent
+    before = _snapshot(root)
+
+    status, payload = _get(base, "/api/runs?limit=20")
+    assert status == 200
+    assert payload["count"] == 1
+    assert payload["runs"][0]["run_id"] == run_id
+
+    status, detail = _get(base, f"/api/runs/{run_id}")
+    assert status == 200
+    assert detail["run_id"] == run_id
+    assert _snapshot(root) == before
+
+
+def test_incomplete_wal_pair_is_rejected_without_creation(api) -> None:
+    base, db = api
+    with ExperimentRegistry(db) as registry:
+        registry.ensure_experiment("incomplete-wal")
+
+    Path(str(db) + "-wal").write_bytes(b"")
+    Path(str(db) + "-shm").unlink(missing_ok=True)
+    root = Path(db).parent
+    before = _snapshot(root)
+
+    status, payload = _get(base, "/api/runs?limit=20")
+
+    assert status == 409
+    assert "incomplete WAL/SHM" in payload["error"]
+    assert _snapshot(root) == before
+    assert not Path(str(db) + "-shm").exists()
+
+
+def test_readonly_registry_file_is_not_modified(api) -> None:
+    base, db = api
+    with ExperimentRegistry(db) as registry:
+        registry.ensure_experiment("readonly-file")
+
+    os.chmod(db, stat.S_IREAD)
+    root = Path(db).parent
+    before = _snapshot(root)
+    try:
+        status, payload = _get(base, "/api/runs?limit=20")
+        assert status == 200
+        assert payload == {"runs": [], "count": 0}
+        assert _snapshot(root) == before
+    finally:
+        os.chmod(db, stat.S_IWRITE)
+
+
+@pytest.mark.skipif(
+    os.name == "nt",
+    reason="Windows directory permissions do not reliably enforce this test",
+)
+def test_readonly_directory_does_not_create_files(api) -> None:
+    base, db = api
+    with ExperimentRegistry(db) as registry:
+        registry.ensure_experiment("readonly-dir")
+
+    root = Path(db).parent
+    before = _snapshot(root)
+    os.chmod(root, 0o555)
+    try:
+        status, payload = _get(base, "/api/runs?limit=20")
+        assert status == 200
+        assert payload == {"runs": [], "count": 0}
+        assert _snapshot(root) == before
+    finally:
+        os.chmod(root, 0o755)
+
+
+def test_complete_wal_pair_is_read_without_new_files(api) -> None:
+    base, db = api
+    bars = synthetic_bars(bars=120, symbol="BTC/USD", timeframe="1h", seed=7)
+    panel = build_panel(bars)
+    registry = ExperimentRegistry(db)
+    try:
+        experiment_id = registry.ensure_experiment("wal-pair")
+        run_id = registry.record_run(
+            experiment_id,
+            config={"lookback": 20},
+            metrics={"sharpe": 1.5},
+            dataset=panel,
+            seed=7,
+        )
+        root = Path(db).parent
+        before_names = {path.name for path in root.iterdir()}
+        before_db_hash = hashlib.sha256(Path(db).read_bytes()).hexdigest()
+        assert Path(str(db) + "-wal").is_file()
+        assert Path(str(db) + "-shm").is_file()
+
+        status, payload = _get(base, "/api/runs?limit=20")
+
+        assert status == 200
+        assert payload["count"] == 1
+        assert payload["runs"][0]["run_id"] == run_id
+        assert {path.name for path in root.iterdir()} == before_names
+        assert hashlib.sha256(Path(db).read_bytes()).hexdigest() == before_db_hash
+    finally:
+        registry.close()
+
+
+def test_health_missing_registry_creates_nothing(api) -> None:
+    base, db = api
+    root = Path(db).parent
+    before = _snapshot(root)
+
+    status, payload = _get(base, "/api/health")
+
+    assert status == 200
+    assert payload["registry_exists"] is False
+    assert _snapshot(root) == before
+    assert not Path(db).exists()
 
 
 def test_invalid_limit_is_rejected(api) -> None:
@@ -149,10 +313,16 @@ def test_backtest_rejects_malformed_json(api) -> None:
     assert "invalid JSON body" in response["error"]
 
 
-def test_unknown_run_is_404(api) -> None:
-    base, _ = api
+def test_unknown_run_is_404_without_creating_registry(api) -> None:
+    base, db = api
+    before = _snapshot(Path(db).parent)
+
     status, payload = _get(base, "/api/runs/does-not-exist")
+
     assert status == 404
+    assert "registry not found" in payload["error"].lower()
+    assert _snapshot(Path(db).parent) == before
+    assert not Path(db).exists()
 
 
 def test_get_backtest_is_405(api) -> None:
