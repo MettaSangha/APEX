@@ -112,6 +112,172 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     temporary.replace(path)
 
 
+def _atomic_write_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
+    """Atomically write newline-delimited JSON, leaving no partial row file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(_jsonable(row), sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _evidence_files(output_root: Path) -> list[Path]:
+    """Return the files whose bytes make a cycle complete, in stable order."""
+    files: list[Path] = []
+    candidates = output_root / "candidates.json"
+    if candidates.is_file():
+        files.append(candidates)
+    evidence_dir = output_root / "evidence"
+    if evidence_dir.is_dir():
+        files.extend(
+            sorted(
+                path
+                for path in evidence_dir.iterdir()
+                if path.is_file()
+                and path.suffix in {".json", ".jsonl"}
+                and not path.name.endswith(".tmp")
+            )
+        )
+    return sorted(files, key=lambda path: path.relative_to(output_root).as_posix())
+
+
+def _compute_evidence_digest(
+    output_root: Path,
+) -> tuple[str, dict[str, str]]:
+    """Hash the relative path and content of every evidence file."""
+    files = _evidence_files(output_root)
+    if not files:
+        raise RuntimeError("no evidence files to hash")
+    digest = hashlib.sha256()
+    files_digest: dict[str, str] = {}
+    for path in files:
+        relative = path.relative_to(output_root).as_posix()
+        file_digest = _sha256_file(path)
+        files_digest[relative] = file_digest
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(file_digest.encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest(), files_digest
+
+
+def _manifest_payload_digest(manifest: Mapping[str, Any]) -> str:
+    """Digest the manifest's authoritative payload, excluding integrity fields.
+
+    The evidence digest covers candidates/evidence files; this digest covers
+    the manifest's embedded candidates/ranking/fold_results/coverage/MT data so
+    an edit to the manifest alone cannot remain COMPLETED. Integrity fields and
+    diagnostic timestamps are excluded and are themselves covered by the
+    evidence/completion checks or by the FAILED status.
+    """
+    excluded = {
+        "manifest_payload_digest",
+        "evidence_digest",
+        "evidence_files",
+        "completion",
+        "completed_at",
+        "failure_at",
+        "failure_reason",
+        "evidence_status",
+    }
+    payload = {key: value for key, value in manifest.items() if key not in excluded}
+    canonical = json.dumps(_jsonable(payload), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def manifest_completion_status(output_root: str | Path) -> dict[str, Any]:
+    """Report whether a manifest is COMPLETED with intact evidence.
+
+    This is a read-only completion check. It does not infer completion from a
+    manifest status alone, and it does not modify or delete outputs.
+    """
+    root = Path(output_root)
+    manifest_path = root / "manifest.json"
+    if not manifest_path.is_file():
+        return {"complete": False, "status": "MISSING", "reason": "manifest.json missing"}
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"complete": False, "status": "INVALID_MANIFEST", "reason": f"{type(exc).__name__}: {exc}"}
+    if not isinstance(manifest, dict):
+        return {
+            "complete": False,
+            "status": "INVALID_MANIFEST",
+            "reason": "manifest.json is not a JSON object",
+        }
+    status = manifest.get("status")
+    if status not in {"COMPLETED", "COMPLETED_WITH_REGISTRY_WARNING"}:
+        return {"complete": False, "status": str(status), "reason": "manifest is not completed"}
+    expected_payload = manifest.get("manifest_payload_digest")
+    if not expected_payload:
+        return {"complete": False, "status": status, "reason": "manifest lacks payload digest"}
+    if _manifest_payload_digest(manifest) != expected_payload:
+        return {
+            "complete": False,
+            "status": status,
+            "reason": "manifest payload digest mismatch",
+            "expected_manifest_payload_digest": expected_payload,
+            "actual_manifest_payload_digest": _manifest_payload_digest(manifest),
+        }
+    expected_digest = manifest.get("evidence_digest")
+    expected_files = manifest.get("evidence_files")
+    if not expected_digest or not isinstance(expected_files, dict) or not expected_files:
+        return {"complete": False, "status": status, "reason": "manifest lacks evidence digest/files"}
+    try:
+        digest, files = _compute_evidence_digest(root)
+    except (OSError, RuntimeError) as exc:
+        return {"complete": False, "status": status, "reason": f"evidence unreadable: {exc}"}
+    if digest != expected_digest or files != expected_files:
+        return {
+            "complete": False,
+            "status": status,
+            "reason": "evidence digest/file set mismatch",
+            "expected_evidence_digest": expected_digest,
+            "actual_evidence_digest": digest,
+        }
+    return {
+        "complete": True,
+        "status": status,
+        "manifest_payload_digest": expected_payload,
+        "evidence_digest": digest,
+        "evidence_files": files,
+    }
+
+
+def _missing_registry_runs(
+    registry: ExperimentRegistry, candidates: Iterable[Mapping[str, Any]]
+) -> list[str]:
+    """Return candidate IDs whose registry run is absent/invalid.
+
+    T7-style registry failures for rejected candidates may leave a warning
+    instead of a run id; accepted/conditionally-accepted candidates always need
+    a readable run. The caller decides whether a missing run is a hard failure.
+    """
+    missing: list[str] = []
+    for candidate in candidates:
+        candidate_id = str(candidate.get("candidate_id"))
+        run_id = candidate.get("registry_run_id")
+        if not run_id:
+            if candidate.get("registry_error") and candidate.get("lifecycle") == "REJECTED":
+                continue
+            missing.append(candidate_id)
+            continue
+        try:
+            registry.get_run(str(run_id))
+        except Exception:
+            missing.append(candidate_id)
+    return missing
+
+
 def _cycle_id(config: Mapping[str, Any]) -> str:
     if config.get("cycle_id"):
         return str(config["cycle_id"])
@@ -666,6 +832,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     _atomic_write_json(manifest_path, manifest)
 
     registry = ExperimentRegistry(config["registry_path"])
+    evidence_complete = False
     try:
         try:
             experiment = registry.get_experiment(config["experiment_name"])
@@ -1488,7 +1655,6 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "next_objective": "The highest-leverage next step is a purged walk-forward study on a frozen, versioned public dataset with a pre-registered out-of-sample window and a second independent cost/liquidity model.",
             }
         )
-        _atomic_write_json(output_root / "manifest.json", manifest)
         _atomic_write_json(
             output_root / "candidates.json",
             {
@@ -1503,22 +1669,65 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         )
         evidence_dir = output_root / "evidence"
         evidence_dir.mkdir(parents=True, exist_ok=True)
-        with (evidence_dir / "fold_results.jsonl").open("w", encoding="utf-8") as handle:
-            for row in fold_results:
-                handle.write(json.dumps(_jsonable(row), sort_keys=True) + "\n")
+        _atomic_write_jsonl(evidence_dir / "fold_results.jsonl", fold_results)
         _atomic_write_json(evidence_dir / "coverage_rejections.json", coverage_rejections)
         _atomic_write_json(evidence_dir / "rejected_candidates.json", rejected_candidates)
-        with (evidence_dir / "candidate_metrics.jsonl").open("w", encoding="utf-8") as handle:
-            for candidate in candidates:
-                handle.write(json.dumps(_jsonable(candidate), sort_keys=True) + "\n")
-        with (evidence_dir / "events.jsonl").open("w", encoding="utf-8") as handle:
-            for event in manifest["agent_activity"]:
-                handle.write(json.dumps(_jsonable({"event": "agent_activity", **event}), sort_keys=True) + "\n")
-            handle.write(json.dumps(_jsonable({"event": "cycle_completed", "cycle_id": cycle_id}), sort_keys=True) + "\n")
+        _atomic_write_jsonl(evidence_dir / "candidate_metrics.jsonl", candidates)
+        events = [
+            _jsonable({"event": "agent_activity", **event})
+            for event in manifest["agent_activity"]
+        ]
+        events.append(_jsonable({"event": "cycle_completed", "cycle_id": cycle_id}))
+        _atomic_write_jsonl(evidence_dir / "events.jsonl", events)
+
+        evidence_digest, evidence_files = _compute_evidence_digest(output_root)
+        evidence_complete = True
+        missing_registry = _missing_registry_runs(registry, manifest["candidates"])
+        if missing_registry:
+            raise RuntimeError(f"missing/invalid registry runs: {missing_registry}")
+        registry_warning_ids = sorted(
+            {
+                str(candidate["candidate_id"])
+                for candidate in manifest["candidates"]
+                if candidate.get("registry_error")
+            }
+            | {
+                str(warning["candidate_id"])
+                for warning in registry_warnings
+                if warning.get("candidate_id")
+            }
+        )
+        if registry_warning_ids:
+            manifest["status"] = "COMPLETED_WITH_REGISTRY_WARNING"
+            manifest["registry_warning_ids"] = registry_warning_ids
+            manifest["registry_exempt_run_ids"] = registry_warning_ids
+            manifest["registry_warning_count"] = len(registry_warning_ids)
+        else:
+            manifest["status"] = "COMPLETED"
+            manifest["registry_warning_ids"] = []
+            manifest["registry_exempt_run_ids"] = []
+            manifest["registry_warning_count"] = 0
+        manifest["completed_at"] = _utc_now()
+        manifest["evidence_digest"] = evidence_digest
+        manifest["evidence_files"] = evidence_files
+        manifest["registry_run_ids"] = {
+            str(candidate["candidate_id"]): candidate.get("registry_run_id")
+            for candidate in manifest["candidates"]
+        }
+        manifest["registry_missing_run_ids"] = missing_registry
+        manifest["completion"] = {
+            "protocol": "evidence-then-manifest-v1",
+            "evidence_digest": evidence_digest,
+            "evidence_file_count": len(evidence_files),
+        }
+        manifest["manifest_payload_digest"] = _manifest_payload_digest(manifest)
+        _atomic_write_json(manifest_path, manifest)
+        if manifest_completion_status(output_root)["complete"] is not True:
+            raise RuntimeError("completed manifest verification failed")
 
         return {
             "cycle_id": cycle_id,
-            "status": "COMPLETED_WITH_REGISTRY_WARNING" if registry_warnings else "COMPLETED",
+            "status": manifest["status"],
             "experiment_id": experiment_id,
             "experiment_name": config["experiment_name"],
             "panel_fingerprint": panel.provenance.get("fingerprint"),
@@ -1566,11 +1775,32 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             "multiple_testing": mt,
             "output_dir": str(output_root),
             "manifest_path": str(manifest_path),
+            "evidence_digest": evidence_digest,
+            "evidence_files": evidence_files,
+            "registry_missing_run_ids": missing_registry,
+            "registry_warning_ids": registry_warning_ids,
+            "manifest_completion": manifest_completion_status(output_root),
         }
     except Exception as exc:
         manifest["status"] = "FAILED"
         manifest["failure_reason"] = f"{type(exc).__name__}: {exc}"
         manifest["completed_at"] = _utc_now()
+        manifest["failure_at"] = manifest["completed_at"]
+        if evidence_complete:
+            try:
+                digest, files = _compute_evidence_digest(output_root)
+                manifest["evidence_status"] = "complete_unmanifested"
+                manifest["evidence_digest"] = digest
+                manifest["evidence_files"] = files
+            except (OSError, RuntimeError):
+                manifest["evidence_status"] = "partial"
+        else:
+            manifest["evidence_status"] = (
+                "partial"
+                if (output_root / "candidates.json").is_file()
+                or (output_root / "evidence").is_dir()
+                else "not_started"
+            )
         try:
             _atomic_write_json(manifest_path, manifest)
         except OSError:
