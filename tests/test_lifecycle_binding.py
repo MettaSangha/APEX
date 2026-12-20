@@ -2688,3 +2688,135 @@ def test_rereview10_long_fold_is_bounded_and_discriminating():
     normalized = _normalized_value("a" * 100_000)
     assert len(normalized) < 128
     assert normalized != _normalized_value("a" * 99_999 + "b")
+
+
+# --- Re-review #11: aggregate <=4,096-char expanders (3Z) ---
+
+def _aggregate_expanders(count):
+    # Distinct max-length expander strings: each passes the per-string
+    # 4,096-char gate and the aggregate stays inside the 8MB byte
+    # budget, but folding expansion cost adds linearly (3Z).
+    return [_EXPANDER * 4090 + f"{i:06d}" for i in range(count)]
+
+
+def test_rereview11_aggregate_expanders_decision_fails_closed_fast():
+    import time
+
+    from apex.registry import _provenance_decision
+
+    dataset = _real_dataset()
+    dataset["symbols"] = _aggregate_expanders(50)
+    started = time.monotonic()
+    decision = _provenance_decision(dataset)
+    elapsed = time.monotonic() - started
+    assert decision.eligible is False
+    # Aggregate expansion budget, not merely per-string length or the
+    # downstream non-ASCII-symbol rule. Pre-fix: ~7.6s of folding.
+    assert "aggregate" in (decision.reason or "")
+    assert elapsed < 5.0
+
+
+def test_rereview11_aggregate_expanders_manifest_refuses_fast():
+    import time
+
+    from apex.registry import _manifest_claims_paper_trading
+
+    manifest = {"status": "completed"}
+    for i, value in enumerate(_aggregate_expanders(50)):
+        manifest[f"field_{i}"] = value
+    started = time.monotonic()
+    claims = _manifest_claims_paper_trading(manifest)
+    elapsed = time.monotonic() - started
+    # Fail closed on aggregate expansion budget. Pre-fix: no claim
+    # after ~11.3s of folding.
+    assert claims is True
+    assert elapsed < 5.0
+
+
+def test_rereview11_aggregate_expanders_record_paths_fast(tmp_path):
+    import time
+
+    dataset = _real_dataset()
+    dataset["symbols"] = _aggregate_expanders(50)
+    with ExperimentRegistry(tmp_path / "r.sqlite3") as registry:
+        experiment = registry.ensure_experiment("aggregate-expander")
+        evidence = registry.record_run(
+            experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+            dataset=_real_dataset(), status="COMPLETED",
+            recorded_by="alice",
+        )
+        started = time.monotonic()
+        with pytest.raises(RegistryError):
+            registry.record_run(
+                experiment, config={"x": 1},
+                metrics={"sharpe": 1.0, **_validation(evidence)},
+                dataset=dataset, status="VALIDATED",
+                recorded_by="alice",
+            )
+        assert time.monotonic() - started < 5.0
+        # Ordinary COMPLETED recording is preserved; every later gate
+        # re-running the decision is aggregate-bounded, not ~seconds
+        # of folding per crafted row.
+        run_id = registry.record_run(
+            experiment, config={"x": 1}, metrics={"sharpe": 1.0},
+            dataset=dataset, status="COMPLETED", recorded_by="alice",
+        )
+        started = time.monotonic()
+        assert registry.best_run(experiment, metric="sharpe") is None
+        with pytest.raises(RegistryError):
+            registry.promote(
+                run_id, approved_by="bob",
+                approval_ref="review-1",
+            )
+        assert time.monotonic() - started < 5.0
+
+
+def test_rereview11_aggregate_budget_boundary_and_aliasing():
+    from apex.registry import (
+        _FREE_TEXT_KEYS,
+        _MAX_AGGREGATE_NON_ASCII_CHARS,
+        _oversized_structured_string,
+    )
+
+    cap = _MAX_AGGREGATE_NON_ASCII_CHARS
+    assert cap == 32768
+    # Exactly at the aggregate cap: not oversized on aggregate grounds.
+    at_cap = {"symbols": _aggregate_expanders(cap // 4096)}
+    assert _oversized_structured_string(at_cap, _FREE_TEXT_KEYS) is False
+    # One more non-ASCII char anywhere structured: oversized.
+    over_cap = {"symbols": _aggregate_expanders(cap // 4096), "venue": "é"}
+    assert _oversized_structured_string(over_cap, _FREE_TEXT_KEYS) is True
+    # Aliased/shared strings are charged per occurrence: the same
+    # max-length expander repeated past the cap does not hide.
+    shared = _EXPANDER * 4096
+    aliased = {"symbols": [shared] * (cap // 4096 + 1)}
+    assert _oversized_structured_string(aliased, _FREE_TEXT_KEYS) is True
+    # Keys count toward the aggregate too.
+    keyed = {_EXPANDER * 4096 + f"{i:06d}": "x" for i in range(9)}
+    # Keys above are 4,102 chars: per-string gate also fires; use
+    # in-bound keys to isolate the aggregate charge.
+    keyed = {(_EXPANDER * 4090 + f"{i:06d}"): "x" for i in range(9)}
+    assert _oversized_structured_string(keyed, _FREE_TEXT_KEYS) is True
+    # Free text is exempt and uncounted: it is never folded.
+    free = {"notes": _EXPANDER * 100_000, "symbols": ["AAA/USD"]}
+    assert _oversized_structured_string(free, _FREE_TEXT_KEYS) is False
+
+
+def test_rereview11_legit_unicode_paths_still_eligible():
+    from apex.registry import _manifest_claims_paper_trading, _provenance_decision
+
+    dataset = _real_dataset()
+    dataset["source"] = "/data/日本語/ café/naïve-über.csv"
+    dataset["path"] = "/mnt/données/日本語/fixture.csv"
+    dataset["store_path"] = "/mnt/almacén/日本語/store.sqlite3"
+    assert _provenance_decision(dataset).eligible is True
+    # Aggregate structured non-ASCII far below the cap, plus free
+    # text far above it: free text is exempt/uncounted.
+    dataset["notes"] = _EXPANDER * 100_000
+    assert _provenance_decision(dataset).eligible is True
+    manifest = {
+        "status": "completed",
+        "path": "/data/日本語/ café/fixture.csv",
+        "notes": _EXPANDER * 100_000,
+    }
+    assert _manifest_claims_paper_trading(manifest) is False
