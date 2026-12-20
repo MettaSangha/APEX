@@ -211,13 +211,17 @@ _VALIDATION_PASS_STATUSES = frozenset({"PASS", "PASSED", "OK"})
 #    case) — non-ASCII strings are never cached, because NFKC/
 #    casefold expansion (up to ~18x per char, e.g. U+FDFA) would
 #    defeat an input-length cache bound. Declaration keys/values
-#    longer than 4,096 chars, and long non-ASCII structured
-#    manifest strings, fail closed (ineligible / resume refusal)
-#    BEFORE any folding, free text exempt (long ASCII manifest
-#    values are legitimate and scanned streaming), so folding-expansion transient cost is never
-#    charged against an in-budget long value; legitimate
-#    declarations (source types, providers, fingerprints, symbols,
-#    paths) are far shorter. Remaining long-string folds (identity,
+#    longer than 4,096 chars, long non-ASCII structured manifest
+#    strings, and aggregate structured non-ASCII beyond 32,768
+#    chars across the whole structure (keys and values, charged per
+#    expanded occurrence) fail closed (ineligible / resume refusal)
+#    BEFORE any folding, free text exempt and uncounted (never
+#    folded; long ASCII manifest values are legitimate and scanned
+#    streaming), so folding-expansion transient cost is never
+#    charged against an in-budget long value or an aggregate of
+#    max-length expander strings; legitimate declarations (source
+#    types, providers, fingerprints, symbols, unicode paths) are
+#    far below both bounds. Remaining long-string folds (identity,
 #    synthetic-flag, standalone marker scans) are chunked/streaming
 #    with bounded memory and hash-sentinel results. Scan cost is
 #    bounded by unique input plus the expanded byte budget.
@@ -363,6 +367,22 @@ _FOLD_CACHE_MAX_CHARS = 512
 #: fingerprints, symbols, timeframes, paths); free text is exempt.
 _MAX_DECLARATION_CHARS = 4096
 _FOLD_STREAM_CHARS = 4096
+
+#: Aggregate folding-expansion budget (contract §13, finding 3Z): the
+#: per-string declaration bound alone is defeated by splitting an
+#: expansion payload into many max-length strings (600 distinct
+#: 4,096-char U+FDFA strings inside the 8MB byte budget cost ~97s of
+#: repeated folding per decision). The pre-fold gate therefore also
+#: caps TOTAL non-ASCII characters across all structured (non-free-
+#: text) keys and string values in the whole structure, charged per
+#: expanded occurrence — aliased strings/containers expand, they do
+#: not hide. 32,768 non-ASCII chars fold to at most ~590k chars
+#: (~18x worst case) per scan pass, a bounded transient; legitimate
+#: non-ASCII provenance is path-like filenames, orders of magnitude
+#: below the cap. Free-text strings are exempt and uncounted: they
+#: are never folded. ASCII folding cannot expand and remains bounded
+#: by the expanded byte budget.
+_MAX_AGGREGATE_NON_ASCII_CHARS = 32768
 
 
 def _fold_uncached(value: str) -> str:
@@ -555,64 +575,147 @@ def _joined_stream_equals(value: str, target: str) -> bool:
     )
 
 
+def _non_ascii_count(value: str) -> int:
+    """Non-ASCII character count, C-speed via ASCII-encode drop."""
+    if value.isascii():
+        return 0
+    return len(value) - len(value.encode("ascii", "ignore"))
+
+
+def _structured_string_problem(
+    node: Any, free_text_keys: frozenset, non_ascii_only: bool = False
+) -> str | None:
+    """Pre-fold structured-string gate: "oversized" | "aggregate" | None.
+
+    Run BEFORE any folding scan, so expansion payloads are rejected
+    on length/count alone instead of expanding ~18x through repeated
+    folding/tokenizing (findings 2Z/3Z):
+
+    - "oversized": a key/structured string exceeds the per-string
+      declaration bound (4,096 chars). With ``non_ascii_only``
+      (manifest scan, where long ASCII values are legitimate and
+      folding cannot expand them), only long non-ASCII strings fail
+      this gate; long ASCII strings are scanned streaming.
+    - "aggregate": total non-ASCII characters across structured
+      keys and string values exceed
+      _MAX_AGGREGATE_NON_ASCII_CHARS. Splitting an expander payload
+      into max-length strings therefore fails closed on aggregate
+      folding-expansion work, not merely per-string length.
+
+    Free-text string values (and lists of strings) under
+    ``free_text_keys`` are exempt from both gates and uncounted:
+    they are never folded. Structured containers under free-text
+    keys are checked normally, and a container aliased under both
+    free-text and structured keys is checked in both contexts.
+    Counts are charged per expanded occurrence (DAG-memoized
+    measurement, capped arithmetic): aliased strings/containers
+    expand, they do not hide. Callers run _structure_problem first
+    (depth/cycle/byte bounds); standalone deep/cyclic input also
+    fails closed here rather than recursing unboundedly.
+    """
+    cap = _MAX_AGGREGATE_NON_ASCII_CHARS
+    memo: dict[tuple[int, bool], int] = {}
+    ancestors: set[int] = set()
+
+    def measure(current: Any, exempt: bool, depth: int) -> int:
+        """Aggregate non-ASCII count, capped at cap+1.
+
+        Raises _GateProblem("oversized") on the per-string bound.
+        """
+        if depth > 101:
+            raise _GateProblem("oversized")
+        if isinstance(current, str):
+            if exempt:
+                return 0
+            if len(current) > _MAX_DECLARATION_CHARS and not (
+                non_ascii_only and current.isascii()
+            ):
+                raise _GateProblem("oversized")
+            return _non_ascii_count(current)
+        if isinstance(current, Mapping):
+            marker = (id(current), exempt)
+            cached = memo.get(marker)
+            if cached is not None:
+                return cached
+            if id(current) in ancestors:
+                raise _GateProblem("oversized")
+            ancestors.add(id(current))
+            total = 0
+            try:
+                for key, value in current.items():
+                    if isinstance(key, str):
+                        if len(key) > _MAX_DECLARATION_CHARS and not (
+                            non_ascii_only and key.isascii()
+                        ):
+                            raise _GateProblem("oversized")
+                        # Keys are always structured (folded for
+                        # normalized matching), even inside free-text
+                        # containers.
+                        total += _non_ascii_count(key)
+                        if total > cap:
+                            return cap + 1
+                    child_exempt = (
+                        isinstance(key, str)
+                        and len(key) <= _MAX_DECLARATION_CHARS
+                        and _normalized_key(key) in free_text_keys
+                    )
+                    total += measure(value, child_exempt, depth + 1)
+                    if total > cap:
+                        return cap + 1
+            finally:
+                ancestors.discard(id(current))
+            memo[marker] = total
+            return total
+        if isinstance(current, (list, tuple, set, frozenset)):
+            marker = (id(current), exempt)
+            cached = memo.get(marker)
+            if cached is not None:
+                return cached
+            if id(current) in ancestors:
+                raise _GateProblem("oversized")
+            ancestors.add(id(current))
+            total = 0
+            try:
+                for item in current:
+                    # Exemption applies only to immediate free-text
+                    # strings; nested containers are structured again.
+                    total += measure(
+                        item, exempt and isinstance(item, str), depth + 1
+                    )
+                    if total > cap:
+                        return cap + 1
+            finally:
+                ancestors.discard(id(current))
+            memo[marker] = total
+            return total
+        return 0
+
+    try:
+        total = measure(node, False, 0)
+    except _GateProblem as exc:
+        return str(exc)
+    except RecursionError:
+        return "oversized"
+    return "aggregate" if total > cap else None
+
+
+class _GateProblem(Exception):
+    """Internal: per-string structured-string bound exceeded."""
+
+
 def _oversized_structured_string(
     node: Any, free_text_keys: frozenset, non_ascii_only: bool = False
 ) -> bool:
-    """True when a key/structured string exceeds the declaration bound.
+    """True when the pre-fold structured-string gate fails closed.
 
-    Iterative, DAG-aware pre-check run BEFORE any folding scan, so a
-    long in-budget value (e.g. 200,000 U+FDFA chars as provider) is
-    rejected on length alone instead of expanding ~18x through
-    repeated folding/tokenizing (finding 2Z). Free-text string values
-    (and lists of strings) under ``free_text_keys`` are exempt: they
-    are never folded. A container aliased under both free-text and
-    structured keys is checked in both contexts. With
-    ``non_ascii_only`` (manifest scan, where long ASCII values are
-    legitimate and folding cannot expand them), only long non-ASCII
-    strings — the expansion risk — fail closed; long ASCII strings
-    are scanned streaming with bounded memory.
+    Covers both the per-string declaration bound (2Z) and the
+    aggregate non-ASCII folding-expansion budget (3Z); see
+    _structured_string_problem.
     """
-    stack: list[tuple[Any, bool]] = [(node, False)]
-    seen: set[tuple[int, bool]] = set()
-    while stack:
-        current, exempt = stack.pop()
-        if isinstance(current, str):
-            if (
-                not exempt
-                and len(current) > _MAX_DECLARATION_CHARS
-                and not (non_ascii_only and current.isascii())
-            ):
-                return True
-            continue
-        if isinstance(current, Mapping):
-            marker = (id(current), exempt)
-            if marker in seen:
-                continue
-            seen.add(marker)
-            for key, value in current.items():
-                if (
-                    isinstance(key, str)
-                    and len(key) > _MAX_DECLARATION_CHARS
-                    and not (non_ascii_only and key.isascii())
-                ):
-                    return True
-                child_exempt = (
-                    isinstance(key, str)
-                    and len(key) <= _MAX_DECLARATION_CHARS
-                    and _normalized_key(key) in free_text_keys
-                )
-                stack.append((value, child_exempt))
-            continue
-        if isinstance(current, (list, tuple, set, frozenset)):
-            marker = (id(current), exempt)
-            if marker in seen:
-                continue
-            seen.add(marker)
-            for item in current:
-                # Exemption applies only to immediate free-text
-                # strings; nested containers are structured again.
-                stack.append((item, exempt and isinstance(item, str)))
-    return False
+    return (
+        _structured_string_problem(node, free_text_keys, non_ascii_only)
+        is not None
+    )
 
 
 #: Explicit false forms for a synthetic/eligible marker. Anything else
@@ -1107,16 +1210,26 @@ def _provenance_decision(dataset: Any) -> ProvenanceDecision:
             f"dataset provenance is {problem} and malformed "
             "(excessive nesting/size cannot be verified clean)",
         )
-    if _oversized_structured_string(dataset, _FREE_TEXT_KEYS):
-        # Length gate before any folding (contract §13, finding 2Z):
-        # a long declaration value is malformed/ineligible on length
-        # alone; its folding expansion is never materialized.
-        return ProvenanceDecision(
-            False,
-            False,
-            "dataset provenance is malformed: declaration string "
-            f"exceeds {_MAX_DECLARATION_CHARS} chars",
-        )
+    gate_problem = _structured_string_problem(dataset, _FREE_TEXT_KEYS)
+    if gate_problem is not None:
+        # Length/aggregate gate before any folding (contract §13,
+        # findings 2Z/3Z): a long declaration value, or an aggregate
+        # non-ASCII payload split into max-length strings, is
+        # malformed/ineligible on length/count alone; its folding
+        # expansion is never materialized.
+        if gate_problem == "aggregate":
+            reason = (
+                "dataset provenance is malformed: aggregate non-ASCII "
+                "declaration chars exceed "
+                f"{_MAX_AGGREGATE_NON_ASCII_CHARS} "
+                "(folding-expansion budget)"
+            )
+        else:
+            reason = (
+                "dataset provenance is malformed: declaration string "
+                f"exceeds {_MAX_DECLARATION_CHARS} chars"
+            )
+        return ProvenanceDecision(False, False, reason)
     if _is_synthetic_dataset(dataset):
         return ProvenanceDecision(False, True, "dataset is synthetic")
     if not isinstance(dataset, Mapping) or not dataset:

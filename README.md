@@ -199,8 +199,10 @@ so aliased/shared strings expand rather than hide) with DAG
 memoization and byte-bounded memoized string folding (only ASCII strings
 <=512 chars cached, 128 entries per cache, under ~2MB retained
 worst case; non-ASCII/larger strings folded uncached, declaration
-strings >4,096 chars and long non-ASCII structured manifest strings
-fail closed before folding, free text exempt): excessive depth or
+strings >4,096 chars, long non-ASCII structured manifest strings,
+and aggregate structured non-ASCII beyond 32,768 chars across the
+whole structure (per expanded occurrence) fail closed before
+folding, free text exempt and uncounted): excessive depth or
 expansion fails closed — ineligible decision, RegistryError on
 record, resume refusal — never a crash, exponential scan, or
 aliasing-amplified scan/storage. Stored registry JSON is read back

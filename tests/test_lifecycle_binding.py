@@ -2780,11 +2780,18 @@ def test_rereview11_aggregate_budget_boundary_and_aliasing():
 
     cap = _MAX_AGGREGATE_NON_ASCII_CHARS
     assert cap == 32768
-    # Exactly at the aggregate cap: not oversized on aggregate grounds.
-    at_cap = {"symbols": _aggregate_expanders(cap // 4096)}
+    # Each expander string carries 4,090 non-ASCII chars; 8 of them
+    # plus 48 more is exactly the aggregate cap: not oversized.
+    at_cap = {
+        "symbols": _aggregate_expanders(cap // 4096),
+        "venue": "é" * (cap - 8 * 4090),
+    }
     assert _oversized_structured_string(at_cap, _FREE_TEXT_KEYS) is False
     # One more non-ASCII char anywhere structured: oversized.
-    over_cap = {"symbols": _aggregate_expanders(cap // 4096), "venue": "é"}
+    over_cap = {
+        "symbols": _aggregate_expanders(cap // 4096),
+        "venue": "é" * (cap - 8 * 4090 + 1),
+    }
     assert _oversized_structured_string(over_cap, _FREE_TEXT_KEYS) is True
     # Aliased/shared strings are charged per occurrence: the same
     # max-length expander repeated past the cap does not hide.
