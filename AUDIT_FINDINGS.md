@@ -53,7 +53,7 @@ The broker exposes `persisted` on each `Rejection`: `True` when the rejection ha
 | T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Fixed (`8f99145`) | Explicit cycle `pbo_status`, manifest/result exposure, warnings, fail-closed statistical gate, PBO-not-evaluable rejection reason, 174/2 verified; no remaining T4 action. |
 | T5 | Parameter-sensitivity gate vetoes a hypothesis if any variant is invalid in any fold, even when selected variants cover every fold | Medium latent | Open | Gate on selected variants/complete coverage |
 | T6 | Manifest `fold_results` shows the global winner, not the per-hypothesis selected variants | Low-medium | Open | Add per-hypothesis fold table |
-| T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Open | Emit rejected lifecycle records |
+| T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Fixed (uncommitted, review re-required) | Rejected lifecycle/registry records, full per-fold coverage evidence, non-eligible `rejected_candidates`, reconciled research-universe/MT counts, `sqlite3.Error` retention with `registry_warnings` and `COMPLETED_WITH_REGISTRY_WARNING`, mixed eligible+coverage-rejected test, and the multiple-testing inversion fix; F1 candidate-level MT reason branch (dedicated helper + unit test) and F5 docs/status corrections applied; full suite 184/2/182; re-review pending with Low residuals. |
 | T8 | Manifest marked `COMPLETED` before evidence writes; registry creation outside the failure handler | Process | Open | Atomic completion/cleanup |
 | T9 | DSR `sr_variance` fallback; pooled per-fold variants; `n_trials=16` | Low methodological | Unverified | Document approximation or pass observed variance |
 | A5 | `enforce_exposure_limits` can exceed `max_weight` after renormalization | Low | Open | Reorder clip/normalize or document |
@@ -63,6 +63,31 @@ The broker exposes `persisted` on each `Rejection`: `True` when the rejection ha
 | A9 | `GET /api/runs` creates schema/WAL state on a missing registry | Process | Open | Read-only API registry or document |
 | A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Open | Add type checks/`__post_init__` |
 | A11 | Local API has no auth/origin check; `--host` is unrestricted | Low/UNVERIFIED | Open | Bind loopback/auth docs |
+
+### T7 implementation/schema note (uncommitted)
+
+- Manifest/result/evidence: `rejected_candidates` carries structured `coverage`
+  (all/selected/missing fold IDs, selected count, observed/attempted variant
+  IDs, per-fold validity/selected variant/error/first error), a rejected
+  lifecycle/registry run, and registry failure/warning metadata; the
+  non-eligible rejected section is also written to `evidence/rejected_candidates.json`.
+  `research_universe` reconciles eligible/validation-rejected/coverage-rejected
+  counts against `hypothesis_count`/`candidate_count`; `multiple_testing`
+  carries those counts and excludes coverage-rejected IDs from
+  `p_values`/`rejected_holm_bh`.
+- Status: `COMPLETED_WITH_REGISTRY_WARNING` when registry warnings exist (with
+  rejected candidates retained and `registry_run_id`/`registry_error` recorded);
+  `FAILED` on unhandled failures; `COMPLETED` only when the research-universe
+  reconciliation passes (the exception handler marks FAILED). The failure
+  handler writes manifest status `FAILED`, `failure_reason`, and `completed_at`.
+- Multiple-testing semantics: `rejected_holm_bh` lists significant candidates
+  (p/q <= alpha); `multiple_testing_rejected` is true when a candidate was not
+  evaluated or is not in that significant set. The pipeline treats significant
+  candidates as eligible and non-significant/not-evaluated candidates as
+  MT-rejected; rejection reasons distinguish "multiple testing: not significant
+  after Holm/BH" from "multiple testing not evaluable" and statistical/PBO
+  failures. `mt["n_tests"]` includes not-evaluated candidates with p=1.0; an
+  explicit evaluable-test count remains a Low residual.
 
 ## Verified good
 

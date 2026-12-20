@@ -65,7 +65,11 @@ reproduction/acceptance criterion and a commit only after evidence.
 12. **Traceability/governance gaps T5-T9 and process/low items A5-A11.**
     Work from `AUDIT_FINDINGS.md`; prioritize T5 (parameter sensitivity),
     T6/T7 (per-hypothesis fold evidence and rejected hypotheses), and T8
-    (atomic manifest completion). Acceptance: focused tests, full suite, docs.
+    (atomic manifest completion). T5 and T6 are committed (`5dc46f1`/`7f2b63d`
+    and `af6d396`/`0c721bf`); T7 fixes are applied on `APEX-t7` (rejected
+    lifecycle/registry records, full coverage, reconciled counts, `sqlite3.Error`
+    retention/warnings, mixed cycle, MT inversion fix, F1 candidate-level MT reason branch, and corrected docs) and are pending independent re-review. T8 fixes are applied on `APEX-t8` with 11 tests (full 189/2/189), independent review pending, and T8 must be rebased onto T7 after T7 commits. Acceptance:
+    focused tests, full suite, docs.
 
 ## Update rule
 

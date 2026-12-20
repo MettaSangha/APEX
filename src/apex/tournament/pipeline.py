@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import sqlite3
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -237,8 +238,44 @@ def _fold_result(
         run_prefix=run_prefix,
     )
     if not isinstance(result, dict) or not result.get("valid"):
-        return {"valid": False, "error": "variant did not produce valid fold metrics"}
+        error = (
+            result.get("error")
+            if isinstance(result, dict) and result.get("error")
+            else "variant did not produce valid fold metrics"
+        )
+        return {"valid": False, "error": error}
     return result
+
+
+def _validation_rejection_reasons(
+    *,
+    pre_mt_pass: bool,
+    pbo_evaluable: bool,
+    pbo_reason: str,
+    mt_rejected: bool,
+    mt_not_evaluated: bool,
+    risk_passed: bool,
+    adversarial_survived: bool,
+    dsr_evaluated: bool,
+) -> list[str]:
+    reasons: list[str] = []
+    if not pre_mt_pass:
+        reasons.append(
+            "statistical significance/DSR/PBO" if pbo_evaluable else "statistical significance/DSR"
+        )
+    if not pbo_evaluable:
+        reasons.append(f"PBO not evaluable: {pbo_reason}")
+    if mt_rejected:
+        reasons.append(
+            "multiple testing not evaluable" if mt_not_evaluated else "multiple testing: not significant after Holm/BH"
+        )
+    if not risk_passed:
+        reasons.append("risk limits")
+    if not adversarial_survived:
+        reasons.append("adversarial challenge")
+    if not dsr_evaluated:
+        reasons.append("DSR evaluated")
+    return reasons
 
 
 def _stress_metrics(
@@ -692,6 +729,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         candidate_fold_records: dict[str, list[dict[str, Any]]] = {
             hypothesis.id: [] for hypothesis in hypotheses
         }
+        candidate_attempted_records: dict[str, list[dict[str, Any]]] = {
+            hypothesis.id: [] for hypothesis in hypotheses
+        }
         baseline_fold_records: list[dict[str, Any]] = []
         hypothesis_by_variant = {
             variant.id: variant.hypothesis_id for variant in variants
@@ -715,6 +755,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     run_prefix=f"{cycle_id}-{fold['fold_id']}",
                 )
                 fold_metrics[variant.id] = metrics
+                candidate_attempted_records[variant.hypothesis_id].append(
+                    {
+                        "fold_id": fold["fold_id"],
+                        "variant_id": variant.id,
+                        "valid": bool(metrics.get("valid")),
+                        "error": None if metrics.get("valid") else metrics.get("error"),
+                        "test_sharpe": _safe_float(metrics.get("test_sharpe")),
+                    }
+                )
             baseline_metrics = _fold_result(
                 panel,
                 baseline,
@@ -1041,6 +1090,135 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             }
             candidates.append(candidate)
 
+        # T7: retain coverage-rejected hypotheses as rejected lifecycle
+        # records with structured coverage evidence and a registry run.  They
+        # are intentionally excluded from eligible ranking/multiple-testing
+        # p-values but remain part of the auditable research universe.
+        rejected_candidates: list[dict[str, Any]] = []
+        registry_warnings: list[dict[str, str]] = []
+        for hypothesis in hypotheses:
+            reason = coverage_rejections.get(hypothesis.id)
+            if reason is None:
+                continue
+            records = candidate_fold_records.get(hypothesis.id, [])
+            selected_for_rejection = [record for record in records if record.get("selected")]
+            selected_fold_ids = {int(record["fold_id"]) for record in selected_for_rejection}
+            attempted_records = candidate_attempted_records.get(hypothesis.id, [])
+            per_fold_evidence: list[dict[str, Any]] = []
+            for fold_id in sorted(all_fold_ids):
+                fold_attempts = [
+                    record for record in attempted_records if int(record["fold_id"]) == fold_id
+                ]
+                fold_selected = next(
+                    (
+                        record
+                        for record in selected_for_rejection
+                        if int(record["fold_id"]) == fold_id
+                    ),
+                    None,
+                )
+                per_fold_evidence.append(
+                    {
+                        "fold_id": fold_id,
+                        "attempted_variant_ids": sorted(
+                            {str(record["variant_id"]) for record in fold_attempts}
+                        ),
+                        "valid_variant_ids": sorted(
+                            {
+                                str(record["variant_id"])
+                                for record in fold_attempts
+                                if record.get("valid")
+                            }
+                        ),
+                        "selected_variant_id": (
+                            str(fold_selected["variant_id"]) if fold_selected else None
+                        ),
+                        "error": next(
+                            (
+                                record.get("error")
+                                for record in fold_attempts
+                                if not record.get("valid") and record.get("error")
+                            ),
+                            None,
+                        ),
+                    }
+                )
+            first_error = next(
+                (
+                    record.get("error")
+                    for record in attempted_records
+                    if not record.get("valid") and record.get("error")
+                ),
+                None,
+            )
+            coverage = {
+                "reason": reason,
+                "all_fold_ids": sorted(all_fold_ids),
+                "selected_record_count": len(selected_for_rejection),
+                "selected_fold_ids": sorted(selected_fold_ids),
+                "missing_fold_ids": sorted(all_fold_ids - selected_fold_ids),
+                "observed_variant_ids": sorted(
+                    {str(record["variant_id"]) for record in records}
+                ),
+                "attempted_variant_ids": sorted(
+                    {str(record["variant_id"]) for record in attempted_records}
+                ),
+                "attempted_records": attempted_records,
+                "per_fold": per_fold_evidence,
+                "first_error": first_error,
+            }
+            rejected_metrics = {
+                "candidate_id": hypothesis.candidate_id,
+                "hypothesis_id": hypothesis.id,
+                "title": hypothesis.title,
+                "lifecycle": "REJECTED",
+                "rejection_reason": reason,
+                "coverage": coverage,
+                "status": "REJECTED",
+            }
+            rejected_config = {
+                "cycle_id": cycle_id,
+                "candidate_id": hypothesis.candidate_id,
+                "hypothesis_id": hypothesis.id,
+                "selection": "coverage rejection",
+                "folds": folds,
+                "data_path": config.get("data_path"),
+            }
+            registry_run_id = None
+            registry_error = None
+            try:
+                registry_run_id = registry.record_run(
+                    experiment_id,
+                    config=rejected_config,
+                    metrics=rejected_metrics,
+                    dataset=panel,
+                    status="REJECTED",
+                    notes=reason,
+                    seed=config["seed"],
+                )
+            except (RegistryError, ValueError, sqlite3.Error) as exc:
+                registry_error = f"{type(exc).__name__}: {exc}"
+                registry_warnings.append(
+                    {
+                        "scope": "rejected_candidate",
+                        "candidate_id": hypothesis.candidate_id,
+                        "hypothesis_id": hypothesis.id,
+                        "error": registry_error,
+                    }
+                )
+            rejected_candidates.append(
+                {
+                    "candidate_id": hypothesis.candidate_id,
+                    "hypothesis_id": hypothesis.id,
+                    "title": hypothesis.title,
+                    "lifecycle": "REJECTED",
+                    "rejection_reason": reason,
+                    "coverage": coverage,
+                    "registry_run_id": registry_run_id,
+                    "registry_error": registry_error,
+                }
+            )
+
         # Multiple testing across the candidate set, using each candidate's
         # per-fold walk-forward selected Sharpe.
         if candidates:
@@ -1060,21 +1238,28 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "n_tests": 0.0,
                 "evaluated": False,
             }
-        mt_evaluated = bool(mt.get("evaluated", True))
         mt_not_evaluated = set(mt.get("not_evaluated", []))
         for candidate in candidates:
             candidate["multiple_testing"] = mt
-            candidate["statistical"]["multiple_testing_evaluated"] = mt_evaluated
-            candidate["statistical"]["multiple_testing_not_evaluated"] = candidate["hypothesis_id"] in mt_not_evaluated
+            pre_mt_pass = bool(candidate["statistical"]["pass"])
+            candidate["statistical"]["multiple_testing_evaluated"] = (
+                candidate["hypothesis_id"] not in mt_not_evaluated
+            )
+            candidate["statistical"]["multiple_testing_not_evaluated"] = (
+                candidate["hypothesis_id"] in mt_not_evaluated
+            )
+            # ``rejected_holm_bh`` contains candidates that are significant
+            # after Holm/BH adjustment; they are eligible, not rejected.
+            # A candidate not in that list, or with no evaluable test, is
+            # rejected for multiple testing.
             candidate["statistical"]["multiple_testing_rejected"] = (
-                candidate["hypothesis_id"] in mt.get("rejected_holm_bh", [])
-                or not mt_evaluated
+                candidate["hypothesis_id"] in mt_not_evaluated
+                or candidate["hypothesis_id"]
+                not in mt.get("rejected_holm_bh", [])
             )
             candidate["statistical"]["multiple_testing_n_tests"] = mt.get("n_tests")
-            candidate["statistical"]["pass"] = bool(
-                candidate["statistical"]["pass"]
-                and not candidate["statistical"]["multiple_testing_rejected"]
-            )
+            mt_rejected = bool(candidate["statistical"]["multiple_testing_rejected"])
+            candidate["statistical"]["pass"] = bool(pre_mt_pass and not mt_rejected)
             pbo_evaluable = bool(candidate["pbo"].get("evaluated", False))
             pbo_reason = candidate["pbo"].get("reason") or "PBO not evaluable"
             validation = bool(
@@ -1085,24 +1270,17 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 and candidate["dsr"].get("evaluated", False)
             )
             if not validation:
-                reasons: list[str] = []
-                if not candidate["statistical"]["pass"]:
-                    reasons.append(
-                        "statistical significance/DSR/PBO"
-                        if pbo_evaluable
-                        else "statistical significance/DSR"
-                    )
-                if not pbo_evaluable:
-                    reasons.append(f"PBO not evaluable: {pbo_reason}")
-                reasons.extend(
-                    label
-                    for label, condition in (
-                        ("multiple testing not evaluable", bool(mt.get("evaluated", True))),
-                        ("risk limits", candidate["risk"]["passed"]),
-                        ("adversarial challenge", candidate["adversarial"]["survived"]),
-                        ("DSR evaluated", bool(candidate["dsr"].get("evaluated"))),
-                    )
-                    if not condition
+                reasons = _validation_rejection_reasons(
+                    pre_mt_pass=pre_mt_pass,
+                    pbo_evaluable=pbo_evaluable,
+                    pbo_reason=pbo_reason,
+                    mt_rejected=mt_rejected,
+                    mt_not_evaluated=bool(
+                        candidate["statistical"]["multiple_testing_not_evaluated"]
+                    ),
+                    risk_passed=bool(candidate["risk"]["passed"]),
+                    adversarial_survived=bool(candidate["adversarial"]["survived"]),
+                    dsr_evaluated=bool(candidate["dsr"].get("evaluated", False)),
                 )
                 candidate["lifecycle"] = "REJECTED"
                 candidate["rejection_reason"] = (
@@ -1133,6 +1311,50 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             candidate["rank"] = rank
         for candidate in candidates:
             candidate.setdefault("rank", None)
+
+        # Final research-universe counts must reconcile exactly: every
+        # hypothesis is either an eligible candidate, a validation-rejected
+        # candidate, or a coverage-rejected hypothesis.  Coverage rejections
+        # are not eligible candidates and must not appear in MT p-values.
+        eligible_candidate_count = len(eligible)
+        validation_rejected_candidate_count = len(candidates) - eligible_candidate_count
+        coverage_rejected_hypothesis_count = len(rejected_candidates)
+        rejected_candidate_count = (
+            validation_rejected_candidate_count + coverage_rejected_hypothesis_count
+        )
+        candidate_count = len(candidates) + coverage_rejected_hypothesis_count
+        hypothesis_count = len(hypotheses)
+        if hypothesis_count != candidate_count:
+            raise RuntimeError(
+                "research universe counts do not reconcile: "
+                f"hypotheses={hypothesis_count}, candidates={candidate_count}"
+            )
+        if coverage_rejected_hypothesis_count != len(coverage_rejections):
+            raise RuntimeError(
+                "coverage rejection count does not reconcile: "
+                f"rejected={coverage_rejected_hypothesis_count}, "
+                f"reasons={len(coverage_rejections)}"
+            )
+        research_universe = {
+            "hypothesis_count": hypothesis_count,
+            "candidate_count": candidate_count,
+            "eligible_candidate_count": eligible_candidate_count,
+            "validation_rejected_candidate_count": validation_rejected_candidate_count,
+            "coverage_rejected_hypothesis_count": coverage_rejected_hypothesis_count,
+            "rejected_candidate_count": rejected_candidate_count,
+            "coverage_rejection_count": len(coverage_rejections),
+        }
+        mt.update(
+            {
+                "hypothesis_count": hypothesis_count,
+                "candidate_count": candidate_count,
+                "eligible_candidate_count": eligible_candidate_count,
+                "validation_rejected_candidate_count": validation_rejected_candidate_count,
+                "coverage_rejected_hypothesis_count": coverage_rejected_hypothesis_count,
+                "rejected_hypothesis_count": rejected_candidate_count,
+                "coverage_rejection_count": len(coverage_rejections),
+            }
+        )
 
         # Persist one immutable registry run per candidate with its evidence.
         for candidate in candidates:
@@ -1174,8 +1396,16 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     notes=candidate["rejection_reason"] or candidate["lifecycle"],
                     seed=config["seed"],
                 )
-            except (RegistryError, ValueError) as exc:
+            except (RegistryError, ValueError, sqlite3.Error) as exc:
                 candidate["registry_error"] = f"{type(exc).__name__}: {exc}"
+                registry_warnings.append(
+                    {
+                        "scope": "candidate",
+                        "candidate_id": candidate["candidate_id"],
+                        "hypothesis_id": candidate["hypothesis_id"],
+                        "error": candidate["registry_error"],
+                    }
+                )
 
         ranking = [
             {
@@ -1198,7 +1428,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
 
         manifest.update(
             {
-                "status": "COMPLETED",
+                "status": "COMPLETED_WITH_REGISTRY_WARNING" if registry_warnings else "COMPLETED",
                 "completed_at": _utc_now(),
                 "data": {
                     "source_type": panel.provenance.get("source_type"),
@@ -1210,6 +1440,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "folds": folds,
                 "fold_results": fold_results,
                 "coverage_rejections": coverage_rejections,
+                "rejected_candidates": rejected_candidates,
+                "research_universe": research_universe,
+                "registry_warnings": registry_warnings,
                 "baseline_fold_records": baseline_fold_records,
                 "candidates": candidates,
                 "ranking": ranking,
@@ -1263,6 +1496,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "candidates": candidates,
                 "ranking": ranking,
                 "multiple_testing": mt,
+                "rejected_candidates": rejected_candidates,
+                "research_universe": research_universe,
+                "registry_warnings": registry_warnings,
             },
         )
         evidence_dir = output_root / "evidence"
@@ -1271,6 +1507,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             for row in fold_results:
                 handle.write(json.dumps(_jsonable(row), sort_keys=True) + "\n")
         _atomic_write_json(evidence_dir / "coverage_rejections.json", coverage_rejections)
+        _atomic_write_json(evidence_dir / "rejected_candidates.json", rejected_candidates)
         with (evidence_dir / "candidate_metrics.jsonl").open("w", encoding="utf-8") as handle:
             for candidate in candidates:
                 handle.write(json.dumps(_jsonable(candidate), sort_keys=True) + "\n")
@@ -1281,7 +1518,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
 
         return {
             "cycle_id": cycle_id,
-            "status": "COMPLETED",
+            "status": "COMPLETED_WITH_REGISTRY_WARNING" if registry_warnings else "COMPLETED",
             "experiment_id": experiment_id,
             "experiment_name": config["experiment_name"],
             "panel_fingerprint": panel.provenance.get("fingerprint"),
@@ -1310,6 +1547,23 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 )
             ],
             "ranking": ranking,
+            "rejected_candidates": [
+                {
+                    "candidate_id": rejected["candidate_id"],
+                    "hypothesis_id": rejected["hypothesis_id"],
+                    "title": rejected["title"],
+                    "lifecycle": rejected["lifecycle"],
+                    "rejection_reason": rejected["rejection_reason"],
+                    "coverage": rejected["coverage"],
+                    "missing_fold_ids": rejected["coverage"]["missing_fold_ids"],
+                    "registry_run_id": rejected["registry_run_id"],
+                    "registry_error": rejected["registry_error"],
+                }
+                for rejected in rejected_candidates
+            ],
+            "research_universe": research_universe,
+            "registry_warnings": registry_warnings,
+            "multiple_testing": mt,
             "output_dir": str(output_root),
             "manifest_path": str(manifest_path),
         }

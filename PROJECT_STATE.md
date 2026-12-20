@@ -79,7 +79,9 @@ capital allocation, and no verified performance claims.
 
 ## Next highest-priority action
 
-Close T5 (parameter sensitivity), then T6/T7; A3 (`617612b`, 168/2) and
-T4 (`8f99145`, 174/2) are done. The `assess_quality` window-completeness
-lead remains. The 1w grid, audit fixes, 600-bar repro, and 5000-bar harness
-verification are complete.
+T5 and T6 are committed (`5dc46f1`/`7f2b63d` and `af6d396`/`0c721bf`);
+T7 fixes are applied on `APEX-t7` (uncommitted) and are pending independent
+re-review, including the F1 candidate-level MT reason branch and corrected docs; T8 fixes are applied on `APEX-t8` with 11 tests (full 189/2/189), independent review pending, and T8 must be rebased onto T7 after T7 commits. A3 (`617612b`,
+168/2) and T4 (`8f99145`, 174/2) are done. The `assess_quality`
+window-completeness lead remains. The 1w grid, audit fixes, 600-bar repro, and
+5000-bar harness verification are complete.
