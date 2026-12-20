@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -177,6 +178,7 @@ def test_t8_all_rejected_registry_outage_warns_not_completed(tmp_path, monkeypat
     manifest = _manifest(output_root)
 
     assert all(candidate["lifecycle"] == "REJECTED" for candidate in manifest["candidates"])
+    assert all(candidate.get("registry_run_id") is None for candidate in manifest["candidates"])
     assert manifest["status"] == "COMPLETED_WITH_REGISTRY_WARNING"
     assert manifest["status"] != "COMPLETED"
     assert set(manifest["registry_warning_ids"]) == {
@@ -186,7 +188,14 @@ def test_t8_all_rejected_registry_outage_warns_not_completed(tmp_path, monkeypat
     assert manifest["registry_missing_run_ids"] == []
     assert result["status"] == "COMPLETED_WITH_REGISTRY_WARNING"
     assert result["manifest_completion"]["status"] == "COMPLETED_WITH_REGISTRY_WARNING"
-    assert result["manifest_completion"]["complete"] is True
+    # F1: the warning status must not expose a clean complete=True, even though
+    # evidence is intact and there are zero successful registry runs.
+    assert result["manifest_completion"]["complete"] is False
+    assert result["manifest_completion"]["evidence_intact"] is True
+    assert set(result["manifest_completion"]["registry_warning_ids"]) == {
+        candidate["candidate_id"] for candidate in manifest["candidates"]
+    }
+    assert result["manifest_completion"]["registry_missing_run_ids"] == []
 
 
 def test_t8_manifest_payload_edit_is_detected(tmp_path):
@@ -218,6 +227,63 @@ def test_t8_non_object_manifest_is_invalid_not_an_exception(tmp_path):
     assert "not a JSON object" in status["reason"]
 
 
+def test_t8_missing_payload_digest_is_incomplete(tmp_path):
+    cycle_id = "TEST-T8-MISSING-PAYLOAD"
+    config = _config(tmp_path, cycle_id)
+    run_cycle(config)
+    output_root = _output_root(tmp_path, cycle_id)
+
+    manifest = _manifest(output_root)
+    manifest.pop("manifest_payload_digest")
+    (output_root / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    status = manifest_completion_status(output_root)
+    assert status["complete"] is False
+    assert "lacks payload digest" in status["reason"]
+
+
+def test_t8_invalid_json_manifest_is_invalid(tmp_path):
+    cycle_id = "TEST-T8-INVALID-JSON"
+    config = _config(tmp_path, cycle_id)
+    run_cycle(config)
+    output_root = _output_root(tmp_path, cycle_id)
+    (output_root / "manifest.json").write_text("{not json", encoding="utf-8")
+
+    status = manifest_completion_status(output_root)
+    assert status["complete"] is False
+    assert status["status"] == "INVALID_MANIFEST"
+
+
+def test_t8_missing_manifest_is_missing(tmp_path):
+    cycle_id = "TEST-T8-MISSING-MANIFEST"
+    config = _config(tmp_path, cycle_id)
+    run_cycle(config)
+    output_root = _output_root(tmp_path, cycle_id)
+    (output_root / "manifest.json").rename(output_root / "manifest.json.bak")
+
+    status = manifest_completion_status(output_root)
+    assert status["complete"] is False
+    assert status["status"] == "MISSING"
+    assert "missing" in status["reason"]
+
+
+def test_t8_completion_block_tamper_is_detected(tmp_path):
+    cycle_id = "TEST-T8-COMPLETION-BLOCK"
+    config = _config(tmp_path, cycle_id)
+    run_cycle(config)
+    output_root = _output_root(tmp_path, cycle_id)
+
+    manifest = _manifest(output_root)
+    manifest["completion"]["evidence_file_count"] += 1
+    (output_root / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    status = manifest_completion_status(output_root)
+    assert status["complete"] is False
+    assert "manifest payload digest mismatch" in status["reason"]
+
+
 def test_t8_extra_evidence_file_breaks_completion(tmp_path):
     cycle_id = "TEST-T8-EXTRA-EVIDENCE"
     config = _config(tmp_path, cycle_id)
@@ -240,11 +306,11 @@ def test_t8_manifest_is_written_after_evidence(tmp_path, monkeypatch):
     original_jsonl = pipeline_module._atomic_write_jsonl
 
     def spy_json(path, payload):
-        writes.append(("json", Path(path), payload))
+        writes.append(("json", Path(path), copy.deepcopy(payload)))
         original_json(path, payload)
 
     def spy_jsonl(path, rows):
-        writes.append(("jsonl", Path(path), None))
+        writes.append(("jsonl", Path(path), copy.deepcopy(rows)))
         original_jsonl(path, rows)
 
     monkeypatch.setattr(pipeline_module, "_atomic_write_json", spy_json)
@@ -259,7 +325,10 @@ def test_t8_manifest_is_written_after_evidence(tmp_path, monkeypatch):
         and payload.get("status") == "COMPLETED"
     ]
     assert manifest_indices, "no COMPLETED manifest write observed"
-    manifest_index = max(manifest_indices)
+    # An early COMPLETED write followed by a final correct write would still
+    # leave evidence unmanifested; require exactly one COMPLETED manifest write.
+    assert len(manifest_indices) == 1, manifest_indices
+    manifest_index = manifest_indices[0]
     evidence_indices = [
         index
         for index, (kind, path, _payload) in enumerate(writes)

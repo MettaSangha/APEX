@@ -174,16 +174,17 @@ def _manifest_payload_digest(manifest: Mapping[str, Any]) -> str:
     """Digest the manifest's authoritative payload, excluding integrity fields.
 
     The evidence digest covers candidates/evidence files; this digest covers
-    the manifest's embedded candidates/ranking/fold_results/coverage/MT data so
-    an edit to the manifest alone cannot remain COMPLETED. Integrity fields and
-    diagnostic timestamps are excluded and are themselves covered by the
-    evidence/completion checks or by the FAILED status.
+    the manifest's embedded candidates/ranking/fold_results/coverage/MT data and
+    the duplicate completion metadata so accidental edits are detected. It is
+    tamper-evident for accidental/crash consistency, not a signature: a local
+    writer that can recompute both digests can make a tampered manifest
+    self-consistent. Integrity fields and diagnostic timestamps are excluded and
+    are themselves covered by the evidence/completion checks or the FAILED status.
     """
     excluded = {
         "manifest_payload_digest",
         "evidence_digest",
         "evidence_files",
-        "completion",
         "completed_at",
         "failure_at",
         "failure_reason",
@@ -195,34 +196,61 @@ def _manifest_payload_digest(manifest: Mapping[str, Any]) -> str:
 
 
 def manifest_completion_status(output_root: str | Path) -> dict[str, Any]:
-    """Report whether a manifest is COMPLETED with intact evidence.
+    """Report manifest completion and evidence integrity.
 
-    This is a read-only completion check. It does not infer completion from a
-    manifest status alone, and it does not modify or delete outputs.
+    ``complete`` is strict: it is true only for status ``COMPLETED`` with a
+    valid payload and evidence digest. ``COMPLETED_WITH_REGISTRY_WARNING`` has
+    ``evidence_intact`` true when its payload/evidence verify but ``complete``
+    false, so consumers that gate on ``complete`` cannot mistake a registry
+    warning for a clean completion.
+
+    This is a read-only check; it does not modify or delete outputs.
     """
     root = Path(output_root)
     manifest_path = root / "manifest.json"
     if not manifest_path.is_file():
-        return {"complete": False, "status": "MISSING", "reason": "manifest.json missing"}
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": "MISSING",
+            "reason": "manifest.json missing",
+        }
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        return {"complete": False, "status": "INVALID_MANIFEST", "reason": f"{type(exc).__name__}: {exc}"}
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": "INVALID_MANIFEST",
+            "reason": f"{type(exc).__name__}: {exc}",
+        }
     if not isinstance(manifest, dict):
         return {
             "complete": False,
+            "evidence_intact": False,
             "status": "INVALID_MANIFEST",
             "reason": "manifest.json is not a JSON object",
         }
     status = manifest.get("status")
     if status not in {"COMPLETED", "COMPLETED_WITH_REGISTRY_WARNING"}:
-        return {"complete": False, "status": str(status), "reason": "manifest is not completed"}
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": str(status),
+            "reason": "manifest is not completed",
+        }
     expected_payload = manifest.get("manifest_payload_digest")
     if not expected_payload:
-        return {"complete": False, "status": status, "reason": "manifest lacks payload digest"}
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": status,
+            "reason": "manifest lacks payload digest",
+        }
     if _manifest_payload_digest(manifest) != expected_payload:
         return {
             "complete": False,
+            "evidence_intact": False,
             "status": status,
             "reason": "manifest payload digest mismatch",
             "expected_manifest_payload_digest": expected_payload,
@@ -231,25 +259,44 @@ def manifest_completion_status(output_root: str | Path) -> dict[str, Any]:
     expected_digest = manifest.get("evidence_digest")
     expected_files = manifest.get("evidence_files")
     if not expected_digest or not isinstance(expected_files, dict) or not expected_files:
-        return {"complete": False, "status": status, "reason": "manifest lacks evidence digest/files"}
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": status,
+            "reason": "manifest lacks evidence digest/files",
+        }
     try:
         digest, files = _compute_evidence_digest(root)
     except (OSError, RuntimeError) as exc:
-        return {"complete": False, "status": status, "reason": f"evidence unreadable: {exc}"}
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": status,
+            "reason": f"evidence unreadable: {exc}",
+        }
     if digest != expected_digest or files != expected_files:
         return {
             "complete": False,
+            "evidence_intact": False,
             "status": status,
             "reason": "evidence digest/file set mismatch",
             "expected_evidence_digest": expected_digest,
             "actual_evidence_digest": digest,
         }
+    warning_ids = manifest.get("registry_warning_ids") or []
+    missing_ids = manifest.get("registry_missing_run_ids") or []
     return {
-        "complete": True,
+        "complete": status == "COMPLETED",
+        "evidence_intact": True,
         "status": status,
         "manifest_payload_digest": expected_payload,
         "evidence_digest": digest,
         "evidence_files": files,
+        "registry_warning_ids": warning_ids,
+        "registry_missing_run_ids": missing_ids,
+        "registry_warning_count": manifest.get(
+            "registry_warning_count", len(warning_ids)
+        ),
     }
 
 
@@ -258,9 +305,11 @@ def _missing_registry_runs(
 ) -> list[str]:
     """Return candidate IDs whose registry run is absent/invalid.
 
-    T7-style registry failures for rejected candidates may leave a warning
-    instead of a run id; accepted/conditionally-accepted candidates always need
-    a readable run. The caller decides whether a missing run is a hard failure.
+    A REJECTED candidate with a registry_error and no run id is exempt: its
+    write failed, so there is no run to read. Any candidate with a run id must
+    be readable, including a REJECTED candidate whose run exists but cannot be
+    read; accepted/conditionally-accepted candidates without a run id are
+    missing. The caller decides whether a missing run is a hard failure.
     """
     missing: list[str] = []
     for candidate in candidates:
@@ -1700,6 +1749,8 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         if registry_warning_ids:
             manifest["status"] = "COMPLETED_WITH_REGISTRY_WARNING"
             manifest["registry_warning_ids"] = registry_warning_ids
+            # No successful run exists in an outage: this list holds candidate
+            # IDs, not registry run IDs.
             manifest["registry_exempt_run_ids"] = registry_warning_ids
             manifest["registry_warning_count"] = len(registry_warning_ids)
         else:
@@ -1722,7 +1773,11 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         }
         manifest["manifest_payload_digest"] = _manifest_payload_digest(manifest)
         _atomic_write_json(manifest_path, manifest)
-        if manifest_completion_status(output_root)["complete"] is not True:
+        verification = manifest_completion_status(output_root)
+        if verification.get("status") not in {
+            "COMPLETED",
+            "COMPLETED_WITH_REGISTRY_WARNING",
+        } or verification.get("evidence_intact") is not True:
             raise RuntimeError("completed manifest verification failed")
 
         return {
