@@ -446,109 +446,86 @@ def test_run_cycle_multiple_coverage_rejections_reconcile_and_exclude_from_mt(
             assert run.metrics["coverage"]["first_error"] == "forced coverage rejection"
 
 
-def test_tournament_dsr_normal_approximation_fallback_and_trial_sensitivity() -> None:
-    """T9 closure: document approximation, exercise fallback and trial sensitivity.
+def test_tournament_dsr_is_variance_aware_and_matches_validation() -> None:
+    """T9: DSR uses the Sharpe variance and matches the validation path.
 
-    The tournament DSR uses a normal approximation to E[max]; ``sr_variance`` is
-    a reported observed-variance diagnostic/fallback.  This test pins the
-    fallback and the trial-count sensitivity without changing the statistical
-    formula.  A formula change requires independent statistical review.
+    The tournament statistic must use the same Lo (2002) / Bailey-Lopez de
+    Prado (2014) expected-maximum construction as ``apex.validation``:
+    estimator variance, the Euler-Mascheroni correction, and ``T-1`` scaling.
+    A larger observed Sharpe variance must lower DSR for a fixed Sharpe.
     """
-    returns = np.array(
-        [0.001 + 0.00015 * np.sin(i / 7.0) + 0.00005 * np.cos(i / 3.0) for i in range(240)]
-    )
-    mean = float(np.mean(returns))
-    std = float(np.std(returns, ddof=1))
-    assert std > 0
-    observed = mean / std
-    centered = (returns - mean) / std
-    skew = float(np.mean(centered**3))
-    kurtosis = float(np.mean(centered**4))
+    import pandas as pd
 
-    one = tournament_dsr(
+    from apex.validation import deflated_sharpe_ratio as validation_dsr
+    from apex.validation import deflated_sharpe_ratio_zscore
+
+    rng = np.random.default_rng(11)
+    returns = rng.normal(0.0008, 0.01, 400)
+    observed = float(returns.mean() / returns.std(ddof=1))
+    series = pd.Series(returns)
+    skew = float(series.skew())
+    kurtosis = float(series.kurt()) + 3.0  # raw, matching the tournament API
+
+    base = tournament_dsr(
         observed,
         n_observations=len(returns),
-        n_trials=1,
+        n_trials=16,
         skew=skew,
         kurtosis=kurtosis,
     )
+    assert base["evaluated"] is True
+    assert base["sr_variance_assumed"] is True
+    assert base["sr_variance"] > 0
+
+    # Parity with the validation implementation given the same moments/trials.
+    assert base["z"] == pytest.approx(
+        deflated_sharpe_ratio_zscore(returns, n_trials=16), abs=1e-9
+    )
+    assert base["dsr"] == pytest.approx(validation_dsr(returns, n_trials=16), abs=1e-12)
+
+    # Variance sensitivity: quadrupling the estimator variance lowers DSR.
+    high_var = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=16,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=4.0 * base["sr_variance"],
+    )
+    assert high_var["dsr"] < base["dsr"]
+    assert high_var["sr_variance"] == pytest.approx(4.0 * base["sr_variance"])
+    assert high_var["sr_variance_assumed"] is False
+
+    # Trial-count sensitivity: more trials cannot increase DSR.
     many = tournament_dsr(
         observed,
         n_observations=len(returns),
-        n_trials=50,
+        n_trials=60,
         skew=skew,
         kurtosis=kurtosis,
     )
-    fallback = tournament_dsr(
-        observed,
-        n_observations=len(returns),
-        n_trials=10,
-        skew=skew,
-        kurtosis=kurtosis,
-        sr_variance=None,
-    )
-    finite = tournament_dsr(
-        observed,
-        n_observations=len(returns),
-        n_trials=10,
-        skew=skew,
-        kurtosis=kurtosis,
-        sr_variance=1e-6,
-    )
-    invalid = tournament_dsr(
-        observed,
-        n_observations=len(returns),
-        n_trials=10,
-        skew=skew,
-        kurtosis=kurtosis,
-        sr_variance=float("nan"),
-    )
-    zero = tournament_dsr(
-        observed,
-        n_observations=len(returns),
-        n_trials=10,
-        skew=skew,
-        kurtosis=kurtosis,
-        sr_variance=0.0,
-    )
-    negative = tournament_dsr(
-        observed,
-        n_observations=len(returns),
-        n_trials=10,
-        skew=skew,
-        kurtosis=kurtosis,
-        sr_variance=-1.0,
-    )
+    assert many["dsr"] <= base["dsr"]
 
-    assert one["evaluated"] is True
-    assert 0.0 <= one["dsr"] <= 1.0
-    assert many["dsr"] <= one["dsr"]
-    assert many["n_trials"] == 50
-    assert fallback["evaluated"] is True
-    assert fallback["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
-    assert finite["evaluated"] is True
-    assert finite["sr_variance"] == pytest.approx(1e-6)
-    assert invalid["evaluated"] is True
-    assert invalid["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
-    assert zero["evaluated"] is True
-    assert zero["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
-    assert negative["evaluated"] is True
-    assert negative["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
-    # The docstring says sr_variance is a reported/fallback-only diagnostic:
-    # for the same observed/skew/kurtosis/trials, it must not move z/DSR.
-    assert fallback["z"] == pytest.approx(finite["z"])
-    assert fallback["dsr"] == pytest.approx(finite["dsr"])
-    # n_trials=2 is the code's max(n_trials, 2) boundary.
-    two = tournament_dsr(
-        observed,
-        n_observations=len(returns),
-        n_trials=2,
-        skew=skew,
-        kurtosis=kurtosis,
-    )
-    assert two["evaluated"] is True
-    assert 0.0 <= two["dsr"] <= 1.0
-    assert two["dsr"] <= one["dsr"]
+    # Invalid variance values fall back to the moment-based estimator and are
+    # labeled as assumed instead of silently changing the statistic.
+    for bad in (float("nan"), 0.0, -1.0):
+        fallback = tournament_dsr(
+            observed,
+            n_observations=len(returns),
+            n_trials=16,
+            skew=skew,
+            kurtosis=kurtosis,
+            sr_variance=bad,
+        )
+        assert fallback["evaluated"] is True
+        assert fallback["sr_variance_assumed"] is True
+        assert fallback["sr_variance"] == pytest.approx(base["sr_variance"])
+
+
+def test_tournament_dsr_not_evaluable_on_short_series() -> None:
+    short = tournament_dsr(0.1, n_observations=20, n_trials=4, skew=0.0, kurtosis=3.0)
+    assert short["evaluated"] is False
+    assert short["dsr"] == 0.0
 
 
 def test_validation_rejection_reasons_uses_candidate_level_mt_flag():

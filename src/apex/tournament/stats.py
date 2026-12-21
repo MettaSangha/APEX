@@ -166,29 +166,63 @@ def deflated_sharpe_ratio(
     central moment.  ``n_trials`` must include every configuration that could
     have been selected; passing a smaller count is an anti-conservative error.
 
-    The expected maximum uses a normal approximation.  ``sr_variance`` is a
-    reported observed-variance diagnostic/fallback; it does not change the
-    normal-approximation z statistic in this implementation.  A formula change
-    requires independent statistical review.
+    The expected maximum uses the Lo (2002) / Bailey & Lopez de Prado (2014)
+    construction with the variance of the Sharpe-ratio estimator and the
+    Euler-Mascheroni correction.  ``sr_variance`` overrides the moment-based
+    estimator when supplied; when it is absent the estimator is derived from
+    the observed moments, so the statistic is variance-aware by default.  This
+    mirrors :func:`apex.validation.deflated_sharpe_ratio`.
     """
     if n_observations < 30 or n_trials < 1:
-        return {"dsr": 0.0, "z": -math.inf, "p_value": 1.0, "evaluated": False}
-    if sr_variance is None or not math.isfinite(float(sr_variance)) or sr_variance <= 0:
-        sr_variance = max(float(observed_sharpe) ** 2, 1e-12)
-    variance = max(float(sr_variance), 1e-12)
-    denominator = math.sqrt(
-        max(
-            1.0
-            - float(skew) * float(observed_sharpe)
-            + (float(kurtosis) - 1.0) / 4.0 * float(observed_sharpe) ** 2,
-            1e-12,
-        )
-    )
-    # Expected maximum Sharpe under the null for n_trials iid attempts.
-    # The normal approximation is adequate for the trial counts used here.
-    expected_max = math.sqrt(2.0 * math.log(max(n_trials, 2))) / math.sqrt(n_observations)
-    z = (float(observed_sharpe) - expected_max) / (denominator / math.sqrt(n_observations))
-    dsr = float(norm.cdf(z))
+        return {
+            "dsr": 0.0,
+            "z": -math.inf,
+            "p_value": 1.0,
+            "n_trials": float(n_trials),
+            "n_observations": float(n_observations),
+            "sr_variance": 0.0,
+            "sr_variance_assumed": True,
+            "evaluated": False,
+        }
+
+    sr = float(observed_sharpe)
+    skew = float(skew)
+    kurtosis = float(kurtosis)
+    adjustment = 1.0 - skew * sr + (kurtosis - 1.0) / 4.0 * sr * sr
+    denominator = math.sqrt(max(adjustment, 1e-12))
+
+    if sr_variance is None or not math.isfinite(float(sr_variance)) or float(sr_variance) <= 0:
+        # Lo (2002) variance of the Sharpe-ratio estimator from the observed
+        # moments.  This is the scale the expected maximum must use; the
+        # previous unit-variance/ignored-argument behavior is gone.
+        variance = max(adjustment / max(n_observations - 1, 1), 0.0)
+        variance_assumed = True
+    else:
+        variance = max(float(sr_variance), 0.0)
+        variance_assumed = False
+
+    if n_trials == 1:
+        expected_max = 0.0
+    else:
+        # E[max] of N standard normals scaled by sqrt(Var(SR)), with the
+        # Euler-Mascheroni correction (Lo 2002; Bailey & Lopez de Prado 2014).
+        euler_gamma = 0.5772156649015329
+        z1 = norm.ppf(1.0 - 1.0 / float(n_trials))
+        z2 = norm.ppf(1.0 - 1.0 / (float(n_trials) * math.e))
+        expected_max = math.sqrt(variance) * ((1.0 - euler_gamma) * z1 + euler_gamma * z2)
+
+    if denominator <= 1e-15:
+        z = 0.0 if sr <= expected_max else math.inf
+    else:
+        z = (sr - expected_max) * math.sqrt(max(n_observations - 1, 1)) / denominator
+
+    if math.isinf(z):
+        dsr = 1.0 if z > 0 else 0.0
+    elif math.isnan(z):
+        dsr = 0.0
+    else:
+        dsr = float(norm.cdf(z))
+
     return {
         "dsr": dsr,
         "z": float(z),
@@ -196,6 +230,7 @@ def deflated_sharpe_ratio(
         "n_trials": float(n_trials),
         "n_observations": float(n_observations),
         "sr_variance": float(variance),
+        "sr_variance_assumed": bool(variance_assumed),
         "evaluated": True,
     }
 
