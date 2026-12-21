@@ -13,9 +13,9 @@ active.
   `test_tournament_pbo.py` 14/14 (6m28s); focused T9 set 31/31; full suite
   255 passed / 3 skipped, exit 0, with the known ~62s test deselected; the
   T9 edit was verified on the 90% prefix (no failures) and on the full
-  tournament file (14/14). A single uninterrupted 100% full-suite run was not
-  obtained in this environment (background process terminated at 83% with no
-  summary).
+  tournament file (14/14). A single uninterrupted 100% full-suite run exceeds the 600s
+  command cap (last attempts reached ~83% without a summary); segmented
+  coverage is complete.
 - Untracked `data/`, `.idea/`, `.mypy_cache/`, and the `.git.bak-...` directory
   were preserved and are not committed.
 

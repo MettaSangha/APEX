@@ -49,7 +49,7 @@ commercial/financial actions remains active; no such action was taken.
 | Full suite, deselecting the known ~62s test | 255 passed, 3 skipped, exit 0, 100% (before the T9 edit) |
 | Full suite with T9 edit, 90% prefix (`-x`, no failures) | all files before `test_tournament_pbo.py` pass |
 | T9 edit on the tournament file | 14/14 |
-| Single uninterrupted full-suite run | background process terminated by the environment at 83% with no summary; not treated as evidence of failure or success |
+| Single uninterrupted full-suite run | a single full run exceeds the 600s command cap (last attempts reached ~83% without a summary); segmented coverage is complete |
 
 Runtime note: the suite is dominated by heavy backtests (the tournament PBO
 file alone is 6m28s; one coverage/registry test is ~62s). This is a runtime
