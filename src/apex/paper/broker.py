@@ -173,10 +173,15 @@ class PaperBroker:
         self,
         order: Order | Mapping[str, Any] | str,
         *,
-        price: float | None = None,
         timestamp: Any = None,
     ) -> Fill | Rejection:
         """Submit an order and return a fill or a rejection.
+
+        APEX-003: there is deliberately no reference-price parameter. The
+        execution reference comes only from the broker's configured price
+        source (operator-supplied market data) or, inside the paper
+        engine, from bar data via :meth:`_execute_at_reference`. A caller
+        -- in particular a strategy -- cannot dictate its own fill price.
 
         The order ID is the idempotency key. A duplicate with the same trade
         payload returns the original fill or rejection; a duplicate with a
@@ -186,6 +191,33 @@ class PaperBroker:
         retry cannot accidentally execute it. A fill commit is atomic with the
         order and accounting rows.
         """
+        return self._submit(order, reference_price=None, timestamp=timestamp)
+
+    def _execute_at_reference(
+        self,
+        order: Order | Mapping[str, Any] | str,
+        *,
+        reference_price: float,
+        timestamp: Any = None,
+    ) -> Fill | Rejection:
+        """Engine-internal execution at a bar-derived reference price.
+
+        Only the paper engine calls this, with the next bar's open. It is
+        not part of the public/strategy surface: strategies never receive
+        the broker (see PaperContext), so they cannot reach this method
+        through any supported interface.
+        """
+        return self._submit(
+            order, reference_price=float(reference_price), timestamp=timestamp
+        )
+
+    def _submit(
+        self,
+        order: Order | Mapping[str, Any] | str,
+        *,
+        reference_price: float | None,
+        timestamp: Any = None,
+    ) -> Fill | Rejection:
         parsed = order_from_any(order)
         if parsed.normalized_side == "hold":
             return Rejection(
@@ -253,7 +285,7 @@ class PaperBroker:
             )
 
         try:
-            reference = self._reference_price(parsed.symbol, price)
+            reference = self._reference_price(parsed.symbol, reference_price)
         except (PaperOrderError, UnknownSymbol) as exc:
             return self._reject(parsed, str(exc))
 
@@ -302,7 +334,6 @@ class PaperBroker:
         symbol: str,
         quantity: float,
         *,
-        price: float | None = None,
         order_type: str = "market",
         limit_price: float | None = None,
         timestamp: Any = None,
@@ -316,7 +347,6 @@ class PaperBroker:
                 limit_price=limit_price,
                 timestamp=timestamp,
             ),
-            price=price,
             timestamp=timestamp,
         )
 
@@ -325,7 +355,6 @@ class PaperBroker:
         symbol: str,
         quantity: float,
         *,
-        price: float | None = None,
         order_type: str = "market",
         limit_price: float | None = None,
         timestamp: Any = None,
@@ -339,7 +368,6 @@ class PaperBroker:
                 limit_price=limit_price,
                 timestamp=timestamp,
             ),
-            price=price,
             timestamp=timestamp,
         )
 

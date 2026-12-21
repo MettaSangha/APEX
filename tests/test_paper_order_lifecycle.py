@@ -17,10 +17,10 @@ from apex.paper.models import PaperOrderError
 
 
 def test_rejected_order_is_persisted_as_tombstone():
-    broker = PaperBroker(initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0)
+    broker = PaperBroker(initial_cash=1_000.0, prices={"A": 100.0}, fee_bps=0.0, slippage_bps=0.0)
     order = Order("A", "buy", 11.0, order_id="rejected-1")
 
-    result = broker.submit_order(order, price=100.0)
+    result = broker.submit_order(order)
 
     assert isinstance(result, Rejection)
     assert result.reason == "insufficient funds"
@@ -76,10 +76,10 @@ def test_limit_rejection_is_persisted_and_not_retried_after_price_move():
 
 
 def test_oversell_rejection_is_persisted():
-    broker = PaperBroker(initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0)
-    broker.submit_order(Order("A", "buy", 2.0, order_id="buy-2"), price=100.0)
+    broker = PaperBroker(initial_cash=1_000.0, prices={"A": 100.0}, fee_bps=0.0, slippage_bps=0.0)
+    broker.submit_order(Order("A", "buy", 2.0, order_id="buy-2"))
 
-    result = broker.submit_order(Order("A", "sell", 3.0, order_id="sell-3"), price=100.0)
+    result = broker.submit_order(Order("A", "sell", 3.0, order_id="sell-3"))
 
     assert isinstance(result, Rejection)
     assert result.reason == "insufficient quantity"
@@ -141,7 +141,7 @@ def test_filled_order_duplicate_after_restart_is_idempotent(tmp_path):
         slippage_bps=0.0,
         fee_bps=0.0,
     )
-    fill = first.submit_order(Order("A", "buy", 10.0, order_id="f1"), price=100.0)
+    fill = first.submit_order(Order("A", "buy", 10.0, order_id="f1"))
     assert isinstance(fill, Fill)
     first.ledger.close()
 
@@ -152,9 +152,7 @@ def test_filled_order_duplicate_after_restart_is_idempotent(tmp_path):
         slippage_bps=0.0,
     )
     try:
-        again = second.submit_order(
-            Order("A", "buy", 10.0, order_id="f1"), price=100.0
-        )
+        again = second.submit_order(Order("A", "buy", 10.0, order_id="f1"))
         assert isinstance(again, Fill)
         assert again.order_id == "f1"
         assert second.get_cash() == pytest.approx(9_000.0)
@@ -169,13 +167,13 @@ def test_filled_order_duplicate_after_restart_is_idempotent(tmp_path):
 @pytest.mark.parametrize("original_kind", ["filled", "rejected"])
 def test_conflicting_duplicate_order_id_does_not_modify_original(original_kind):
     if original_kind == "filled":
-        broker = PaperBroker(initial_cash=10_000.0)
-        first = broker.submit_order(Order("A", "buy", 1.0, order_id="x"), price=100.0)
+        broker = PaperBroker(initial_cash=10_000.0, prices={"A": 100.0})
+        first = broker.submit_order(Order("A", "buy", 1.0, order_id="x"))
         assert isinstance(first, Fill)
         original_quantity = 1.0
         original_status = "filled"
     else:
-        broker = PaperBroker(initial_cash=10_000.0)
+        broker = PaperBroker(initial_cash=10_000.0, prices={"A": 100.0})
         first = broker.submit_order(
             Order(
                 "A",
@@ -184,8 +182,7 @@ def test_conflicting_duplicate_order_id_does_not_modify_original(original_kind):
                 order_type="limit",
                 limit_price=90.0,
                 order_id="x",
-            ),
-            price=100.0,
+            )
         )
         assert isinstance(first, Rejection)
         assert first.reason == "limit price not crossed"
@@ -195,7 +192,7 @@ def test_conflicting_duplicate_order_id_does_not_modify_original(original_kind):
     before_cash = broker.get_cash()
     before_position = broker.get_position("A").quantity
 
-    conflict = broker.submit_order(Order("B", "buy", 5.0, order_id="x"), price=100.0)
+    conflict = broker.submit_order(Order("B", "buy", 5.0, order_id="x"))
 
     assert isinstance(conflict, Rejection)
     assert "different payload" in conflict.reason
@@ -210,13 +207,15 @@ def test_conflicting_duplicate_order_id_does_not_modify_original(original_kind):
 
 
 def test_rejection_and_fill_ledger_reconcile():
+    prices = {"A": 100.0}
     broker = PaperBroker(
-        initial_cash=1_000.0, fee_bps=10.0, slippage_bps=0.0
+        initial_cash=1_000.0, prices=prices, fee_bps=10.0, slippage_bps=0.0
     )
-    broker.submit_order(Order("A", "buy", 2.0, order_id="b2"), price=100.0)
-    rejected = broker.submit_order(Order("A", "sell", 3.0, order_id="s3"), price=100.0)
+    broker.submit_order(Order("A", "buy", 2.0, order_id="b2"))
+    rejected = broker.submit_order(Order("A", "sell", 3.0, order_id="s3"))
     assert isinstance(rejected, Rejection)
-    broker.submit_order(Order("A", "buy", 1.0, order_id="b1"), price=110.0)
+    prices["A"] = 110.0
+    broker.submit_order(Order("A", "buy", 1.0, order_id="b1"))
 
     orders = broker.get_orders()
     assert len(orders) == 3
@@ -292,11 +291,11 @@ def test_engine_deduplicates_resubmitted_rejections():
 def test_engine_prefers_durable_rejection_over_conflict():
     index = pd.date_range("2026-01-01", periods=3, freq="D")
     bars = pd.DataFrame({"A": [100.0, 100.0, 100.0]}, index=index)
-    broker = PaperBroker(initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0)
+    broker = PaperBroker(initial_cash=1_000.0, prices={"A": 100.0}, fee_bps=0.0, slippage_bps=0.0)
     original = Order(
         "A", "buy", 11.0, order_type="limit", limit_price=90.0, order_id="x"
     )
-    first = broker.submit_order(original, price=100.0)
+    first = broker.submit_order(original)
     assert isinstance(first, Rejection)
 
     def strategy(prices, context):
@@ -448,7 +447,7 @@ def test_rejected_order_conflict_after_restart(tmp_path):
         assert before is not None
         assert before["status"] == "rejected"
 
-        conflict = second.submit_order(Order("B", "buy", 1.0, order_id="r1"), price=80.0)
+        conflict = second.submit_order(Order("B", "buy", 1.0, order_id="r1"))
         assert isinstance(conflict, Rejection)
         assert "different payload" in conflict.reason
         assert conflict.persisted is False

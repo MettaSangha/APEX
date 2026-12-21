@@ -70,7 +70,10 @@ covered by regression tests, not a proof over every possible code path.
 - **Portfolio:** equal-weight and risk-parity allocation, target rebalancing,
   turnover limits, cost-aware accounting, and portfolio constraints.
 - **Paper execution:** simulated order lifecycle, limit/market fills, fees and
-  slippage, positions/cash, and reconciliation. No live path exists.
+  slippage, positions/cash, and reconciliation. Decisions on bar *t* fill at
+  bar *t+1*'s open (never the decision bar); strategies receive an immutable
+  snapshot, never the broker, and cannot supply execution prices. No live
+  path exists.
 - **API/dashboard:** REST surface and embedded dashboard served by `apex api`,
   loopback by default. Known defects A9/A11: read endpoints can create
   registry state on a missing registry, `--host` is unrestricted, and there is
@@ -187,7 +190,9 @@ tournament cycle tests run real walk-forward cycles.
 
 ## Limitations
 
-Synthetic panels prove the plumbing, not trading skill. Paper fills are
+Synthetic panels prove the plumbing, not trading skill. Paper results
+produced before APEX-003 (same-bar close fills) are not comparable with
+current next-bar-open fills. Paper fills are
 simplified and do not model queue position, exchange downtime, partial liquidity,
 or real market impact. Research reports describe the configured sample and
 feature set; they are not investment advice. Statistical outputs assume the

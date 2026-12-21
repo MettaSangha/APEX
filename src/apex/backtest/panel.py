@@ -469,18 +469,25 @@ class Panel:
         return len(self.timestamps)
 
     def view(self, index: int) -> "PanelView":
-        """A history-only view through ``index`` (inclusive)."""
+        """A history-only view through ``index`` (inclusive).
+
+        APEX-003: the view carries *copies* of the sliced bars only. It
+        holds no reference to this panel, so no attribute or method on the
+        view can reach bars after ``index``, and mutating view data cannot
+        mutate the panel.
+        """
         if index < 0 or index >= len(self):
             raise IndexError(index)
+        end = index + 1
         return PanelView(
-            timestamps=self.timestamps[: index + 1],
-            open=self.open.iloc[: index + 1],
-            high=self.high.iloc[: index + 1],
-            low=self.low.iloc[: index + 1],
-            close=self.close.iloc[: index + 1],
-            volume=self.volume.iloc[: index + 1],
+            timestamps=np.array(self.timestamps[:end], copy=True),
+            symbols=tuple(self.symbols),
+            open=self.open.iloc[:end].to_numpy(copy=True),
+            high=self.high.iloc[:end].to_numpy(copy=True),
+            low=self.low.iloc[:end].to_numpy(copy=True),
+            close=self.close.iloc[:end].to_numpy(copy=True),
+            volume=self.volume.iloc[:end].to_numpy(copy=True),
             current_index=index,
-            panel=self,
         )
 
     def quality(self) -> DataQuality:
@@ -507,25 +514,100 @@ class Panel:
         return pd.concat(frames, ignore_index=True)
 
 
-@dataclass(frozen=True)
 class PanelView:
-    """History-only panel slice used by strategy callables."""
+    __slots__ = (
+        "_timestamps",
+        "_symbols",
+        "_open",
+        "_high",
+        "_low",
+        "_close",
+        "_volume",
+        "current_index",
+        "_frames",
+    )
+    """History-only panel slice used by strategy callables.
 
-    timestamps: np.ndarray
-    open: pd.DataFrame
-    high: pd.DataFrame
-    low: pd.DataFrame
-    close: pd.DataFrame
-    volume: pd.DataFrame
-    current_index: int
-    panel: Panel
+    Information boundary (APEX-003): a view contains copied bars through
+    ``current_index`` and nothing else — no reference to the source
+    :class:`Panel`, no shared buffers with it, and no method that can
+    widen the window. The only data a strategy can observe is
+    ``timestamps``/``open``/``high``/``low``/``close``/``volume`` through
+    the current bar, plus ``symbols()`` and ``timestamp``.
+    """
+
+    def __init__(
+        self,
+        *,
+        timestamps: np.ndarray,
+        symbols: Sequence[str],
+        open: np.ndarray,
+        high: np.ndarray,
+        low: np.ndarray,
+        close: np.ndarray,
+        volume: np.ndarray,
+        current_index: int,
+    ) -> None:
+        object.__setattr__(self, "_timestamps", np.array(timestamps, copy=True))
+        object.__setattr__(self, "_symbols", tuple(symbols))
+        for name, values in (
+            ("_open", open),
+            ("_high", high),
+            ("_low", low),
+            ("_close", close),
+            ("_volume", volume),
+        ):
+            array = np.array(values, dtype=float, copy=True)
+            if array.ndim == 1:
+                array = array.reshape(-1, 1)
+            object.__setattr__(self, name, array)
+        object.__setattr__(self, "current_index", int(current_index))
+        object.__setattr__(self, "_frames", {})
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("PanelView is immutable")
+
+    @property
+    def timestamps(self) -> np.ndarray:
+        return np.array(self._timestamps, copy=True)
+
+    def _frame(self, name: str, values: np.ndarray) -> pd.DataFrame:
+        frame = self._frames.get(name)
+        if frame is None:
+            frame = pd.DataFrame(
+                np.array(values, copy=True),
+                index=pd.Index(np.array(self._timestamps, copy=True), name="timestamp"),
+                columns=pd.Index(list(self._symbols), name="symbol"),
+            )
+            self._frames[name] = frame
+        return frame
+
+    @property
+    def open(self) -> pd.DataFrame:
+        return self._frame("open", self._open)
+
+    @property
+    def high(self) -> pd.DataFrame:
+        return self._frame("high", self._high)
+
+    @property
+    def low(self) -> pd.DataFrame:
+        return self._frame("low", self._low)
+
+    @property
+    def close(self) -> pd.DataFrame:
+        return self._frame("close", self._close)
+
+    @property
+    def volume(self) -> pd.DataFrame:
+        return self._frame("volume", self._volume)
 
     @property
     def timestamp(self) -> int:
-        return int(self.timestamps[self.current_index])
+        return int(self._timestamps[self.current_index])
 
     def symbols(self) -> list[str]:
-        return list(self.panel.symbols)
+        return list(self._symbols)
 
 
 def fingerprint_bars(bars: pd.DataFrame) -> str:

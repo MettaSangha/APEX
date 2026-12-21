@@ -4,6 +4,16 @@ All notable changes to APEX are recorded here. Dates are commit dates;
 historical verification results are preserved in `VERIFICATION_REPORT.md`
 with dated labels.
 
+## Unreleased — APEX-003 information isolation (local, pending publication)
+
+- **APEX-003**: `PanelView` carries copied history-only bars with no
+  full-panel reference; paper decisions on bar *t* fill at bar *t+1*'s
+  open (final-bar orders expire unfilled); `PaperContext` is an immutable
+  snapshot with no broker access; the broker's public API has no
+  reference-price parameter; dict orders fail closed on unknown fields.
+  Historical paper results (same-bar fills) are not comparable.
+  Suite: 281 passed, 2 skipped (local Python 3.12; 3.11 CI pending).
+
 ## Unreleased — Wave 0 hardening (local, pending publication)
 
 Research-integrity hardening, each item independently adversarially

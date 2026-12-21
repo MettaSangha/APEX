@@ -39,7 +39,9 @@ and API stages, with operations and monitoring still maturing.
 ### Backtest and portfolio
 
 - `src/apex/backtest/panel.py` — panel construction, `DataQuality`, provenance
-  and fold evidence.
+  and fold evidence. `PanelView` (APEX-003) carries copied bars through the
+  current bar only, with no reference to the full panel: future bars are
+  unreachable through the strategy interface.
 - `src/apex/backtest/engine.py` — next-open execution, weights/risk constraints,
   cost/ledger accounting, equity curve.
 - `src/apex/backtest/metrics.py`, `costs.py`, `signals.py` — returns/metrics,
@@ -66,8 +68,13 @@ and API stages, with operations and monitoring still maturing.
 
 - `src/apex/paper/broker.py` — deterministic paper broker; order IDs are
   idempotent; a re-submission of a filled order returns the original fill.
+  The public API has no reference-price parameter (APEX-003): execution
+  prices come from the configured price source or, in the engine, bar data.
 - `src/apex/paper/ledger.py` — append-only SQLite orders/fills, cash, positions.
 - `src/apex/paper/engine.py` — event-driven paper engine; ledger reconciliation.
+  Decisions on bar *t* fill at bar *t+1*'s open; final-bar orders expire
+  unfilled. Strategies get an immutable `PaperContext` snapshot, never the
+  broker. Pre-APEX-003 paper results (same-bar fills) are not comparable.
 - `src/apex/risk_engine.py` — tail/exposure/correlation/regime analytics.
 - `src/apex/validation.py` — validation contracts/results.
 
@@ -93,7 +100,9 @@ and API stages, with operations and monitoring still maturing.
 2. `ensure_bars` verifies the complete regular grid for the requested range;
    `load_range` now applies the same completeness check on the read path.
 3. The tournament builds embargoed walk-forward folds and runs variants.
-4. Backtests use next-open fills, explicit costs, and recorded returns.
+4. Backtests and paper execution use next-open fills, explicit costs, and
+   recorded returns; strategy information boundaries are enforced by
+   construction (`PanelView`, `PaperContext`), not by convention.
 5. Statistical and adversarial gates produce candidate lifecycle/rejection
    evidence, including tombstones for coverage-rejected hypotheses.
    Promotion is a separate explicit, evidence-linked action; no candidate

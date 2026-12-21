@@ -54,6 +54,19 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   authentication; evidence internal consistency is not authenticity;
   DSR/PBO are screening statistics; survivorship recorded, not solved.
 
+- **Information-boundary defects (fixed, APEX-003).** `PanelView` carried a
+  full-panel reference (future bars reachable by strategies); the paper
+  engine filled same-bar at close, exposed the broker via `PaperContext`,
+  and `submit_order(price=...)` let callers dictate fill prices. Now:
+  copied history-only views, next-bar-open paper fills with final-bar
+  expiry, immutable snapshot context, no public reference-price parameter,
+  dict orders fail closed on unknown fields (including `price`).
+  Reproduction/adversarial tests: `tests/test_info_boundary.py`.
+  Historical paper results are not comparable across this change.
+  Residual: in-process Python is not a sandbox against deliberately
+  malicious code using private attributes/introspection; the boundary
+  closes every supported/convenience interface.
+
 ## Leads and open risks
 
 1. **`assess_quality` window-blindness (Lead, medium).** The audit reports that

@@ -3,6 +3,14 @@
 The engine walks a panel bar by bar, lets a strategy submit paper orders, and
 records fills, cash, positions, and an equity curve. It has no network or
 live-order code path; every order goes through :class:`PaperBroker`.
+
+Execution contract (APEX-003, aligned with the backtest engine): a strategy
+decides on bar ``t`` using information through bar ``t``'s close; its orders
+fill at bar ``t + 1``'s open (adjusted by slippage/fees), never on the
+decision bar. Orders decided on the final bar expire unfilled with an
+explicit rejection. Strategies receive an immutable snapshot
+(:class:`PaperContext`) -- never the broker -- and cannot supply execution
+or reference prices.
 """
 
 from __future__ import annotations
@@ -10,7 +18,8 @@ from __future__ import annotations
 import math
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -21,32 +30,84 @@ from .ledger import PaperLedger
 from .models import Fill, Order, PaperOrderError, Position, order_from_any
 
 
-@dataclass
 class PaperContext:
-    """State exposed to a strategy on each bar."""
+    """Immutable decision-time snapshot exposed to a strategy on each bar.
 
-    broker: PaperBroker
-    index: int
-    timestamp: Any
-    prices: Mapping[str, float]
-    bar: Mapping[str, Any] | None = None
+    APEX-003 information boundary: the context holds copies of cash,
+    positions, equity, and current-bar decision prices, plus a queue
+    callback for orders. It holds no broker/ledger reference, so a
+    strategy cannot reach broker internals, mutate account state, or
+    dictate fill prices through any supported interface. ``submit``
+    queues an order for next-bar-open execution and returns the queued
+    order; fills are observable from the next bar's snapshot and in the
+    run result.
+    """
+
+    __slots__ = (
+        "index",
+        "timestamp",
+        "bar",
+        "_prices",
+        "_cash",
+        "_positions",
+        "_equity",
+        "_queue",
+    )
+
+    def __init__(
+        self,
+        *,
+        index: int,
+        timestamp: Any,
+        prices: Mapping[str, float],
+        cash: float,
+        positions: Mapping[str, Position],
+        equity: float,
+        queue: Callable[[Order], None],
+        bar: Mapping[str, Any] | None = None,
+    ) -> None:
+        object.__setattr__(self, "index", int(index))
+        object.__setattr__(self, "timestamp", timestamp)
+        object.__setattr__(self, "bar", MappingProxyType(dict(bar)) if bar else None)
+        object.__setattr__(
+            self, "_prices", MappingProxyType({str(k): float(v) for k, v in prices.items()})
+        )
+        object.__setattr__(self, "_cash", float(cash))
+        object.__setattr__(
+            self,
+            "_positions",
+            {str(k): replace(v) for k, v in positions.items()},
+        )
+        object.__setattr__(self, "_equity", float(equity))
+        object.__setattr__(self, "_queue", queue)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        raise AttributeError("PaperContext is an immutable snapshot")
+
+    @property
+    def prices(self) -> Mapping[str, float]:
+        """Current-bar decision prices (read-only)."""
+        return self._prices
 
     @property
     def cash(self) -> float:
-        return self.broker.get_cash()
+        return self._cash
 
     def position(self, symbol: str) -> Position:
-        return self.broker.get_position(symbol)
+        """A copy of the snapshot position (flat if none)."""
+        found = self._positions.get(str(symbol))
+        return replace(found) if found is not None else Position(str(symbol))
 
     def positions(self) -> dict[str, Position]:
-        return self.broker.get_positions()
+        """Copies of snapshot positions; mutating them affects nothing."""
+        return {symbol: replace(pos) for symbol, pos in self._positions.items()}
 
-    def equity(self, prices: Mapping[str, float] | None = None) -> float:
-        return self.broker.get_equity(prices if prices is not None else self.prices)
+    def equity(self) -> float:
+        """Snapshot equity marked at current-bar closes."""
+        return self._equity
 
-    def market_value(self, symbol: str, price: float | None = None) -> float:
-        position = self.broker.get_position(symbol)
-        return position.market_value(self.prices.get(symbol, price or 0.0))
+    def market_value(self, symbol: str) -> float:
+        return self.position(symbol).market_value(self._prices.get(str(symbol), 0.0))
 
     def order(self, symbol: str, side: str, quantity: float, **kwargs: Any) -> Order:
         return Order(symbol=symbol, side=side, quantity=quantity, **kwargs)
@@ -57,13 +118,13 @@ class PaperContext:
     def sell(self, symbol: str, quantity: float, **kwargs: Any) -> Order:
         return self.order(symbol, "sell", quantity, **kwargs)
 
-    def submit(self, order: Any) -> Fill | Rejection:
+    def submit(self, order: Any) -> Order | list[Order]:
+        """Queue ``order`` for next-bar-open execution; return it queued."""
         if isinstance(order, (list, tuple)):
-            fills: list[Fill | Rejection] = []
-            for item in order:
-                fills.append(self.submit(item))
-            return fills  # type: ignore[return-value]
-        return self.broker.submit_order(order, price=self.prices.get(str(order.symbol)) if isinstance(order, Order) else None)
+            return [self.submit(item) for item in order]  # type: ignore[return-value]
+        parsed = order_from_any(order)
+        self._queue(parsed)
+        return parsed
 
 
 @dataclass
@@ -174,7 +235,10 @@ class PaperEngine:
         ``strategy(context)``; either may return an ``Order``, an iterable of
         orders, or ``None``.
     price_field:
-        ``"close"`` (default) or ``"open"`` for the execution reference price.
+        ``"close"`` (default) or ``"open"``: which current-bar field is
+        exposed as decision prices. Execution is always at the *next*
+        bar's open (APEX-003), regardless of this setting. For close-only
+        inputs the next bar's close proxies its open.
     """
 
     def __init__(
@@ -219,6 +283,8 @@ class PaperEngine:
     ) -> PaperRunResult:
         strategy = strategy or self.strategy
         field = price_field or self.price_field
+        if field not in {"close", "open"}:
+            raise ValueError("price_field must be 'close' or 'open'")
         timestamps, symbols, closes, opens = _panel_inputs(bars)
         if end is None:
             end = len(timestamps)
@@ -230,15 +296,63 @@ class PaperEngine:
         submitted: list[Order] = []
         equity_values: list[float] = []
         timestamps_out: list[Any] = []
+        prices: dict[str, float] = {}
+        # Orders decided on bar t-1, executed at bar t's open (APEX-003).
+        pending: list[Order] = []
+
+        def record(result: Fill | Rejection, order: Order) -> None:
+            if isinstance(result, Fill):
+                fills.append(result)
+                submitted.append(order)
+            elif isinstance(result, Rejection):
+                rejections.append(result)
+
         for index in range(start, end):
             timestamp = timestamps[index]
-            prices = {str(symbol): float(field_frame.iloc[index][symbol]) for symbol in symbols}
-            if field_frame.iloc[index].isna().any():
-                # Skip bars with an unobserved price for any selected symbol.
-                equity_values.append(self.broker.get_equity(prices))
+            open_prices = {str(s_): float(opens.iloc[index][s_]) for s_ in symbols}
+            close_prices = {str(s_): float(closes.iloc[index][s_]) for s_ in symbols}
+            prices = {str(s_): float(field_frame.iloc[index][s_]) for s_ in symbols}
+            if opens.iloc[index].isna().any() or closes.iloc[index].isna().any():
+                # Unobserved bar: pending orders cannot execute on it and
+                # no decision is taken. Expire pending explicitly.
+                for order in pending:
+                    rejections.append(
+                        Rejection(
+                            order.order_id, order.symbol, order.normalized_side,
+                            "expired: execution bar unobserved", persisted=False,
+                        )
+                    )
+                pending = []
+                equity_values.append(self.broker.get_equity(close_prices))
                 timestamps_out.append(timestamp)
                 continue
-            context = PaperContext(self.broker, index, timestamp, prices)
+            # 1) Execute yesterday's decisions at today's open. The
+            # reference price is derived from bar data by the engine;
+            # strategies never supply it.
+            for order in pending:
+                try:
+                    reference = open_prices.get(str(order.symbol))
+                    if reference is None:
+                        raise PaperOrderError(f"unknown symbol {order.symbol!r}")
+                    result = self.broker._execute_at_reference(
+                        order, reference_price=reference, timestamp=timestamp
+                    )
+                except Exception as exc:  # defensive: a bad order must not stop the run
+                    result = _reject(order, str(exc))
+                record(result, order)
+            pending = []
+            # 2) Decision snapshot through this bar's close; queue orders
+            # for the next bar's open.
+            next_pending: list[Order] = []
+            context = PaperContext(
+                index=index,
+                timestamp=timestamp,
+                prices=prices,
+                cash=self.broker.get_cash(),
+                positions=self.broker.get_positions(),
+                equity=self.broker.get_equity(close_prices),
+                queue=next_pending.append,
+            )
             generated: list[Any] = []
             if orders is not None:
                 if callable(orders):
@@ -261,33 +375,48 @@ class PaperEngine:
             for item in generated:
                 if item is None:
                     continue
-                if isinstance(item, (list, tuple, set)):
-                    candidates = list(item)
-                else:
-                    candidates = [item]
+                candidates = list(item) if isinstance(item, (list, tuple, set)) else [item]
                 for candidate in candidates:
                     if candidate is None:
                         continue
-                    if isinstance(candidate, Order):
-                        order = candidate
-                    else:
-                        try:
-                            order = order_from_any(candidate)
-                        except PaperOrderError as exc:
-                            rejections.append(_reject(candidate, str(exc)))
-                            continue
                     try:
-                        price = prices.get(str(order.symbol))
-                        result = self.broker.submit_order(order, price=price, timestamp=timestamp)
-                    except Exception as exc:  # defensive: a bad strategy order must not stop the run
-                        result = _reject(order, str(exc))
-                    if isinstance(result, Fill):
-                        fills.append(result)
-                        submitted.append(order)
-                    elif isinstance(result, Rejection):
-                        rejections.append(result)
-            equity_values.append(self.broker.get_equity(prices))
+                        order = (
+                            candidate
+                            if isinstance(candidate, Order)
+                            else order_from_any(candidate)
+                        )
+                    except (PaperOrderError, TypeError, ValueError) as exc:
+                        rejections.append(_reject(candidate, str(exc)))
+                        continue
+                    next_pending.append(order)
+            pending = next_pending
+            equity_values.append(self.broker.get_equity(close_prices))
             timestamps_out.append(timestamp)
+        # Final-bar decisions have no next bar: expire explicitly, unless
+        # the order ID is already terminal in the ledger (idempotent
+        # resubmission), in which case surface the original outcome.
+        for order in pending:
+            existing_fills = self.broker.get_fills(order.order_id)
+            if existing_fills:
+                fills.append(existing_fills[0])
+                submitted.append(order)
+                continue
+            existing = self.broker.get_order(order.order_id)
+            if existing is not None and str(existing.get("status")) == "rejected":
+                rejections.append(
+                    Rejection(
+                        order.order_id, order.symbol, order.normalized_side,
+                        str(existing.get("rejection_reason") or "rejected"),
+                        persisted=True,
+                    )
+                )
+                continue
+            rejections.append(
+                Rejection(
+                    order.order_id, order.symbol, order.normalized_side,
+                    "expired: no next bar for execution", persisted=False,
+                )
+            )
         equity = pd.Series(equity_values, index=pd.Index(timestamps_out, name="timestamp"), dtype="float64", name="equity")
         returns = equity.pct_change().fillna(0.0)
         metrics = _metric(equity)

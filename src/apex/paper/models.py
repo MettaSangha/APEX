@@ -221,13 +221,31 @@ class PortfolioResult:
         return getattr(self, key, default)
 
 
+_ORDER_FIELDS = {
+    "symbol",
+    "side",
+    "quantity",
+    "order_type",
+    "limit_price",
+    "reduce_only",
+    "timestamp",
+    "order_id",
+    "strategy",
+    "metadata",
+}
+
+
 def order_from_any(order: Any) -> Order:
     if isinstance(order, Order):
         return order
     if isinstance(order, Mapping):
         data = dict(order)
-        if "side" in data and "action" in data and "side" not in data:
-            data["side"] = data.pop("action")
+        # APEX-003: fail closed on unknown keys. In particular a strategy
+        # cannot smuggle an execution/reference ``price`` through a dict
+        # order; fill prices are derived from bar/market data only.
+        unknown = sorted(set(data) - _ORDER_FIELDS)
+        if unknown:
+            raise PaperOrderError(f"unknown order fields: {unknown}")
         return Order.from_dict(data)
     if isinstance(order, str):
         parts = order.split()
