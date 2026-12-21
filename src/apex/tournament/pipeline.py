@@ -24,7 +24,20 @@ import pandas as pd
 from ..backtest.costs import CostModel
 from ..backtest.engine import BacktestError, RiskConfig
 from ..backtest.panel import DataQuality, Panel
-from ..registry import ExperimentNotFound, ExperimentRegistry, RegistryError
+from ..registry import (
+    ExperimentNotFound,
+    ExperimentRegistry,
+    RegistryError,
+    _MAX_STORED_JSON_BYTES,
+    _MAX_STRUCTURE_BYTES,
+    _MAX_STRUCTURE_DEPTH,
+    _MAX_STRUCTURE_NODES,
+    _manifest_claims_paper_trading,
+    _normalized_key,
+    _normalized_value,
+    _provenance_decision,
+    _synthetic_flag_is_truthy,
+)
 from . import stats as stats_lib
 from .research import (
     Hypothesis,
@@ -73,26 +86,306 @@ def _default_config(config: Mapping[str, Any] | None) -> dict[str, Any]:
         "approved_by": "",
         "approval_ref": "",
         "data_path": None,
+        "resume": False,
+        "force": False,
     }
-    merged = {**base, **dict(config or {})}
-    merged["symbols"] = list(merged.get("symbols") or base["symbols"])
-    merged["folds"] = int(merged["folds"])
-    merged["min_test_bars"] = int(merged["min_test_bars"])
-    merged["embargo"] = int(merged["embargo"])
-    merged["bootstrap_n"] = int(merged["bootstrap_n"])
-    merged["bootstrap_block"] = int(merged["bootstrap_block"])
-    merged["seed"] = int(merged["seed"])
-    merged["cycle"] = int(merged["cycle"])
+    if config is not None and not isinstance(config, Mapping):
+        raise ValueError("tournament config must be a mapping")
+    overrides = dict(config or {})
+    unknown = sorted(set(overrides) - set(base))
+    if unknown:
+        raise ValueError(
+            "unknown tournament config keys (fail closed): " + ", ".join(unknown)
+        )
+    merged = {**base, **overrides}
+    _validate_tournament_config(merged)
     return merged
 
 
-def _jsonable(value: Any) -> Any:
+#: Immutable minimum policy floors for promotion gates (APEX-002). The
+#: defaults above ARE the floors: a caller may tighten a threshold but
+#: never weaken it below the default. Changing a floor is a governance
+#: decision, not a config option. Direction: "min" thresholds must be
+#: >= floor, "max" thresholds must be <= floor, and the negative risk
+#: limits (drawdown/CVaR/worst-bar) tighten toward zero, so they must
+#: be >= floor.
+_POLICY_FLOORS: dict[str, tuple[str, float]] = {
+    "min_validation_dsr": ("min", 0.95),
+    "max_pbo": ("max", 0.50),
+    "max_drawdown": ("min", -0.20),
+    "max_cvar_95": ("min", -0.05),
+    "min_worst_bar": ("min", -0.25),
+    "min_stress_sharpe": ("min", 0.0),
+    "min_fold_sharpe": ("min", -0.50),
+    "max_parameter_sensitivity": ("max", 0.75),
+    "cost_stress_multiplier": ("min", 2.0),
+}
+
+#: Absolute valid ranges for gate thresholds, independent of the floors.
+_THRESHOLD_RANGES: dict[str, tuple[float, float]] = {
+    "min_validation_dsr": (0.0, 1.0),
+    "max_pbo": (0.0, 1.0),
+    "max_drawdown": (-1.0, 0.0),
+    "max_cvar_95": (-1.0, 0.0),
+    "min_worst_bar": (-1.0, 0.0),
+    "max_parameter_sensitivity": (0.0, math.inf),
+    "cost_stress_multiplier": (0.0, math.inf),
+}
+
+
+def _validate_tournament_config(config: dict[str, Any]) -> None:
+    """Fail closed on any malformed or governance-weakening config.
+
+    APEX-002: tournament config was an untyped dict — unknown keys were
+    kept, values were int()-coerced, truthy strings enabled governance
+    flags, and every promotion threshold could be weakened by the same
+    caller running the cycle. All of that now raises ValueError before
+    any data is touched.
+    """
+
+    def fail(field: str, problem: str) -> None:
+        raise ValueError(f"tournament config {field!r}: {problem}")
+
+    for field in ("allow_paper_trading", "approve_for_review", "resume", "force"):
+        if type(config[field]) is not bool:
+            fail(field, f"must be a boolean, got {config[field]!r}")
+
+    int_ranges = {
+        "cycle": (1, None),
+        "bars": (1, None),
+        "seed": (0, None),
+        "folds": (2, None),
+        "min_test_bars": (1, None),
+        "embargo": (0, None),
+        "bootstrap_n": (1, None),
+        "bootstrap_block": (1, None),
+        # Policy floor: fewer than the default 3 folds weakens the
+        # multiple-testing / PBO evidence base.
+        "min_folds": (3, None),
+    }
+    for field, (low, high) in int_ranges.items():
+        value = config[field]
+        if type(value) is not int:
+            fail(field, f"must be an integer, got {value!r}")
+        if value < low or (high is not None and value > high):
+            fail(field, f"must be >= {low}, got {value!r}")
+
+    for field, (direction, floor) in _POLICY_FLOORS.items():
+        value = config[field]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            fail(field, f"must be a number, got {value!r}")
+        value = float(value)
+        if not math.isfinite(value):
+            fail(field, "must be finite")
+        low, high = _THRESHOLD_RANGES.get(field, (-math.inf, math.inf))
+        if not low <= value <= high:
+            fail(field, f"must be within [{low}, {high}], got {value!r}")
+        if direction == "min" and value < floor:
+            fail(
+                field,
+                f"{value!r} weakens the policy floor {floor!r}; "
+                "thresholds may be tightened, never weakened",
+            )
+        if direction == "max" and value > floor:
+            fail(
+                field,
+                f"{value!r} weakens the policy floor {floor!r}; "
+                "thresholds may be tightened, never weakened",
+            )
+        config[field] = value
+
+    for field in ("experiment_name", "registry_path", "output_dir", "timeframe"):
+        value = config[field]
+        if isinstance(value, Path):
+            value = str(value)
+            config[field] = value
+        if not isinstance(value, str) or not value.strip():
+            fail(field, f"must be a non-empty string, got {value!r}")
+
+    cycle_id = config["cycle_id"]
+    if cycle_id is not None and (
+        not isinstance(cycle_id, str) or not cycle_id.strip()
+    ):
+        fail("cycle_id", f"must be None or a non-empty string, got {cycle_id!r}")
+
+    for field in ("approved_by", "approval_ref"):
+        if not isinstance(config[field], str):
+            fail(field, f"must be a string, got {config[field]!r}")
+    if config["approve_for_review"] and not (
+        config["approved_by"].strip() and config["approval_ref"].strip()
+    ):
+        fail(
+            "approve_for_review",
+            "requires non-empty approved_by and approval_ref",
+        )
+
+    data_path = config["data_path"]
+    if isinstance(data_path, Path):
+        data_path = str(data_path)
+        config["data_path"] = data_path
+    if data_path is not None and (
+        not isinstance(data_path, str) or not data_path.strip()
+    ):
+        fail("data_path", f"must be None or a non-empty string, got {data_path!r}")
+
+    symbols = config["symbols"]
+    if isinstance(symbols, (str, bytes)) or not isinstance(symbols, (list, tuple)):
+        fail("symbols", f"must be a list of symbols, got {symbols!r}")
+    symbols = list(symbols)
+    if not symbols or any(
+        not isinstance(symbol, str) or not symbol.strip() for symbol in symbols
+    ):
+        fail("symbols", "must contain only non-empty symbol strings")
+    if len(set(symbols)) != len(symbols):
+        fail("symbols", "must not contain duplicates")
+    config["symbols"] = symbols
+
+    fold_bounds = config["fold_bounds"]
+    if fold_bounds is not None:
+        if isinstance(fold_bounds, (str, bytes)) or not isinstance(
+            fold_bounds, (list, tuple)
+        ):
+            fail("fold_bounds", "must be None or a list of fold bounds")
+        if len(fold_bounds) != config["folds"]:
+            fail("fold_bounds", "length must equal folds")
+        for bounds in fold_bounds:
+            if isinstance(bounds, Mapping):
+                values = list(bounds.values())
+                if not {"test_start", "test_end"} <= set(bounds):
+                    fail("fold_bounds", "mapping bounds require test_start/test_end")
+            elif isinstance(bounds, (list, tuple)) and len(bounds) in (2, 4):
+                values = list(bounds)
+            else:
+                fail("fold_bounds", "each bound must have 2 or 4 values")
+            if any(type(value) is not int for value in values):
+                fail("fold_bounds", "bound values must be integers")
+
+
+#: Source types whose evidence may be considered for review approval.
+#: Anything else — synthetic, missing, or unrecognized — fails closed
+#: (APEX-002). load_panel currently produces "synthetic" or "local_file".
+_REVIEW_ELIGIBLE_SOURCE_TYPES = frozenset({"local_file"})
+
+_PROMOTION_REQUIREMENTS = (
+    "independent validation recorded as a VALIDATED registry run with "
+    "linked non-synthetic evidence (validator distinct from recorder)",
+    "registry promotion via ExperimentRegistry.promote by an approver "
+    "distinct from recorder and validator",
+    "paper-trading status may only be assigned after that registry "
+    "promotion; the tournament itself never assigns PAPER_TRADING",
+)
+
+
+def _lifecycle_decision(
+    *,
+    validation_passed: bool,
+    source_type: Any,
+    config: Mapping[str, Any],
+    synthetic: Any = False,
+) -> dict[str, Any]:
+    """Decide a candidate lifecycle, capped below PAPER_TRADING.
+
+    APEX-002: previously ``allow_paper_trading`` plus passing gates set
+    PAPER_TRADING directly — on synthetic data, with no registry
+    promotion. The tournament now caps at APPROVED_FOR_REVIEW (non-
+    synthetic source, explicit review approval with named approver) or
+    CONDITIONALLY_ACCEPTED. Synthetic or unknown-source evidence is
+    categorically ineligible for both paper trading and review
+    approval, under any configuration. ``synthetic`` carries the
+    canonical registry provenance decision (not eligible == True)
+    from the caller; this function does not reinterpret provenance.
+    """
+    normalized = (
+        _normalized_value(source_type) or None
+        if isinstance(source_type, str)
+        else None
+    )
+    decision: dict[str, Any] = {
+        "source_type": normalized,
+        "paper_trading_eligible": False,
+        "promotion_requirements": list(_PROMOTION_REQUIREMENTS),
+        "lifecycle_cap_reason": None,
+    }
+    if not validation_passed:
+        decision["lifecycle"] = "REJECTED"
+        return decision
+    if _synthetic_flag_is_truthy(synthetic) or normalized not in _REVIEW_ELIGIBLE_SOURCE_TYPES:
+        decision["lifecycle"] = "CONDITIONALLY_ACCEPTED"
+        decision["lifecycle_cap_reason"] = (
+            f"source_type {normalized!r} is not eligible for review "
+            "approval or paper trading; synthetic/unknown-source "
+            "evidence can never produce PAPER_TRADING"
+        )
+        return decision
+    if (
+        config.get("approve_for_review") is True
+        and str(config.get("approved_by") or "").strip()
+        and str(config.get("approval_ref") or "").strip()
+    ):
+        decision["lifecycle"] = "APPROVED_FOR_REVIEW"
+        decision["lifecycle_cap_reason"] = (
+            "capped at APPROVED_FOR_REVIEW: PAPER_TRADING requires "
+            "registry-backed promotion after independent validation"
+        )
+        return decision
+    decision["lifecycle"] = "CONDITIONALLY_ACCEPTED"
+    decision["lifecycle_cap_reason"] = (
+        "capped at CONDITIONALLY_ACCEPTED: PAPER_TRADING requires "
+        "registry-backed promotion after independent validation"
+    )
+    return decision
+
+
+def _jsonable(
+    value: Any,
+    _ancestors: frozenset = frozenset(),
+    _depth: int = 0,
+    _budget: list | None = None,
+) -> Any:
+    """JSON-safe copy, structurally bounded (APEX-002 contract §13).
+
+    Depth-capped recursion with a total node budget: cyclic, deep,
+    or exponentially-expanding DAG structures raise ValueError
+    instead of RecursionError or unbounded expansion. Resume
+    verification treats that as a rejection reason, never a crash.
+    """
+    if _budget is None:
+        _budget = [_MAX_STRUCTURE_NODES, _MAX_STRUCTURE_BYTES]
+    _budget[0] -= 1
+    if isinstance(value, (str, bytes, bytearray)):
+        # Expanded string bytes count per occurrence (contract §13).
+        _budget[1] -= (
+            len(value)
+            if isinstance(value, (bytes, bytearray)) or value.isascii()
+            else len(value.encode("utf-8", "surrogatepass"))
+        )
+    if _budget[0] < 0 or _budget[1] < 0:
+        raise ValueError("structure expands beyond the node/byte budget")
+    if _depth > _MAX_STRUCTURE_DEPTH:
+        raise ValueError(
+            f"structure nested too deeply (bound {_MAX_STRUCTURE_DEPTH})"
+        )
     if isinstance(value, Mapping):
-        return {str(key): _jsonable(item) for key, item in value.items()}
+        if id(value) in _ancestors:
+            raise ValueError("cyclic structure cannot be serialized")
+        ancestors = _ancestors | {id(value)}
+        return {
+            str(key): _jsonable(item, ancestors, _depth + 1, _budget)
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple, set, frozenset)):
-        return [_jsonable(item) for item in value]
+        if id(value) in _ancestors:
+            raise ValueError("cyclic structure cannot be serialized")
+        ancestors = _ancestors | {id(value)}
+        return [
+            _jsonable(item, ancestors, _depth + 1, _budget)
+            for item in value
+        ]
     if isinstance(value, np.ndarray):
-        return _jsonable(value.tolist())
+        # Charge expanded array size before tolist() allocates it.
+        if value.size > _budget[0] or value.nbytes > _budget[1]:
+            raise ValueError("structure expands beyond the node/byte budget")
+        return _jsonable(value.tolist(), _ancestors, _depth + 1, _budget)
     if isinstance(value, (np.integer,)):
         return int(value)
     if isinstance(value, (np.floating,)):
@@ -682,6 +975,11 @@ def _statistical_audit(
     }
 
 
+# Resume claim detection is the canonical registry decision under the
+# APEX-002 normalization contract; pipeline does not reinterpret claims.
+_claims_paper_trading = _manifest_claims_paper_trading
+
+
 def _verify_resume_bundle(
     output_root: Path,
     existing: Mapping[str, Any],
@@ -702,15 +1000,31 @@ def _verify_resume_bundle(
     recorded_config = existing.get("config")
     if not isinstance(recorded_config, Mapping):
         return "existing manifest has no recorded config to bind against"
-    mismatched = [
-        field
-        for field in _CYCLE_IDENTITY_FIELDS
-        if _jsonable(recorded_config.get(field)) != _jsonable(config.get(field))
-    ]
+    try:
+        mismatched = [
+            field
+            for field in _CYCLE_IDENTITY_FIELDS
+            if _jsonable(recorded_config.get(field))
+            != _jsonable(config.get(field))
+        ]
+    except ValueError:
+        return "existing manifest config is structurally unverifiable"
     if mismatched:
         return (
             "existing manifest config differs from requested config on: "
             + ", ".join(mismatched)
+        )
+    # APEX-002: a tournament cycle can never legitimately record
+    # PAPER_TRADING (that status requires registry promotion outside
+    # the cycle). A manifest claiming it — legacy, forged, or from a
+    # pre-fix run — is not replayed as truth; it is a fresh attempt.
+    # The claim scan is normalized and recursive: case/whitespace
+    # variants, nested lifecycle fields, and paper_trading_eligible
+    # claims anywhere in the manifest all refuse resume.
+    if _claims_paper_trading(existing):
+        return (
+            "existing manifest claims PAPER_TRADING lifecycle, which a "
+            "tournament cycle cannot grant (APEX-002)"
         )
     required = (
         "candidates.json",
@@ -725,10 +1039,12 @@ def _verify_resume_bundle(
     if missing:
         return "COMPLETED manifest but evidence missing: " + ", ".join(missing)
     try:
+        if (output_root / "candidates.json").stat().st_size > _MAX_STORED_JSON_BYTES:
+            return "COMPLETED manifest but candidates.json exceeds byte bound"
         candidates_payload = json.loads(
             (output_root / "candidates.json").read_text(encoding="utf-8")
         )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return "COMPLETED manifest but candidates.json does not parse"
     if not isinstance(candidates_payload, Mapping):
         return "candidates.json is not a mapping"
@@ -740,17 +1056,25 @@ def _verify_resume_bundle(
         isinstance(entry, Mapping) for entry in candidates_payload["candidates"]
     ):
         return "candidates.json candidate entries are not mappings"
-    if _jsonable(existing.get("candidates")) != _jsonable(
-        candidates_payload["candidates"]
-    ):
+    try:
+        candidates_match = _jsonable(
+            existing.get("candidates")
+        ) == _jsonable(candidates_payload["candidates"])
+    except ValueError:
+        return "manifest candidates are structurally unverifiable"
+    if not candidates_match:
         return "manifest candidates contradict candidates.json"
     try:
+        if (
+            output_root / "evidence/coverage_rejections.json"
+        ).stat().st_size > _MAX_STORED_JSON_BYTES:
+            return "evidence/coverage_rejections.json exceeds byte bound"
         coverage = json.loads(
             (output_root / "evidence/coverage_rejections.json").read_text(
                 encoding="utf-8"
             )
         )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return "evidence/coverage_rejections.json does not parse"
     if not isinstance(coverage, Mapping):
         return "evidence/coverage_rejections.json is not a mapping"
@@ -762,6 +1086,8 @@ def _verify_resume_bundle(
         "evidence/events.jsonl",
     ):
         try:
+            if (output_root / name).stat().st_size > _MAX_STORED_JSON_BYTES:
+                return f"{name} exceeds byte bound"
             lines = [
                 line
                 for line in (output_root / name)
@@ -785,7 +1111,7 @@ def _verify_resume_bundle(
         for line in lines:
             try:
                 row = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 return f"{name} contains unparseable rows"
             if not isinstance(row, Mapping):
                 return f"{name} contains non-mapping rows"
@@ -811,8 +1137,10 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     resume_rejected_reason: str | None = None
     if manifest_path.exists():
         try:
+            if manifest_path.stat().st_size > _MAX_STORED_JSON_BYTES:
+                raise ValueError("manifest exceeds stored-JSON byte bound")
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, ValueError, RecursionError):
             existing = None
             resume_rejected_reason = "existing manifest is unreadable"
         if existing is not None and not isinstance(existing, dict):
@@ -873,6 +1201,14 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             )
 
         panel = load_panel(config)
+        source_type = next(
+            (
+                value
+                for key, value in panel.provenance.items()
+                if _normalized_key(key) == "source_type"
+            ),
+            None,
+        )
         quality = panel.quality()
         folds = make_folds(
             len(panel),
@@ -1094,6 +1430,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "statistical": {"pass": False, "reason": reason},
                 "parameter_sensitivity": {"evaluated": False, "reason": reason},
                 "lifecycle": "REJECTED",
+                "source_type": (
+                    source_type.strip().lower()
+                    if isinstance(source_type, str)
+                    and len(source_type) <= 64
+                    else None
+                ),
+                "paper_trading_eligible": False,
+                "promotion_requirements": list(_PROMOTION_REQUIREMENTS),
+                "lifecycle_cap_reason": "coverage-rejected; never promotable",
                 "rejection_stage": "coverage",
                 "rejection_reason": f"Coverage rejected: {reason}",
                 "rank": None,
@@ -1312,6 +1657,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "statistical": statistical,
                 "parameter_sensitivity": sensitivity,
                 "lifecycle": "IN_VALIDATION",
+                "source_type": (
+                    source_type.strip().lower()
+                    if isinstance(source_type, str)
+                    and len(source_type) <= 64
+                    else None
+                ),
+                "paper_trading_eligible": False,
+                "promotion_requirements": list(_PROMOTION_REQUIREMENTS),
+                "lifecycle_cap_reason": None,
                 "rejection_stage": None,
                 "rejection_reason": None,
                 "limitations": [
@@ -1504,14 +1858,31 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 candidate["rejection_reason"] = (
                     "Independent validation failed: " + "; ".join(reasons)
                 )
-            elif config["allow_paper_trading"]:
-                candidate["lifecycle"] = "PAPER_TRADING"
-                candidate["rejection_reason"] = None
-            elif config["approve_for_review"] and config.get("approved_by") and config.get("approval_ref"):
-                candidate["lifecycle"] = "APPROVED_FOR_REVIEW"
-                candidate["rejection_reason"] = None
             else:
-                candidate["lifecycle"] = "CONDITIONALLY_ACCEPTED"
+                # APEX-002: the tournament never assigns PAPER_TRADING.
+                # allow_paper_trading is recorded in config but is inert
+                # as a lifecycle grant; paper status requires registry
+                # promotion after independent validation.
+                decision = _lifecycle_decision(
+                    validation_passed=True,
+                    source_type=source_type,
+                    config=config,
+                    # Canonical provenance decision (registry.py):
+                    # synthetic or otherwise ineligible provenance
+                    # caps the lifecycle; no local reinterpretation.
+                    synthetic=not _provenance_decision(
+                        panel.provenance
+                    ).eligible,
+                )
+                candidate["lifecycle"] = decision["lifecycle"]
+                candidate["source_type"] = decision["source_type"]
+                candidate["paper_trading_eligible"] = False
+                candidate["promotion_requirements"] = decision[
+                    "promotion_requirements"
+                ]
+                candidate["lifecycle_cap_reason"] = decision[
+                    "lifecycle_cap_reason"
+                ]
                 candidate["rejection_reason"] = None
 
         # T6 evidence tables: selected row per hypothesis x fold, and every
@@ -1624,6 +1995,14 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "statistical": candidate["statistical"],
                     "parameter_sensitivity": candidate["parameter_sensitivity"],
                     "lifecycle": candidate["lifecycle"],
+                    "source_type": candidate.get("source_type"),
+                    "paper_trading_eligible": False,
+                    "promotion_requirements": candidate.get(
+                        "promotion_requirements"
+                    ),
+                    "lifecycle_cap_reason": candidate.get(
+                        "lifecycle_cap_reason"
+                    ),
                     "rejection_reason": candidate["rejection_reason"],
                     "fold_sharpes": candidate["fold_sharpes"],
                     "selected_variants": candidate["selected_variants"],
@@ -1862,15 +2241,20 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             if events_path.is_file():
                 rows = []
                 try:
-                    lines = events_path.read_text(encoding="utf-8").splitlines()
-                except UnicodeDecodeError:
+                    if events_path.stat().st_size > _MAX_STORED_JSON_BYTES:
+                        lines = []
+                    else:
+                        lines = events_path.read_text(
+                            encoding="utf-8"
+                        ).splitlines()
+                except (OSError, UnicodeDecodeError):
                     lines = []
                 for line in lines:
                     if not line.strip():
                         continue
                     try:
                         row = json.loads(line)
-                    except json.JSONDecodeError:
+                    except (json.JSONDecodeError, RecursionError):
                         continue
                     if isinstance(row, dict) and row.get("event") != "cycle_completed":
                         rows.append(row)

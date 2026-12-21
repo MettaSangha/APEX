@@ -73,6 +73,48 @@ GET creates registry state), **A11** (API `--host` unrestricted, no
 auth/origin checks). APEX remains paper-only, not profitability-validated,
 and not live-trading-ready.
 
+## Wave 1 — APEX-002 lifecycle binding (2026-12-19, pending review)
+
+Finding (2026-12-19 §11 audit, Critical): synthetic tournament evidence
+plus the `allow_paper_trading` config boolean produced `PAPER_TRADING`
+lifecycle with no source-type check and no registry promotion (A6 gate
+disconnected from tournament lifecycle); gate thresholds were unvalidated
+caller-controlled config values; tournament config accepted unknown keys
+and truthy non-boolean flags.
+
+Fix: tournament lifecycle capped at `APPROVED_FOR_REVIEW` /
+`CONDITIONALLY_ACCEPTED` with `source_type`, `paper_trading_eligible`,
+`promotion_requirements`, and `lifecycle_cap_reason` recorded per
+candidate; synthetic/unknown-source evidence ineligible for review
+approval and paper trading under any configuration; immutable policy
+floors at existing threshold defaults (tighten-only); strict tournament
+config validation; registry rejects promotion-eligible status and
+validation evidence on synthetic, conflicting, malformed, or unknown
+provenance (explicit synthetic markers in any form within the
+documented normalization contract, nested and homoglyph included;
+keys/values folded for Unicode NFKC, accents, zero-width characters,
+camelCase, case/separators, and a defined confusable-homoglyph subset
+(non-ASCII structured keys/values outside path-like/free-text fields
+fail closed; promotion-eligible provenance must match the recognized
+key/value-shape allowlist schema); ambiguous/
+conflicting/duplicate source declarations fail closed at every gate;
+every provenance string value scanned
+under any key except free-text `notes`/`description`; substring
+matches fail closed) and refuses promotion/best-run selection of
+legacy ineligible rows without modifying them; resume refuses
+normalized/nested `PAPER_TRADING` and `paper_trading_eligible`
+manifest claims. Containers must be mappings or lists of mappings
+(bare scalar items fail closed, never unscanned), declaration values
+must agree across nesting levels, and declaration fields are
+substring-scanned for synthetic synonyms (simulated/fake/
+artificial/mock/fabricated/dummy/generated/test-data/testnet/
+sandbox), concatenated forms included; identity-bearing fields
+agree exactly across levels; cyclic provenance fails closed.
+Reproduction tests: `tests/test_lifecycle_binding.py`.
+Residuals: attestation is not authentication; a local-file panel's
+provenance is still caller-attested; evidence semantic relevance remains
+human attestation (APEX-011 scope).
+
 ## Original register (statuses updated in place)
 
 | ID | Finding | Severity | Status | Next |

@@ -43,7 +43,7 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   migrate to `rejected` without re-classifying post-migration accepted rows;
   `record_fill` refuses duplicate/mismatched fills; malformed engine
   candidates keep unique rejection IDs. Commit `617612b`. Full suite 168/2
-  at that commit (historical; current 273/2 at `fdf1819`).
+  at that commit (historical; Wave 0: 273/2 at `fdf1819`).
 - **Wave 0 hardening (fixed, 2026-12-18).** A10 strict config validation
   (`f6383fd`, `2120a48`), A6 evidence-linked promotion with separation of
   duties (`f0847c9`), T5 within-fold parameter sensitivity (`6eabc33`), T8
@@ -54,7 +54,8 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   authentication; evidence internal consistency is not authenticity;
   DSR/PBO are screening statistics; survivorship recorded, not solved.
 
-- **Information-boundary defects (fixed, APEX-003).** `PanelView` carried a
+- **Information-boundary defects (fixed, APEX-003; local, pending
+  publication, not on origin).** `PanelView` carried a
   full-panel reference (future bars reachable by strategies); the paper
   engine filled same-bar at close, exposed the broker via `PaperContext`,
   and `submit_order(price=...)` let callers dictate fill prices. Now:
@@ -66,6 +67,33 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   Residual: in-process Python is not a sandbox against deliberately
   malicious code using private attributes/introspection; the boundary
   closes every supported/convenience interface.
+- **Lifecycle binding (fixed, APEX-002; independent review ACCEPT;
+  local, pending publication, not on origin).** Synthetic
+  tournament evidence plus `allow_paper_trading` could previously produce
+  `PAPER_TRADING` with no registry promotion, and gate thresholds could be
+  weakened by caller config. The tournament now caps below paper status,
+  synthetic/unknown-source evidence is ineligible for review approval and
+  paper trading, thresholds have immutable policy floors at the existing
+  defaults, tournament config fails closed, and the registry rejects
+  promotion-eligible status/evidence on synthetic, conflicting,
+  malformed, or unknown provenance in any declared form within the
+  documented normalization contract (matching folds Unicode/
+  camelCase/case/separator/confusable-homoglyph variants (defined
+  subset; non-ASCII structured keys/values outside path-like and
+  free-text fields fail closed regardless), ambiguous/
+  conflicting/duplicate declarations fail closed, promotion-eligible
+  provenance must match the recognized key/value-shape allowlist
+  schema, and scans all
+  provenance string values except free-text `notes`/`description`;
+  substring matches outside free text fail closed, containers must be mappings or lists of mappings with no unscanned bare scalars, declaration values must agree across nesting levels, declaration fields are substring-scanned for synthetic synonyms (simulated/simulator/simulation/fake/artificial/mock/fabricated/dummy/generated/test-data/testnet/sandbox), concatenated forms included (fakedata/mockdata/sandboxed; mockingbird/regenerated also fail closed in declaration fields), identity-bearing fields (fingerprint/source_sha256/path/store_path/timeframe/symbol) must agree exactly across levels, cyclic provenance is ineligible and cyclic recording fails with RegistryError, so a filename
+  containing "synthetic" is treated as synthetic). Historical
+  rows are preserved and fail closed at promotion/best-run; resume
+  refuses normalized/nested `PAPER_TRADING` manifest claims.
+  Residuals: identities remain attested, not authenticated; evidence
+  semantic relevance remains human attestation; encoded/split markers
+  (percent/base64, literal `\uXXXX`, HTML entities, leet,
+  `["syn", "thetic"]`) are not decoded — caller obfuscation
+  equivalent to omission, under APEX-010/011 provenance binding.
 
 ## Leads and open risks
 

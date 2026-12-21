@@ -12,7 +12,64 @@ with dated labels.
   snapshot with no broker access; the broker's public API has no
   reference-price parameter; dict orders fail closed on unknown fields.
   Historical paper results (same-bar fills) are not comparable.
-  Suite: 281 passed, 2 skipped (local Python 3.12; 3.11 CI pending).
+  Suite: 281 passed, 2 skipped (local Python 3.11 and 3.12;
+  GitHub Actions pending). Independent adversarial review: ACCEPT.
+
+## Unreleased — Wave 1 APEX-002 lifecycle binding (local, pending publication)
+
+- **APEX-002**: tournament lifecycle is capped below `PAPER_TRADING`.
+  Synthetic or unknown-source evidence is categorically ineligible for
+  paper trading and review approval under any configuration;
+  `allow_paper_trading` no longer grants lifecycle status. Paper status
+  requires independent validation recorded as a VALIDATED registry run
+  with linked non-synthetic evidence, then registry promotion with
+  separation of duties. Promotion thresholds have immutable policy
+  floors (the existing defaults): callers may tighten, never weaken.
+  Tournament config validation fails closed on unknown keys, non-boolean
+  flags, and malformed values. Registry rejects promotion-eligible
+  status and validation evidence on synthetic, conflicting, malformed,
+  or unknown provenance (explicit synthetic markers in any form
+  within the documented normalization contract, including nested
+  and homoglyph declarations, fail closed; ambiguous/conflicting/
+  duplicate source declarations fail closed identically at every
+  gate); historical rows are
+  preserved and fail closed at promotion and best-run selection.
+  Marker matching folds keys and values (Unicode NFKC, accents,
+  zero-width characters, camelCase, case/separators, confusable
+  homoglyph subset; non-ASCII structured keys/values outside
+  path-like/free-text fields and keys outside the recognized
+  provenance schema allowlist fail closed), scans every
+  provenance string value under any key except free-text
+  `notes`/`description`, and treats a synthetic-bearing key with any
+  non-false value (empty containers included) as synthetic; substring
+  matches outside free text fail closed. Resume refuses manifests
+  claiming `PAPER_TRADING` in any normalized or nested form,
+  including `paper_trading_eligible` claims. All gates consume one
+  canonical provenance decision under a documented normalization
+  contract; the free-text allowlist is only `notes`/`description`.
+  Provenance/dataset containers must be mappings or lists of
+  mappings (bare scalar items fail closed, never unscanned),
+  declaration values must agree across nesting levels, and
+  declaration fields are substring-scanned for synthetic synonyms
+  (simulated/simulator/simulation/fake/artificial/mock/fabricated/
+  dummy/generated/test-data/testnet/sandbox), concatenated forms included;
+  identity-bearing fields must agree exactly across levels; cyclic
+  provenance is ineligible and cyclic recording raises
+  RegistryError. All provenance/config/dataset/metrics/manifest
+  walks are iterative or depth-bounded (nesting bound 100, expansion
+  budget 100,000 nodes and 8,000,000 expanded UTF-8 string bytes
+  counted per occurrence, so aliased/shared strings expand rather
+  than hide) with DAG memoization and byte-bounded memoized string folding (only ASCII strings <=512 chars cached, 128 entries per cache, under ~2MB retained worst case; non-ASCII/larger strings folded uncached, declaration strings >4,096 chars, long non-ASCII structured manifest strings, and aggregate structured non-ASCII beyond 32,768 chars across the whole structure (per expanded occurrence) fail closed before folding, free text exempt and uncounted):
+  excessive depth or expansion fails closed (ineligible /
+  RegistryError / resume refusal), never RecursionError,
+  exponential, or aliasing-amplified scan/storage. Stored registry
+  JSON reads are bounded at 64,000,000 bytes; deep/oversized legacy
+  rows surface RegistryError.
+  Suite: 2,756 passed, 2 skipped (local Python 3.11 and 3.12;
+  GitHub Actions pending). Independent adversarial review: ACCEPT
+  after 11 preserved REJECT cycles. Combined APEX-002+APEX-003
+  tree check (branches unmerged): 2,764 passed, 2 skipped
+  (local Python 3.12).
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 

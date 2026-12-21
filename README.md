@@ -145,7 +145,79 @@ promotion-eligible (VALIDATED-family) run must carry evidence-linked
 validation: a named validator, a timestamp, and an `evidence_ref` resolving to
 an existing COMPLETED run in the same experiment, plus a named recorder.
 Promotion re-verifies the evidence against current registry state and requires
-approver, recorder, and validator to be distinct. These identities are
+approver, recorder, and validator to be distinct. A tournament cycle never
+assigns `PAPER_TRADING` itself: it caps candidates at
+`APPROVED_FOR_REVIEW` (non-synthetic source plus named review approval) or
+`CONDITIONALLY_ACCEPTED`, and synthetic, conflicting, malformed,
+or unknown provenance is categorically ineligible for both paper trading
+and review approval — explicit synthetic markers in any form within
+the documented normalization contract fail closed at recording,
+evidence qualification, promotion, and best-run selection. Matching
+folds keys and values (Unicode NFKC, accents, zero-width characters,
+camelCase, case/separators, confusable homoglyphs) and scans every
+string value in the provenance structure under any key, except
+free-text `notes`/`description` strings; a synthetic-bearing key with
+any value that is not an explicit false form (empty containers
+included) also fails closed. Substring matching is deliberately
+fail-closed: a filename or unrelated word containing "synthetic"
+outside free text is treated as synthetic. One canonical provenance
+decision function in `registry.py`, under a documented normalization
+contract (Unicode NFKC/accent folding, zero-width removal, camelCase
+and separator/case folding, malformed/ambiguous declarations fail
+closed), governs recording, evidence qualification, promotion,
+best-run selection, tournament lifecycle capping, and resume-claim
+refusal; no path reinterprets provenance downstream. The free-text
+allowlist is narrow: only `notes`/`description` strings (or lists of
+strings) are exempt from the synthetic scan. Promotion-eligible
+provenance must additionally match a recognized schema: structured
+keys outside the documented allowlist, wrong value shapes, duplicate
+normalized keys with differing values, non-ASCII keys, and non-ASCII
+string values outside path-like fields (`path`/`store_path`/`source`)
+and free text are ineligible, as is any `mixed`/`unknown` token in a
+string value outside free text. Confusable folding covers a defined
+subset; the schema and non-ASCII rules — not the homoglyph list — are
+the boundary, so exotic lookalikes in structured (non-path-like)
+fields fail closed regardless of resemblance; path-like fields
+(`path`/`store_path`/`source`) may carry non-ASCII filenames and are
+exempt from that rule, though synthetic/mixed/unknown markers in them
+still fail closed. Provenance/dataset containers must be mappings or
+lists of mappings — bare scalar items are malformed, never unscanned;
+every declaration key's values must agree across nesting levels; and
+declaration fields are substring-scanned for synthetic synonyms
+(simulated, simulator, simulation, fake, artificial, mock,
+fabricated, dummy, generated, test-data/testnet, sandbox), concatenated forms included (fakedata,
+mockdata, sandboxed), so simulated origin declared in synonym
+form fails closed identically; unrelated words containing a synonym
+(mockingbird, regenerated) also fail closed in declaration fields.
+Identity-bearing fields (fingerprint, source_sha256, path,
+store_path, timeframe, symbol) must agree exactly across nesting
+levels — punctuation/case variants are distinct identities — while
+declaration-name fields keep normalized agreement. Cyclic
+provenance is malformed and ineligible; recording a cyclic
+config/dataset/metrics structure fails with RegistryError. All
+provenance/config/dataset/metrics/manifest walks are iterative or
+depth-bounded (nesting bound 100, expansion budget 100,000 nodes
+and 8,000,000 expanded UTF-8 string bytes counted per occurrence,
+so aliased/shared strings expand rather than hide) with DAG
+memoization and byte-bounded memoized string folding (only ASCII strings
+<=512 chars cached, 128 entries per cache, under ~2MB retained
+worst case; non-ASCII/larger strings folded uncached, declaration
+strings >4,096 chars, long non-ASCII structured manifest strings,
+and aggregate structured non-ASCII beyond 32,768 chars across the
+whole structure (per expanded occurrence) fail closed before
+folding, free text exempt and uncounted): excessive depth or
+expansion fails closed — ineligible decision, RegistryError on
+record, resume refusal — never a crash, exponential scan, or
+aliasing-amplified scan/storage. Stored registry JSON is read back
+under a 64,000,000-byte bound (canonical escaping overhead allowed);
+deep or oversized legacy rows surface RegistryError, never
+RecursionError. Free text and the path-like
+locations `path`/`store_path` are not declaration fields for the
+synonym scan; `source` is path-like only for the non-ASCII rule and
+remains a declaration field, so a synonym filename in `source`
+fails closed. Promotion thresholds have
+immutable policy floors — configuration may tighten them, never weaken them.
+These identities are
 attested strings, **not authenticated humans** — separation of duties is
 enforced over names, and attestation is not authentication. Direct database
 access is outside the registry boundary.
@@ -160,9 +232,13 @@ The suite covers regressions in multi-asset signals, benchmark construction,
 equity-curve indexing, rebalancing tolerance, validation math, risk calculations,
 portfolio accounting, paper fills/reconciliation, API responses, tournament
 statistics and completion integrity, and a synthetic end-to-end workflow.
-Current result at `fdf1819`: **273 passed, 2 skipped** (the skips are opt-in
-network integration tests). The full suite takes roughly 15 minutes because
-tournament cycle tests run real walk-forward cycles.
+Wave 0 result at `fdf1819`: **273 passed, 2 skipped** (the skips are opt-in
+network integration tests). Wave 1 combined-tree check (APEX-002 +
+APEX-003, branches not yet merged): **2,764 passed, 2 skipped** on local
+Python 3.12; GitHub Actions verification at any future merged head
+is pending, and neither Wave 1 branch is on origin yet. The Wave 0 suite took roughly 15 minutes because
+tournament cycle tests run real walk-forward cycles; Wave 1 suite
+runtime in CI is not yet measured.
 
 ## Statistical limitations
 
