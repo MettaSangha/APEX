@@ -328,3 +328,88 @@ def test_file_store_persists_bars_across_reopen(tmp_path) -> None:
     with LocalDataStore(path) as reopened:
         assert reopened.count("BTC/USD", "1h") == 2
         assert len(reopened.fetch("BTC/USD", "1h")) == 2
+
+
+def _full_rows(timestamps, timeframe: str = "1h") -> pd.DataFrame:
+    """Build full bar rows for the local store / completeness checks."""
+    return pd.DataFrame(
+        [
+            {
+                "timestamp": ts,
+                "symbol": "BTC/USD",
+                "timeframe": timeframe,
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.5,
+                "volume": 10.0,
+                "source": "binanceus.public",
+                "fetched_at": "2024-01-01T00:00:00+00:00",
+            }
+            for ts in timestamps
+        ]
+    )
+
+
+def test_ensure_complete_rejects_duplicate_interior_bar() -> None:
+    """A duplicated interior bar with a missing neighbour must not look complete."""
+    duplicated = _full_rows([START, START, START + 2 * HOUR])
+    assert ensure_complete(duplicated, "BTC/USD", "1h", START, START + 3 * HOUR) is False
+
+
+def test_ensure_complete_rejects_non_contiguous_weekly_grid() -> None:
+    duplicated_week = _full_rows(
+        [START, START, START + 2 * 7 * 24 * HOUR], "1w"
+    )
+    assert (
+        ensure_complete(
+            duplicated_week,
+            "BTC/USD",
+            "1w",
+            START,
+            START + 3 * 7 * 24 * HOUR,
+        )
+        is False
+    )
+
+
+def test_load_range_rejects_leading_gap() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        rows = _full_rows([START + HOUR + i * HOUR for i in range(9)])
+        assert store.upsert(rows, "BTC/USD", "1h") == 9
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1h", START, START + 10 * HOUR)
+    finally:
+        store.close()
+
+
+def test_load_range_rejects_trailing_gap() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        rows = _full_rows([START + i * HOUR for i in range(9)])
+        assert store.upsert(rows, "BTC/USD", "1h") == 9
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1h", START, START + 10 * HOUR)
+    finally:
+        store.close()
+
+
+def test_load_range_rejects_inverted_range() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1h", START, START)
+    finally:
+        store.close()
+
+
+def test_load_range_rejects_missing_week_1w() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        rows = _full_rows([START, START + 2 * 7 * 24 * HOUR], "1w")
+        assert store.upsert(rows, "BTC/USD", "1w") == 2
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1w", START, START + 3 * 7 * 24 * HOUR)
+    finally:
+        store.close()
