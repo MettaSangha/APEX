@@ -236,8 +236,9 @@ portfolio accounting, paper fills/reconciliation, API responses, tournament
 statistics and completion integrity, and a synthetic end-to-end workflow.
 Wave 0 result at `fdf1819`: **273 passed, 2 skipped** (the skips are opt-in
 network integration tests). Wave 1 combined-tree check (historical, pre-integration):
-**2,764 passed, 2 skipped** on local Python 3.12. Wave 2 branch:
-**511 passed, 2 skipped** on local Python 3.11 and 3.12. Wave 1 and
+**2,764 passed, 2 skipped** on local Python 3.12. Wave 2 branch at `ae6fd75`:
+**511 passed, 2 skipped** on local Python 3.12, and the same counts on
+local Python 3.11.18 in the Gate 1 full-suite run at that commit. Wave 1 and
 Wave 2 are now integrated locally (unpublished, not on origin);
 the combined-tree full suite and GitHub Actions verification are
 pending gates, and CI runtime is not yet measured.

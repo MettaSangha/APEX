@@ -74,7 +74,8 @@ with dated labels.
 ## Unreleased — Wave 2 API containment + accounting integrity (local, unpublished)
 
 APEX-007/008 developed on base `e1a6383` (branch HEAD `ae6fd75`, full suite
-511 passed/2 skipped on local Python 3.11 and 3.12), integrated locally with
+511 passed/2 skipped on local Python 3.12 and, in the Gate 1 run at that
+commit, Python 3.11.18), integrated locally with
 Wave 1 (APEX-002/003) on the integration branch. Unpublished; GitHub
 Actions has not run; combined-tree full suite is a pending gate.
 
