@@ -14,6 +14,7 @@ framework dependency.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import math
 import os
@@ -396,7 +397,33 @@ class APIServer:
         self.stop()
 
 
-def run_api(host: str = "127.0.0.1", port: int = 8000, registry_path: str = DEFAULT_REGISTRY) -> int:
+def _is_loopback(host: str) -> bool:
+    """Return whether *host* is a loopback bind address."""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def _ensure_allowed_bind(host: str, allow_non_loopback: bool) -> None:
+    """Refuse non-loopback binds unless explicitly opted into."""
+    if allow_non_loopback:
+        return
+    if not _is_loopback(host):
+        raise ValueError(
+            f"refusing to bind API to non-loopback host {host!r}; "
+            "pass --allow-non-loopback only if you understand the exposure"
+        )
+
+
+def run_api(
+    host: str = "127.0.0.1",
+    port: int = 8000,
+    registry_path: str = DEFAULT_REGISTRY,
+    *,
+    allow_non_loopback: bool = False,
+) -> int:
+    _ensure_allowed_bind(host, allow_non_loopback)
     server = APIServer(registry_path, host, port).start()
     print(json.dumps({
         "ok": True,
@@ -419,8 +446,18 @@ def _cli() -> int:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--db", default=DEFAULT_REGISTRY)
+    parser.add_argument(
+        "--allow-non-loopback",
+        action="store_true",
+        help="allow binding the API to a non-loopback address (not recommended)",
+    )
     args = parser.parse_args()
-    return run_api(args.host, args.port, args.db)
+    return run_api(
+        args.host,
+        args.port,
+        args.db,
+        allow_non_loopback=args.allow_non_loopback,
+    )
 
 
 if __name__ == "__main__":
