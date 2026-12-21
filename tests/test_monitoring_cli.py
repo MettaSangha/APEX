@@ -89,3 +89,48 @@ def test_module_entry_point(tmp_path):
     )
     assert result.returncode == 0
     assert "status: ok" in result.stdout
+
+
+def test_alert_log_written_on_degraded(tmp_path, capsys):
+    manifest, baseline_path = _write(
+        tmp_path, [_candidate(summary={"sharpe": 0.20, "max_drawdown": -0.15})], BASELINE
+    )
+    log = tmp_path / "alerts.jsonl"
+    code = main([str(manifest), str(baseline_path), "--alert-log", str(log)])
+    assert code == 1
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(records) == 1
+    assert records[0]["status"] == "degraded"
+    assert records[0]["manifest"] == str(manifest)
+    assert records[0]["baseline"] == str(baseline_path)
+    assert records[0]["ts"]
+
+
+def test_alert_log_not_written_on_ok(tmp_path, capsys):
+    manifest, baseline_path = _write(tmp_path, [_candidate()], BASELINE)
+    log = tmp_path / "alerts.jsonl"
+    code = main([str(manifest), str(baseline_path), "--alert-log", str(log)])
+    assert code == 0
+    assert not log.exists()
+
+
+def test_always_alert_writes_on_ok(tmp_path, capsys):
+    manifest, baseline_path = _write(tmp_path, [_candidate()], BASELINE)
+    log = tmp_path / "alerts.jsonl"
+    code = main(
+        [str(manifest), str(baseline_path), "--alert-log", str(log), "--always-alert"]
+    )
+    assert code == 0
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(records) == 1
+    assert records[0]["status"] == "ok"
+
+
+def test_alert_log_write_failure_returns_error(tmp_path, capsys):
+    manifest, baseline_path = _write(
+        tmp_path, [_candidate(summary={"sharpe": 0.20, "max_drawdown": -0.15})], BASELINE
+    )
+    bad_log = tmp_path / "no-such-dir" / "alerts.jsonl"
+    code = main([str(manifest), str(baseline_path), "--alert-log", str(bad_log)])
+    assert code == 2
+    assert "could not write alert log" in capsys.readouterr().err
