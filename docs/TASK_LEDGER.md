@@ -72,6 +72,7 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 | Monitoring CLI | `monitoring/cli.py` + `__main__.py` + 6 tests; exit-code contract covered |
 | CLI alert log | `cli.py --alert-log/--always-alert` + 4 tests; JSONL retention and write-failure path covered |
 | Alert-log rotation | `cli.py --max-log-bytes` + 3 tests; rotation, default-off, and negative-value paths covered |
+| Multi-generation backups | `cli.py --log-backups` + 2 tests; shift-out and invalid-count paths covered |
 | Cycle monitoring wiring | `pipeline.py` + `manifest.apply_monitoring` + 10 tests; e2e cycle status preserved |
 | Live data integration | `tests/integration/test_data_network.py` + 2 new ensure_bars tests; 4/4 live, skipped by default |
 | Known slow test | `test_run_cycle_retains_coverage_rejection_when_registry_db_fails` ~62s (passes; low CPU, I/O-bound) |
