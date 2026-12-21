@@ -90,3 +90,5 @@ in this environment; the segmented runs above are the verification record.
    or mark heavy tests `slow`) and update this file with final counts.
 
 - T7/T8 independent re-review (2026-12-21): `docs/T7_T8_REVIEW.md`; T8 15/15 re-verified on the current tree; T7/T9 14/14 green post-T9 with no tournament code changed since; no open defects found.
+
+- Verified baseline (2026-12-21): `docs/BASELINE_2026-12-21.md`; complete suite in three verified segments (T8 15/15, T7/T9 14/14, remaining 258 tests 100% exit 0), 272 collected, no F/E; single unbroken run still not captured due to the 600 s foreground cap.
