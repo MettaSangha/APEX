@@ -47,11 +47,14 @@ local result, not a CI result.
   verification by the final complete suites on both Pythons at the final
   HEAD. No post-remediation/final test count is claimed in this entry;
   counts will be recorded only once those final suites are verified.
+- **Gate 4 C-F1 blank-source laundering fixed** on the unpublished
+  `apex/cf1-blank-source` branch: a present source column with any
+  blank/missing/whitespace-only/malformed entry declares `mixed`
+  (promotion-ineligible) in `load_panel` and `build_panel`.
 - **Gate 4 Medium findings documented open, not fixed and not waived:**
-  interaction-seam test-coverage gaps, blank-source handling in
-  `load_panel`, and shape-only resume-bundle verification remain open at
-  Medium severity, pending a fix-or-waive decision before publication.
-  See `KNOWN_ISSUES.md`.
+  interaction-seam test-coverage gaps and shape-only resume-bundle
+  verification remain open at Medium severity, pending a fix-or-waive
+  decision before publication. See `KNOWN_ISSUES.md`.
 - **Documentation corrections:** stale post-Gate-3 statements (combined
   suite / CI runtime "pending", an outdated test count in
   `ARCHITECTURE.md`, and an `AUDIT_FINDINGS.md` note contradicting its own

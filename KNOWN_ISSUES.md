@@ -155,14 +155,12 @@ an item here is not a waiver.
   some of these seams, but those probes are not in the repository and do
   not run in CI, so a regression at a seam could pass the suite
   undetected. Pending Joe fix-or-waive before publication.
-- **Blank-source laundering in `load_panel` (Gate 4 C-F1; Medium; open,
-  not waived).** Research panel loading drops blank entries in the source
-  column, so a panel that is part declared-source (e.g. Binance.US) and
-  part blank-source can be treated as an eligible `local_file` panel. An
-  ambiguous/mixed source component should instead make the panel
-  ineligible under the provenance rules; as-is, blank provenance can be
-  laundered into an eligible declaration. Pending Joe fix-or-waive before
-  publication.
+- **Blank-source laundering in `load_panel` (Gate 4 C-F1; Medium;
+  fixed on `apex/cf1-blank-source`, unpublished).** A present source
+  column with any blank, missing, whitespace-only, or malformed entry
+  now declares `mixed` (promotion-ineligible) in both `load_panel` and
+  `build_panel`; blanks are never dropped to launder the remainder.
+  A wholly absent source column keeps the prior file-path default.
 - **Resume-bundle verification is shape-only (Gate 4 C-F3; Medium; open,
   not waived).** Tournament resume verification checks the shape of the
   evidence bundle rather than its substance: dummy evidence rows can

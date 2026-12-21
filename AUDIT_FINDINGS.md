@@ -179,8 +179,9 @@ origin; GitHub Actions has not run — all results below are local, not CI).
   `PaperEngine` safety flags silently ignored when a broker is supplied.
 - **Gate 4 Medium findings open, not fixed and not waived**, pending a
   fix-or-waive decision before publication (detail in `KNOWN_ISSUES.md`):
-  interaction-seam test-coverage gaps; blank-source handling in
-  `load_panel`; shape-only resume-bundle verification.
+  interaction-seam test-coverage gaps; shape-only resume-bundle
+  verification. (Blank-source handling in `load_panel`, C-F1, is fixed
+  on the unpublished `apex/cf1-blank-source` branch.)
 - Gate 3/Gate 4 results are research-integrity evidence only — not
   evidence of profitability or a tradable edge. APEX remains paper-only,
   not profitability-validated, and not live-trading-ready.

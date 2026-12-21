@@ -263,9 +263,11 @@ need fix-or-explicit-waive decisions. Two Medium code findings from Gate 4
 flags silently ignored when a broker is supplied) are fixed in the Gate-4
 remediation, pending verification by the final complete suites on both
 Pythons at the final HEAD — see `CHANGELOG.md`; no post-remediation/final
-test count is claimed here until those suites are verified. Three other Medium findings (interaction-seam
-test-coverage gaps, blank-source handling in `load_panel`, and shape-only
-resume-bundle verification) remain **open and not waived**, pending a
+test count is claimed here until those suites are verified.
+Blank-source handling in `load_panel` (C-F1) is fixed on the
+unpublished `apex/cf1-blank-source` branch. Two other Medium findings
+(interaction-seam test-coverage gaps and shape-only resume-bundle
+verification) remain **open and not waived**, pending a
 fix-or-waive decision before publication; see `KNOWN_ISSUES.md`.
 
 **CI timeout risk (measured, unresolved).** The GitHub Actions workflow
@@ -316,10 +318,10 @@ documented null models and should be read alongside the raw returns and fold
 diagnostics. A5/A7/A8/A9/A11 are closed locally in Wave 2 (unpublished,
 GitHub Actions pending, integrated locally with Wave 1) with residuals
 tracked in `KNOWN_ISSUES.md`, which also records the open Gate 4 Medium
-findings (interaction-seam coverage gaps, blank-source `load_panel`
-handling, shape-only resume-bundle verification) as not fixed and not
-waived pending a fix-or-waive decision before publication, and the
-measured 45-minute CI whole-job timeout risk described under Testing.
+findings (interaction-seam coverage gaps and shape-only resume-bundle
+verification) as not fixed and not waived; blank-source `load_panel`
+handling (C-F1) is fixed on the unpublished `apex/cf1-blank-source`
+branch, and the measured 45-minute CI whole-job timeout risk described under Testing.
 APEX is not profitability-validated and not live-trading-ready; nothing in
 the Gate 3/Gate 4 results is evidence of a tradable edge.
 

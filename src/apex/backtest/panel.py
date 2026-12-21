@@ -327,6 +327,35 @@ def _infer_step(timestamps: np.ndarray, timeframe: str | None) -> int | None:
     return int(np.median(diffs))
 
 
+_ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
+
+
+def declared_panel_source(normalized: pd.DataFrame) -> str | None:
+    """Declared bar source for provenance, fail-closed (Gate 4 C-F1).
+
+    Returns None when the frame has no ``source`` column (callers keep
+    their existing default). When a source column is present, every
+    row must declare the same non-blank string source: blank, missing,
+    whitespace/zero-width-only, or malformed (non-string) entries are
+    an ambiguous component and yield ``"mixed"`` — never silently
+    dropped so the remaining rows can launder the panel into an
+    eligible declaration. Multiple distinct sources also yield
+    ``"mixed"``, as before.
+    """
+    if "source" not in normalized:
+        return None
+    declared: set[str] = set()
+    for value in normalized["source"]:
+        if not isinstance(value, str):
+            return "mixed"
+        if not value.strip().strip(_ZERO_WIDTH_CHARS).strip():
+            return "mixed"
+        declared.add(value)
+    if len(declared) != 1:
+        return "mixed"
+    return next(iter(declared))
+
+
 def build_panel(
     bars: pd.DataFrame,
     symbols: Sequence[str] | None = None,
@@ -423,8 +452,8 @@ def build_panel(
         frame.columns = pd.Index(selected, name="symbol")
         frame.index = pd.Index(pd.Index(timestamps), name="timestamp")
 
-    sources = set(normalized["source"].dropna().astype(str)) if "source" in normalized else set()
-    source = sources.pop() if len(sources) == 1 else "mixed"
+    # C-F1: blank/malformed source entries are ambiguous, never dropped.
+    source = declared_panel_source(normalized) or "mixed"
     provenance = {
         "source": source,
         "symbols": list(selected),

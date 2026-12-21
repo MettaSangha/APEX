@@ -12,7 +12,13 @@ import numpy as np
 import pandas as pd
 
 from ..backtest.engine import BacktestError, run_backtest
-from ..backtest.panel import Panel, build_panel, fingerprint_bars, normalize_bars
+from ..backtest.panel import (
+    Panel,
+    build_panel,
+    declared_panel_source,
+    fingerprint_bars,
+    normalize_bars,
+)
 from ..backtest.signals import (
     BacktestStrategyError,
     make_strategy,
@@ -351,17 +357,12 @@ def load_panel(config: Mapping[str, Any]) -> Panel:
         # launder ambiguous/synthetic provenance into declared-real
         # local_file evidence. No source column: the file path is
         # the declared source, as before.
-        declared_sources = (
-            set(normalized["source"].dropna().astype(str))
-            if "source" in normalized
-            else set()
-        )
-        if len(declared_sources) > 1:
-            declared_source = "mixed"
-        elif declared_sources:
-            declared_source = next(iter(declared_sources))
-        else:
-            declared_source = path
+        # C-F1: a present source column with any blank/missing/
+        # malformed entry declares "mixed" (ineligible); blanks are
+        # never dropped to launder the remainder. Only a wholly
+        # absent source column keeps the file-path default.
+        declared = declared_panel_source(normalized)
+        declared_source = declared if declared is not None else path
         provenance = {
             "source_type": "local_file",
             "source": declared_source,
