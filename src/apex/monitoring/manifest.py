@@ -91,9 +91,47 @@ def check_manifest_files(
     return check_manifest(manifest, baseline, policy)
 
 
+def load_snapshot(path: str | Path) -> Snapshot:
+    """Load a baseline snapshot from JSON."""
+    return _snapshot_from_mapping(json.loads(Path(path).read_text()))
+
+
+def apply_monitoring(
+    manifest: dict[str, Any],
+    config: Mapping[str, Any] | None,
+    policy: DegradationPolicy | None = None,
+) -> None:
+    """Attach a read-only monitoring section when a baseline is configured.
+
+    Never changes manifest status, promotion, or candidate lifecycle. A
+    missing or unreadable baseline yields ``insufficient_data`` and leaves the
+    cycle itself COMPLETED.
+    """
+    baseline_path = (config or {}).get("degradation_baseline")
+    if not baseline_path:
+        return
+    try:
+        baseline = load_snapshot(baseline_path)
+        report = check_manifest(manifest, baseline, policy)
+    except (OSError, json.JSONDecodeError, TypeError, ValueError, KeyError, AttributeError) as exc:
+        manifest["monitoring"] = {
+            "status": "insufficient_data",
+            "reasons": [f"baseline load failed: {exc}"],
+            "evaluated": [],
+        }
+        return
+    manifest["monitoring"] = {
+        "status": report.status,
+        "reasons": list(report.reasons),
+        "evaluated": list(report.evaluated),
+    }
+
+
 __all__ = [
+    "apply_monitoring",
     "check_manifest",
     "check_manifest_files",
+    "load_snapshot",
     "select_candidate",
     "snapshot_from_candidate",
 ]
