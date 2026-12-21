@@ -173,6 +173,11 @@ def build_parser() -> argparse.ArgumentParser:
     api_parser.add_argument("--host", default="127.0.0.1")
     api_parser.add_argument("--port", type=int, default=8000)
     api_parser.add_argument("--db", default=None, help="Registry database path")
+    api_parser.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="allow binding a non-loopback host (no authentication; trusted networks only)",
+    )
 
     return parser
 
@@ -524,11 +529,21 @@ def cmd_agent_run(args: argparse.Namespace) -> int:
 
 
 def cmd_api(args: argparse.Namespace) -> int:
-    return run_api(
-        host=args.host,
-        port=args.port,
-        registry_path=args.db or DEFAULT_REGISTRY_PATH,
-    )
+    # allow_remote is only forwarded when explicitly opted in, keeping
+    # the default call shape (and its loopback-only refusal in run_api).
+    kwargs: dict[str, Any] = {}
+    if getattr(args, "allow_remote", False):
+        kwargs["allow_remote"] = True
+    try:
+        return run_api(
+            host=args.host,
+            port=args.port,
+            registry_path=args.db or DEFAULT_REGISTRY_PATH,
+            **kwargs,
+        )
+    except (ValueError, OSError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, sort_keys=True))
+        return 2
 
 
 def cmd_research(args: argparse.Namespace) -> int:

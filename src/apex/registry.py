@@ -270,8 +270,57 @@ def _validate_metrics(metrics: Mapping[str, Any]) -> dict[str, Any]:
 class ExperimentRegistry:
     """SQLite-backed experiment registry with append-only run records."""
 
-    def __init__(self, path: str | os.PathLike[str] = "data/apex_registry.sqlite3") -> None:
+    def __init__(
+        self,
+        path: str | os.PathLike[str] = "data/apex_registry.sqlite3",
+        *,
+        read_only: bool = False,
+        immutable: bool | None = None,
+    ) -> None:
+        """Open the registry.
+
+        With ``read_only=True`` the database is opened through a SQLite
+        ``mode=ro`` URI: no parent directory, database, schema, WAL, or
+        journal state is created, and a missing registry raises
+        :class:`RegistryError` instead of being created. This is the only
+        mode read paths (e.g. the local API) may use.
+
+        ``immutable`` only applies with ``read_only=True``. Plain
+        ``mode=ro`` on a WAL database still creates ``-shm``/``-wal``
+        sidecar files, while ``immutable=1`` creates nothing but ignores
+        any hot WAL/journal, so it is only safe when no sidecar holds
+        uncheckpointed data. The default (``None``) therefore selects
+        ``immutable=1`` exactly when no non-empty ``-wal``/``-journal``
+        sidecar exists, and falls back to WAL-aware ``mode=ro`` otherwise.
+        Pass ``immutable=False`` to force the WAL-aware open (used to
+        re-read consistently if a writer raced an immutable read).
+        """
         self.path = Path(path)
+        self.read_only = read_only
+        self.opened_immutable = False
+        if immutable is not None and not read_only:
+            raise RegistryError("immutable is only meaningful with read_only=True")
+        if read_only:
+            if str(self.path) == ":memory:":
+                raise RegistryError("read_only registry requires an existing file path")
+            if not self.path.is_file():
+                raise RegistryError(f"registry does not exist: {self.path}")
+            if immutable is None:
+                wal = Path(f"{self.path}-wal")
+                journal = Path(f"{self.path}-journal")
+                hot_sidecar = (wal.is_file() and wal.stat().st_size > 0) or journal.exists()
+                immutable = not hot_sidecar
+            self.opened_immutable = bool(immutable)
+            from urllib.parse import quote
+
+            uri = f"file:{quote(str(self.path.resolve()))}?mode=ro"
+            if self.opened_immutable:
+                uri += "&immutable=1"
+            self._conn = sqlite3.connect(uri, uri=True)
+            self._conn.row_factory = sqlite3.Row
+            self._conn.execute("PRAGMA foreign_keys = ON")
+            self._conn.execute("PRAGMA query_only = ON")
+            return
         if str(self.path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(self.path)
