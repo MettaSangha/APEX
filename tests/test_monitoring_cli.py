@@ -179,3 +179,49 @@ def test_negative_max_log_bytes_returns_error(tmp_path, capsys):
     )
     assert code == 2
     assert "must be >= 0" in capsys.readouterr().err
+
+
+def test_rotation_keeps_requested_backups(tmp_path, capsys):
+    manifest, baseline_path = _write(
+        tmp_path, [_candidate(summary={"sharpe": 0.20, "max_drawdown": -0.15})], BASELINE
+    )
+    log = tmp_path / "alerts.jsonl"
+    log.write_text("x" * 100)
+    (tmp_path / "alerts.jsonl.1").write_text("ONE")
+    (tmp_path / "alerts.jsonl.2").write_text("TWO")
+    code = main(
+        [
+            str(manifest),
+            str(baseline_path),
+            "--alert-log",
+            str(log),
+            "--max-log-bytes",
+            "50",
+            "--log-backups",
+            "2",
+        ]
+    )
+    assert code == 1
+    assert (tmp_path / "alerts.jsonl.2").read_text() == "ONE"
+    assert (tmp_path / "alerts.jsonl.1").read_text() == "x" * 100
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(records) == 1
+    assert records[0]["status"] == "degraded"
+
+
+def test_log_backups_must_be_positive(tmp_path, capsys):
+    manifest, baseline_path = _write(tmp_path, [_candidate()], BASELINE)
+    code = main(
+        [
+            str(manifest),
+            str(baseline_path),
+            "--alert-log",
+            str(tmp_path / "alerts.jsonl"),
+            "--max-log-bytes",
+            "10",
+            "--log-backups",
+            "0",
+        ]
+    )
+    assert code == 2
+    assert "log-backups must be >= 1" in capsys.readouterr().err
