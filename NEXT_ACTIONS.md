@@ -78,3 +78,4 @@ active.
 - Acceptance: flags known breaches, stays ok within tolerance, never promotes or orders.
 - Integrated: manifest-level checks (`check_manifest_files`) for any cycle output; the detector remains read-only and never changes status or promotion.
 - CLI integrated: `python -m apex.monitoring` for alerting/ops; exit codes 0 ok, 1 degraded, 3 insufficient, 2 error.
+- Integrated: optional `degradation_baseline` config surfaces monitoring in the manifest/result without changing status; missing baselines are insufficient_data, not cycle failures.
