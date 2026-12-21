@@ -11,8 +11,10 @@ from apex.monitoring.degradation import (
     check_degradation,
 )
 from apex.monitoring.manifest import (
+    apply_monitoring,
     check_manifest,
     check_manifest_files,
+    load_snapshot,
     select_candidate,
     snapshot_from_candidate,
 )
@@ -26,4 +28,6 @@ __all__ = [
     "check_manifest_files",
     "select_candidate",
     "snapshot_from_candidate",
+    "apply_monitoring",
+    "load_snapshot",
 ]

@@ -72,6 +72,7 @@ def _default_config(config: Mapping[str, Any] | None) -> dict[str, Any]:
         "approved_by": "",
         "approval_ref": "",
         "data_path": None,
+        "degradation_baseline": None,
     }
     merged = {**base, **dict(config or {})}
     merged["symbols"] = list(merged.get("symbols") or base["symbols"])
@@ -1805,6 +1806,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "next_objective": "The highest-leverage next step is a purged walk-forward study on a frozen, versioned public dataset with a pre-registered out-of-sample window and a second independent cost/liquidity model.",
             }
         )
+        from apex.monitoring.manifest import apply_monitoring
+
+        apply_monitoring(manifest, config)
         _atomic_write_json(
             output_root / "candidates.json",
             {
@@ -1891,6 +1895,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             "pbo_eligible": bool(pbo_status["eligible"]),
             "pbo_status": pbo_status,
             "validation": manifest["validation"],
+            "monitoring": manifest.get("monitoring"),
             "candidates": [
                 {
                     "candidate_id": candidate["candidate_id"],
