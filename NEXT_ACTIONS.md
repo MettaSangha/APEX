@@ -15,32 +15,15 @@ active.
   on the 90% prefix (no failures), the full tournament file (14/14), and
   focused 31/31. A `--timeout=180` run produced a false timeout on the 132s
   T6 6-fold test; it passes in 126s with `--timeout=300`. A final-code full
-  run with `--timeout=300` is in background for exact counts.
+  run with the six heaviest deselected exited 0 at 100% with no F/E; the
+  deselected tests are covered by the tournament file (14/14) and the T8
+  file (15/15). A7/A11 focused suite: 47/47.
 - Untracked `data/`, `.idea/`, `.mypy_cache/`, and the `.git.bak-...` directory
   were preserved and are not committed.
 
 ## Next work packages, in priority order
 
-1. **A7 — DB-level fill uniqueness (low).**
-   - Add a migration/guard in `src/apex/paper/ledger.py`: detect duplicate
-     `fills(order_id)` rows, fail closed with a clear error if present, then
-     create a unique index on `fills(order_id)`.
-   - Add a regression test that a second fill for one order is refused at the
-     database level, and that an existing duplicate is reported rather than
-     silently allowed.
-   - Acceptance: focused ledger/paper tests pass; duplicate pre-check behavior
-     covered; no change to the synchronous broker's atomic path.
-
-2. **A11 — API bind/origin controls (low).**
-   - Refuse non-loopback `--host` unless an explicit `--allow-non-loopback`
-     flag is supplied; document the risk.
-   - If `do_POST` mutates state, require an allowed `Origin`/`Host` and return
-     403 otherwise; if it is read-only, document that and add a test for the
-     bind guard only.
-   - Add an API test for the default loopback bind and the refusal path.
-   - Acceptance: `test_api.py` passes; no behavior change for local clients.
-
-3. **A6 — promotion identity (governance decision).**
+1. **A6 — promotion identity (governance decision).**
    - Current state: `promote` requires `approved_by`, `approval_ref`, and a
      passing validation metric. Residual: approver identity is self-asserted.
    - Options: (a) require `metrics["validation"]["validated_by"]` to differ
@@ -51,13 +34,13 @@ active.
    - Acceptance: existing promotion tests updated intentionally; unauthorized
      promotion (missing/mismatched validation or approver) refused.
 
-4. **Independent T7/T8 re-review (read-only).**
+2. **Independent T7/T8 re-review (read-only).**
    - Re-review the merged T7/T8 diffs against their contracts, especially
      atomic completion ordering, registry-warning statuses, and rejected-candidate
      reconciliation. Do not modify during review; file findings, then fix in a
      bounded package and re-run.
 
-5. **Data-window validation and integration coverage (medium).**
+3. **Data-window validation and integration coverage (medium).**
    - Strengthen `assess_quality`/`load_range` gap/partial-frame rejection tests
      with boundary cases: single missing bar, leading/trailing gaps, duplicate
      timestamps, weekly-grid Monday anchoring, embargo edges.
@@ -66,16 +49,14 @@ active.
    - Acceptance: new boundary tests pass; existing data tests unchanged in
      intent; no silent partial frames.
 
-6. **Full-suite runtime and a single 100% record (process).**
-   - Measure per-test durations; mark genuinely slow tests (`slow`) and consider
-     `pytest-xdist` (not installed) or reducing redundant 6-fold cycles in
-     tests. Use a per-test limit of 300s+ (or none): the heaviest test is a
-     132s T6 6-fold cycle, so a 180s global limit produces false timeouts.
-     Do not weaken assertions to gain speed.
+4. **Full-suite runtime and a single 100% record (process).**
+   - The heaviest tests are 132s (T6 6-fold), 106s, 96s (T8), 68s, 64s, 61s.
+     Mark them `slow` and/or parallelize (`pytest-xdist` not installed); use a
+     300s+ per-test limit or none. A 180s global limit produced false timeouts.
    - Produce one uninterrupted full-suite record with counts and wall time, and
      update `PROJECT_STATE.md`.
 
-7. **T9 monitoring (follow-up).**
+5. **T9 monitoring (follow-up).**
    - Log/observe `sr_variance_assumed` and realized estimator variance across
      research cycles; if the moment-based estimator is used persistently,
      evaluate a bootstrap variance and a threshold review (0.95) with the owner.

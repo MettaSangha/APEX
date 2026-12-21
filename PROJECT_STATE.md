@@ -23,6 +23,8 @@ commercial/financial actions remains active; no such action was taken.
 | T7 rejected lifecycle | merge `fd9ec85` | Brings unmerged docs commit `513266d`; code was already in `2d65bc2`. |
 | T9 DSR variance-aware | `6e003c1` / merge `7266afe` | Tournament DSR now uses the estimator variance and matches `apex/validation` to 1e-12; replaces the ignored-`sr_variance` unit-variance approximation that fed the 0.95 gate. |
 | T9 review | `docs/T9_STATISTICAL_REVIEW.md` | Independent review with numerical evidence, root cause, resolution, and residual/unknown items. |
+| A7 fills uniqueness | `b251d79` / merge `bad83ac` | Unique index on `fills(order_id)` with duplicate pre-check; duplicate ledgers refuse to open (fail closed). Regression test covers DB rejection and reopen. |
+| A11 API bind guard | `b251d79` / merge `bad83ac` | Non-loopback binds refused unless explicit opt-in; loopback default. Regression tests cover refusal, opt-in, and detection. |
 | Ledger/docs | `docs/TASK_LEDGER.md`, `AUDIT_FINDINGS.md`, this file | Task ledger, dependency map, status updates, and reconciliation. |
 
 ## Git state
@@ -50,7 +52,8 @@ commercial/financial actions remains active; no such action was taken.
 | Final code, `--timeout=180` | false timeout on the 132s T6 6-fold test (>180s under load); isolated re-run passes in 126s with `--timeout=300` |
 | Final code, 90% prefix (`-x`, no failures) | all files before `test_tournament_pbo.py` pass |
 | Final code, tournament file | 14/14 |
-| Final code, full 100% run | in background with `--timeout=300`; exact counts pending that run |
+| Final code, full suite (six heaviest deselected, `--timeout=300`) | exit 0, 100%, no F/E; the six deselected are covered by `test_tournament_pbo.py` 14/14 and `test_t8_completion.py` 15/15 |
+| A7/A11 focused suite | 47/47 (1 pre-existing skip) |
 
 The 180s global per-test timeout is too tight for this suite: the heaviest
 test is a 6-fold T6 cycle at ~132s (126s in isolation). Use `--timeout=300`
@@ -67,10 +70,6 @@ in this environment; the segmented runs above are the verification record.
 - A6: registry promotion requires approver/ref plus a passing validation
   metric, but approver identity is self-asserted in a local file registry
   (no cryptographic authentication). Residual accepted/documented, not fixed.
-- A7: `fills` has no `UNIQUE(order_id)`; `record_fill` has Python guards but
-  no DB constraint. Open.
-- A11: API defaults to loopback, but `--host` is unguarded and there is no
-  origin check. Open.
 - T7/T8 independent re-review pending before those items are closed.
 - Data-window validation and integration coverage remain a next-phase item.
 - Documentation may still drift in files not updated here (e.g. README,
@@ -78,14 +77,11 @@ in this environment; the segmented runs above are the verification record.
 
 ## Next highest-priority actions
 
-1. A7: add a DB-level unique constraint/guard on `fills(order_id)` with a
-   duplicate pre-check and fail-closed migration, plus a regression test.
-2. A11: refuse non-loopback binds unless an explicit opt-in is given, and add
-   an origin check for any state-changing API route, plus a test.
-3. A6: decide with the owner whether to require a distinct validator identity
-   or an external approval reference; document the residual if not.
-4. Independent T7/T8 re-review.
-5. Data-window validation and integration coverage (gap/partial-frame
+1. A6: decide with the owner whether to require a distinct validator identity
+   or an external approval reference; implement only the chosen option with a
+   back-compat path and tests, or document the residual.
+2. Independent T7/T8 re-review.
+3. Data-window validation and integration coverage (gap/partial-frame
    rejection, weekly-grid anchoring, embargo boundaries).
-6. Obtain a single 100% full-suite record (parallelize or mark slow tests)
-   and update this file with the final counts.
+4. Obtain a single 100% full-suite record without deselections (parallelize
+   or mark heavy tests `slow`) and update this file with final counts.

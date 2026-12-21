@@ -58,11 +58,11 @@ The broker exposes `persisted` on each `Rejection`: `True` when the rejection ha
 | T9 | DSR `sr_variance` ignored; unit-variance expected maximum without the Euler-Mascheroni correction, while `apex/validation.py` used the full Lo/Bailey-LdP formula; the value feeds the 0.95 promotion gate | Low methodological | Fixed (`6e003c1`, merged `7266afe`) | Tournament DSR now uses the estimator variance and matches `apex/validation` to 1e-12; T9 test asserts parity, variance/trial sensitivity, and fallback labeling; independent review in `docs/T9_STATISTICAL_REVIEW.md`; residual is monitoring `sr_variance_assumed`, not a known formula defect. |
 | A5 | `enforce_exposure_limits` renormalized past `max_weight` when the gross target exceeded cap capacity; short side could also exceed the cap | Low | Fixed (`7a51852`, merged `7aff832`) | Long-only water-fill leaves residual in cash when the cap cannot absorb the target; short side clipped both sides and trimmed. Three regression tests fail on the old implementation and pass on the new. |
 | A6 | Registry promotion accepts a self-declared `VALIDATED` status without validation evidence or approver authentication | Low | Open | Add validation evidence/approval gate |
-| A7 | Direct `ledger.record_fill` can double-count; fills table has no `UNIQUE(order_id)` | Low | Open | Add constraint/guard |
+| A7 | Direct `ledger.record_fill` can double-count; fills table had no `UNIQUE(order_id)` | Low | Fixed (`b251d79`, merged `bad83ac`) | Unique index on `fills(order_id)` with a duplicate pre-check; opening a ledger containing duplicates fails closed. Regression test covers DB-level rejection and fail-closed reopen; focused ledger/paper/API/registry suite 47/47. |
 | A8 | `order_from_any` has a dead `action` branch | Low | Open | Fix condition |
 | A9 | `GET /api/runs` creates schema/WAL state on a missing registry | Process | Open | Read-only API registry or document |
 | A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Open | Add type checks/`__post_init__` |
-| A11 | Local API has no auth/origin check; `--host` is unrestricted | Low/UNVERIFIED | Open | Bind loopback/auth docs |
+| A11 | Local API had no bind restriction; `--host` was unrestricted | Low | Fixed (`b251d79`, merged `bad83ac`) | Non-loopback binds refused unless `allow_non_loopback`/`--allow-non-loopback`; loopback (incl. localhost/::1) default. `/api/backtest` is compute-only (synthetic bars, no order placement), so no origin/order-path change was needed. Regression tests cover refusal, opt-in, and loopback detection. |
 
 ### T7 implementation/schema note (committed `b846c06`)
 

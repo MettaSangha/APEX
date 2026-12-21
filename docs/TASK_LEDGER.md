@@ -32,7 +32,8 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 | WP7 | Full test suite | Lead | Complete (segmented; final 300s run pending counts) | `baseline_full.log` |
 | WP8 | Documentation reconciliation (PROJECT_STATE/NEXT_ACTIONS/AUDIT_FINDINGS) | Lead | Complete (see commits) | Docs updated with commits, counts, statuses |
 | WP9 | Task ledger / dependency map | Lead | Complete | This file |
-| WP10 | A6/A7/A11 resolution | Lead | Not started | Next phase; see NEXT_ACTIONS |
+| WP10 | A7/A11 resolution | Lead | Complete (`b251d79`, merged `bad83ac`) | Unique fills index + fail-closed duplicate reopen; loopback bind guard with opt-in. Focused suite 47/47; full deselected run exit 0/100%; T8 file 15/15. |
+| WP10b | A6 resolution | Lead | Not started | Governance decision; see NEXT_ACTIONS |
 | WP11 | Data-window validation and integration coverage | Lead | Not started | Next phase; see NEXT_ACTIONS |
 | WP12 | Independent T8/T7 re-review | Lead | Not started | Next phase gate |
 
