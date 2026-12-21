@@ -12,7 +12,9 @@ Accounting invariants (APEX-008 / A7):
 * At most one fill per order, enforced by ``UNIQUE(order_id)`` in the
   schema (new databases) or a unique index added by migration (existing
   databases). A pre-existing duplicate makes opening the ledger fail
-  closed with an explicit error — duplicates are never silently deleted
+  closed with an explicit error naming the duplicated order ids, checked
+  before any schema/index migration writes — a refused open leaves the
+  file byte-for-byte unchanged. Duplicates are never silently deleted
   or double-counted. Duplicate ``record_fill``/``record_filled_order``
   calls raise :class:`PaperOrderError` (explicit error, not idempotent
   return; idempotency lives in the broker's ``submit_order`` contract).
@@ -20,7 +22,13 @@ Accounting invariants (APEX-008 / A7):
   position's quantity/average cost/realized P&L equals replaying its
   fills in order. :meth:`PaperLedger.reconcile` verifies this and reports
   any mismatch instead of trusting stored state.
-* Terminal orders (``filled``/``rejected``) cannot execute or resurrect.
+* Terminal orders (``filled``/``rejected``) cannot execute or resurrect,
+  and ``record_fill`` refuses unknown order statuses: only the
+  non-terminal ``accepted``/``pending`` states may execute.
+* A fill's notional/cash flow and the resulting cash, position quantity,
+  average cost, and realized P&L must all be finite; an overflowing
+  record is rejected before any state changes, and ``reconcile`` treats
+  non-finite stored or expected values as discrepancies, never as ok.
 * Partial fills are not implemented: a fill's quantity must equal its
   order's quantity and its status must be ``filled``; anything else is
   rejected before any state changes.
@@ -32,13 +40,16 @@ Accounting invariants (APEX-008 / A7):
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import threading
 from datetime import datetime, timezone
+from decimal import Decimal
+from numbers import Real
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .models import Fill, PaperOrderError, Position
+from .models import Fill, Order, PaperOrderError, Position
 
 
 _SCHEMA = """
@@ -84,6 +95,95 @@ CREATE TABLE IF NOT EXISTS positions (
 );
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
+
+# Order statuses that may still execute via record_fill. The broker only
+# ever persists terminal states plus legacy ``accepted`` rows; ``pending``
+# is accepted as the same non-terminal contract state. Anything else is
+# an unknown/foreign status and fails closed.
+_EXECUTABLE_ORDER_STATUSES = frozenset({"accepted", "pending"})
+_KNOWN_ORDER_STATUSES = _EXECUTABLE_ORDER_STATUSES | {"filled", "rejected"}
+
+
+def _cash_to_float(value: Any, name: str = "initial_cash") -> float:
+    """Convert cash under the APEX-008 numeric policy (see models)."""
+    if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+        raise PaperOrderError(f"{name} must be a real number")
+    try:
+        converted = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise PaperOrderError(f"{name} must be a finite real number") from exc
+    if not math.isfinite(converted):
+        raise PaperOrderError(f"{name} must be a finite real number")
+    return converted
+
+
+def _metadata_json(order: Any) -> str | None:
+    """Serialize order metadata before opening a write transaction."""
+    if not order.metadata:
+        return None
+    try:
+        return json.dumps(dict(order.metadata), default=str)
+    except (TypeError, ValueError) as exc:
+        raise PaperOrderError("metadata must be JSON-serializable") from exc
+
+
+def _validate_fill_for_record(fill: Fill) -> None:
+    """Re-check fill validity/finiteness at record time.
+
+    ``Fill`` construction already enforces this; re-checking guards
+    against a fill object mutated after construction (e.g. via
+    ``object.__setattr__``) reaching the ledger with an overflowing
+    notional or cash flow.
+    """
+    for name in ("quantity", "price", "fees", "slippage"):
+        value = getattr(fill, name)
+        if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+            raise PaperOrderError(f"fill {name} must be a finite real number")
+        try:
+            converted = float(value)
+        except (OverflowError, ValueError) as exc:
+            raise PaperOrderError(f"fill {name} must be a finite real number") from exc
+        if not math.isfinite(converted):
+            raise PaperOrderError(f"fill {name} must be a finite real number")
+    if not isinstance(fill.order_id, str) or not fill.order_id:
+        raise PaperOrderError("fill order_id must be a non-empty string")
+    if not isinstance(fill.symbol, str) or not fill.symbol.strip():
+        raise PaperOrderError("fill symbol must be a non-empty string")
+    if not isinstance(fill.side, str) or fill.side.lower() not in {"buy", "sell"}:
+        raise PaperOrderError(f"unsupported fill side {fill.side!r}; expected buy or sell")
+    if fill.status != "filled":
+        raise PaperOrderError(
+            f"unsupported fill status {fill.status!r}; partial fills are not implemented"
+        )
+    if float(fill.quantity) <= 0 or float(fill.price) <= 0:
+        raise PaperOrderError("fill quantity and price must be positive")
+    if float(fill.fees) < 0 or float(fill.slippage) < 0:
+        raise PaperOrderError("fees and slippage must be non-negative")
+    if not math.isfinite(fill.notional):
+        raise PaperOrderError("fill notional (quantity * price) must be finite")
+    if not math.isfinite(fill.cash_flow):
+        raise PaperOrderError("fill cash flow must be finite")
+
+
+def _validate_order_for_record(order: Order) -> None:
+    """Re-validate an order at record time (mutated-object guard).
+
+    Construction enforces the field contract; re-running it here keeps a
+    frozen order mutated via ``object.__setattr__`` (e.g. ``order_id``
+    set to ``None`` or ``reduce_only`` to ``"false"``) from reaching SQL.
+    """
+    Order(
+        symbol=order.symbol,
+        side=order.side,
+        quantity=order.quantity,
+        order_type=order.order_type,
+        limit_price=order.limit_price,
+        reduce_only=order.reduce_only,
+        timestamp=order.timestamp,
+        order_id=order.order_id,
+        strategy=order.strategy,
+        metadata=order.metadata,
+    )
 
 
 def _order_matches_fill(order: Any, fill: Fill) -> bool:
@@ -141,30 +241,64 @@ class PaperLedger:
 
     def __init__(self, path: str | Path | None = None, *, initial_cash: float = 0.0) -> None:
         self.path = ":memory:" if path is None else str(path)
+        # Validate before touching disk so a bad cash value cannot create
+        # or migrate a file.
+        opening_cash = _cash_to_float(initial_cash)
         self._lock = threading.RLock()
+        # M2: a pre-existing duplicate fill must be diagnosed before any
+        # schema/index migration writes, leaving the file unchanged.
+        self._precheck_no_duplicate_fills()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         try:
-            self._conn.executescript(_SCHEMA)
-            self._conn.commit()
-            self._check_no_duplicate_fills()
+            # One write transaction for schema + migration + index + cash
+            # seeding. BEGIN IMMEDIATE first also closes the race between
+            # the read-only pre-check and migration: duplicates are
+            # re-checked under the write lock before any DDL runs.
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._check_no_duplicate_fills(self._conn)
+            for statement in _SCHEMA.split(";"):
+                if statement.strip():
+                    self._conn.execute(statement)
             self._migrate_orders()
             self._ensure_fill_unique_index()
+            row = self._conn.execute("SELECT amount FROM cash WHERE id = 1").fetchone()
+            if row is None:
+                self._conn.execute(
+                    "INSERT INTO cash (id, amount) VALUES (1, ?)", (opening_cash,)
+                )
+                self._conn.execute(
+                    "INSERT INTO meta (key, value) VALUES ('initial_cash', ?)",
+                    (str(opening_cash),),
+                )
+            self._conn.commit()
         except Exception:
             self._conn.rollback()
             self._conn.close()
             raise
-        with self._lock:
-            row = self._conn.execute("SELECT amount FROM cash WHERE id = 1").fetchone()
-            if row is None:
-                self._conn.execute(
-                    "INSERT INTO cash (id, amount) VALUES (1, ?)", (float(initial_cash),)
-                )
-                self._conn.execute(
-                    "INSERT INTO meta (key, value) VALUES ('initial_cash', ?)", (str(float(initial_cash)),)
-                )
-                self._conn.commit()
+
+    def _precheck_no_duplicate_fills(self) -> None:
+        """Read-only duplicate check on an existing file, before migration.
+
+        Opens the file with SQLite ``mode=ro`` so a refused open performs
+        zero writes (no schema tables, no index, no journal) and the
+        operator gets the duplicate diagnosis even on a read-only file.
+        A missing file, a missing ``fills`` table, or an empty file has
+        no duplicates to refuse; schema creation handles those after.
+        """
+        if self.path == ":memory:":
+            return
+        existing = Path(self.path)
+        if not existing.is_file():
+            return
+        uri = existing.absolute().as_uri() + "?mode=ro"
+        conn = sqlite3.connect(uri, uri=True)
+        try:
+            conn.row_factory = sqlite3.Row
+            self._check_no_duplicate_fills(conn)
+        finally:
+            conn.close()
 
     def _migrate_orders(self) -> None:
         """Add order lifecycle columns and backfill legacy statusless orders.
@@ -180,81 +314,85 @@ class PaperLedger:
         inserted after the migration (including terminal-accepted rows) must
         not be re-classified on every open.
         """
-        with self._lock:
-            try:
-                columns = {
-                    str(row["name"])
-                    for row in self._conn.execute("PRAGMA table_info(orders)")
-                }
-                status_existed = "status" in columns
-                additions = {
-                    "status": "TEXT NOT NULL DEFAULT 'accepted'",
-                    "rejection_reason": "TEXT",
-                    "rejection_timestamp": "TEXT",
-                    "updated_at": "TEXT",
-                }
-                for name, ddl in additions.items():
-                    if name not in columns:
-                        self._conn.execute(f"ALTER TABLE orders ADD COLUMN {name} {ddl}")
-                if not status_existed:
-                    self._conn.execute(
-                        """
-                        UPDATE orders
-                           SET status = CASE
-                                 WHEN EXISTS (
-                                     SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
-                                 ) THEN 'filled' ELSE 'rejected' END,
-                               rejection_reason = CASE
-                                 WHEN EXISTS (
-                                     SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
-                                 ) THEN NULL
-                                 ELSE COALESCE(
-                                     rejection_reason,
-                                     'legacy statusless order; no fill recorded'
-                                 )
-                               END,
-                               rejection_timestamp = CASE
-                                 WHEN EXISTS (
-                                     SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
-                                 ) THEN NULL
-                                 ELSE COALESCE(rejection_timestamp, datetime('now'))
-                               END,
-                               updated_at = COALESCE(updated_at, datetime('now'))
-                         WHERE status = 'accepted'
-                           AND (
-                               rejection_reason IS NULL
-                               OR rejection_timestamp IS NULL
-                               OR updated_at IS NULL
-                           )
-                        """
-                    )
-                self._conn.execute(
-                    "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '2')"
-                )
-                self._conn.commit()
-            except Exception:
-                self._conn.rollback()
-                raise
+        # Caller (__init__) owns the write transaction; no commit here.
+        columns = {
+            str(row["name"])
+            for row in self._conn.execute("PRAGMA table_info(orders)")
+        }
+        status_existed = "status" in columns
+        additions = {
+            "status": "TEXT NOT NULL DEFAULT 'accepted'",
+            "rejection_reason": "TEXT",
+            "rejection_timestamp": "TEXT",
+            "updated_at": "TEXT",
+        }
+        for name, ddl in additions.items():
+            if name not in columns:
+                self._conn.execute(f"ALTER TABLE orders ADD COLUMN {name} {ddl}")
+        if not status_existed:
+            self._conn.execute(
+                """
+                UPDATE orders
+                   SET status = CASE
+                         WHEN EXISTS (
+                             SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
+                         ) THEN 'filled' ELSE 'rejected' END,
+                       rejection_reason = CASE
+                         WHEN EXISTS (
+                             SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
+                         ) THEN NULL
+                         ELSE COALESCE(
+                             rejection_reason,
+                             'legacy statusless order; no fill recorded'
+                         )
+                       END,
+                       rejection_timestamp = CASE
+                         WHEN EXISTS (
+                             SELECT 1 FROM fills WHERE fills.order_id = orders.order_id
+                         ) THEN NULL
+                         ELSE COALESCE(rejection_timestamp, datetime('now'))
+                       END,
+                       updated_at = COALESCE(updated_at, datetime('now'))
+                 WHERE status = 'accepted'
+                   AND (
+                       rejection_reason IS NULL
+                       OR rejection_timestamp IS NULL
+                       OR updated_at IS NULL
+                   )
+                """
+            )
+        self._conn.execute(
+            "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '2')"
+        )
 
-    def _check_no_duplicate_fills(self) -> None:
+    @staticmethod
+    def _check_no_duplicate_fills(conn: sqlite3.Connection) -> None:
         """Fail closed if a pre-existing database already double-counts.
 
-        Runs before any migration writes. Duplicates are reported, never
-        silently deleted: which fill is real is an operator decision, and
-        cash/positions may already reflect either or both.
+        Runs before any migration writes (read-only pre-check, then again
+        under the init write lock). A database without a ``fills`` table
+        yet has no duplicates; schema creation adds the table after.
+        Duplicates are reported, never silently deleted: which fill is
+        real is an operator decision, and cash/positions may already
+        reflect either or both.
         """
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT order_id, COUNT(*) AS n FROM fills "
-                "GROUP BY order_id HAVING n > 1 ORDER BY order_id"
-            ).fetchall()
-            if rows:
-                detail = ", ".join(f"{row['order_id']} x{row['n']}" for row in rows)
-                raise PaperOrderError(
-                    "ledger has duplicate fills for order_id(s): "
-                    f"{detail}; refusing to open rather than silently "
-                    "delete or double-count them (APEX-008/A7)"
-                )
+        has_fills = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') "
+            "AND name = 'fills'"
+        ).fetchone()
+        if has_fills is None:
+            return
+        rows = conn.execute(
+            "SELECT order_id, COUNT(*) AS n FROM fills "
+            "GROUP BY order_id HAVING n > 1 ORDER BY order_id"
+        ).fetchall()
+        if rows:
+            detail = ", ".join(f"{row['order_id']} x{row['n']}" for row in rows)
+            raise PaperOrderError(
+                "ledger has duplicate fills for order_id(s): "
+                f"{detail}; refusing to open rather than silently "
+                "delete or double-count them (APEX-008/A7)"
+            )
 
     def _ensure_fill_unique_index(self) -> None:
         """Add the unique index to databases created before APEX-008.
@@ -262,18 +400,12 @@ class PaperLedger:
         New databases already carry ``UNIQUE(order_id)`` in the table
         definition; the named index is then redundant but harmless. The
         duplicate check above guarantees index creation cannot fail on
-        pre-existing duplicates.
+        pre-existing duplicates. Caller (__init__) owns the transaction.
         """
-        with self._lock:
-            try:
-                self._conn.execute(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS "
-                    "idx_fills_order_id_unique ON fills (order_id)"
-                )
-                self._conn.commit()
-            except Exception:
-                self._conn.rollback()
-                raise
+        self._conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS "
+            "idx_fills_order_id_unique ON fills (order_id)"
+        )
 
     def close(self) -> None:
         with self._lock:
@@ -301,26 +433,26 @@ class PaperLedger:
 
         if not isinstance(order, Order):
             raise PaperOrderError("record_order expects an Order")
+        _validate_order_for_record(order)
+        metadata_json = _metadata_json(order)
         with self._lock:
-            # BEGIN IMMEDIATE takes the write lock up front so the
-            # check-then-insert cannot race a second ledger instance.
-            self._conn.execute("BEGIN IMMEDIATE")
             try:
+                # BEGIN IMMEDIATE takes the write lock up front so the
+                # check-then-insert cannot race a second ledger instance.
+                # It is inside the try so a locked database surfaces as
+                # PaperOrderError, exactly like record_fill.
+                self._conn.execute("BEGIN IMMEDIATE")
                 existing = self._conn.execute(
                     "SELECT * FROM orders WHERE order_id = ?", (order.order_id,)
                 ).fetchone()
-            except Exception:
-                self._conn.rollback()
-                raise
-            if existing is not None:
-                self._conn.rollback()
-                if not _order_payload_matches(dict(existing), order):
-                    raise PaperOrderError(
-                        f"order_id reused with different payload: {order.order_id}"
-                    )
-                return
-            now = datetime.now(timezone.utc).isoformat()
-            try:
+                if existing is not None:
+                    self._conn.rollback()
+                    if not _order_payload_matches(dict(existing), order):
+                        raise PaperOrderError(
+                            f"order_id reused with different payload: {order.order_id}"
+                        )
+                    return
+                now = datetime.now(timezone.utc).isoformat()
                 self._conn.execute(
                     """INSERT INTO orders
                        (order_id, symbol, side, quantity, order_type, limit_price,
@@ -337,7 +469,7 @@ class PaperLedger:
                         int(bool(order.reduce_only)),
                         None if order.timestamp is None else str(order.timestamp),
                         order.strategy,
-                        json.dumps(dict(order.metadata), default=str) if order.metadata else None,
+                        metadata_json,
                         now,
                         now,
                     ),
@@ -350,24 +482,16 @@ class PaperLedger:
                 raise
 
     def _apply_fill(self, fill: Fill) -> None:
-        """Apply a fill to fills/positions/cash. Caller owns the transaction."""
-        self._conn.execute(
-            """INSERT INTO fills
-               (order_id, symbol, side, quantity, price, fees, slippage,
-                timestamp, status)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                fill.order_id,
-                fill.symbol,
-                fill.side,
-                float(fill.quantity),
-                float(fill.price),
-                float(fill.fees),
-                float(fill.slippage),
-                None if fill.timestamp is None else str(fill.timestamp),
-                fill.status,
-            ),
-        )
+        """Apply a fill to fills/positions/cash. Caller owns the transaction.
+
+        The resulting cash/position values are computed and checked
+        finite before any row is written: a fill whose notional/cash
+        flow is finite can still overflow the stored cash balance,
+        position quantity, average cost, or realized P&L, and recording
+        it would corrupt the ledger (M3). Rejection here rolls back the
+        caller's whole transaction, leaving no partial state.
+        """
+        _validate_fill_for_record(fill)
         signed = float(fill.quantity) if fill.side.lower() == "buy" else -float(fill.quantity)
         row = self._conn.execute(
             "SELECT quantity, average_cost, realized_pnl FROM positions WHERE symbol = ?",
@@ -376,19 +500,30 @@ class PaperLedger:
         quantity = float(row["quantity"]) if row else 0.0
         average = float(row["average_cost"]) if row else 0.0
         realized = float(row["realized_pnl"]) if row else 0.0
+        cash_row = self._conn.execute(
+            "SELECT amount FROM cash WHERE id = 1"
+        ).fetchone()
+        if cash_row is None:
+            raise PaperOrderError("ledger cash row is missing; refusing to record fill")
+        stored_cash = float(cash_row["amount"])
+        cash_delta = float(fill.cash_flow)
+        new_cash = stored_cash + cash_delta
         new_quantity = quantity + signed
         realized_pnl = realized
         same_direction = (quantity == 0.0) or ((quantity > 0.0) == (signed > 0.0))
         if same_direction:
-            # Same-direction or opening fill: weighted average cost.
+            # Same-direction or opening fill: weighted average cost. The
+            # incremental form avoids overflow in average * quantity when
+            # both are huge but the resulting average is representable.
             if abs(new_quantity) < 1e-15:
                 new_quantity = 0.0
                 new_average = 0.0
+            elif quantity == 0.0:
+                new_average = float(fill.price)
             else:
-                if quantity == 0.0:
-                    new_average = float(fill.price)
-                else:
-                    new_average = (average * quantity + float(fill.price) * signed) / new_quantity
+                new_average = average + (float(fill.price) - average) * (
+                    signed / new_quantity
+                )
         else:
             # Reducing/flip: realize the closed portion.  A remaining
             # position keeps its original average cost; only a flip
@@ -409,6 +544,38 @@ class PaperLedger:
                 # Flip to the opposite side: the new position opens at the
                 # execution price.
                 new_average = float(fill.price)
+        for name, value in (
+            ("stored cash", stored_cash),
+            ("resulting cash", new_cash),
+            ("stored position quantity", quantity),
+            ("stored average cost", average),
+            ("stored realized P&L", realized),
+            ("resulting position quantity", new_quantity),
+            ("resulting average cost", new_average),
+            ("resulting realized P&L", realized_pnl),
+        ):
+            if not math.isfinite(value):
+                raise PaperOrderError(
+                    f"{name} is or would become non-finite ({value!r}); "
+                    "refusing to record fill"
+                )
+        self._conn.execute(
+            """INSERT INTO fills
+               (order_id, symbol, side, quantity, price, fees, slippage,
+                timestamp, status)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                fill.order_id,
+                fill.symbol,
+                fill.side,
+                float(fill.quantity),
+                float(fill.price),
+                float(fill.fees),
+                float(fill.slippage),
+                None if fill.timestamp is None else str(fill.timestamp),
+                fill.status,
+            ),
+        )
         self._conn.execute(
             """INSERT INTO positions (symbol, quantity, average_cost, realized_pnl)
                VALUES (?, ?, ?, ?)
@@ -418,9 +585,8 @@ class PaperLedger:
                  realized_pnl = excluded.realized_pnl""",
             (fill.symbol, new_quantity, new_average, realized_pnl),
         )
-        cash_delta = float(fill.cash_flow)
         self._conn.execute(
-            "UPDATE cash SET amount = amount + ? WHERE id = 1", (cash_delta,)
+            "UPDATE cash SET amount = ? WHERE id = 1", (new_cash,)
         )
 
     def record_fill(self, fill: Fill) -> None:
@@ -441,6 +607,7 @@ class PaperLedger:
         """
         if not isinstance(fill, Fill):
             raise PaperOrderError("record_fill expects a Fill")
+        _validate_fill_for_record(fill)
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
@@ -456,6 +623,12 @@ class PaperLedger:
                     raise PaperOrderError(f"cannot fill rejected order {fill.order_id!r}")
                 if status == "filled":
                     raise PaperOrderError(f"order {fill.order_id!r} is already filled")
+                if status not in _EXECUTABLE_ORDER_STATUSES:
+                    raise PaperOrderError(
+                        f"cannot fill order {fill.order_id!r} with unknown "
+                        f"status {status!r}; only accepted/pending orders "
+                        "may execute"
+                    )
                 existing_fill = self._conn.execute(
                     "SELECT 1 FROM fills WHERE order_id = ? LIMIT 1", (fill.order_id,)
                 ).fetchone()
@@ -488,10 +661,13 @@ class PaperLedger:
             raise PaperOrderError("record_filled_order expects an Order")
         if not isinstance(fill, Fill):
             raise PaperOrderError("record_filled_order expects a Fill")
+        _validate_order_for_record(order)
+        _validate_fill_for_record(fill)
         if fill.order_id != order.order_id:
             raise PaperOrderError("fill order_id does not match order")
         if not _order_matches_fill(order, fill):
             raise PaperOrderError(f"fill does not match order {order.order_id!r}")
+        metadata_json = _metadata_json(order)
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
@@ -517,7 +693,7 @@ class PaperLedger:
                         int(bool(order.reduce_only)),
                         None if order.timestamp is None else str(order.timestamp),
                         order.strategy,
-                        json.dumps(dict(order.metadata), default=str) if order.metadata else None,
+                        metadata_json,
                         now,
                         now,
                     ),
@@ -536,7 +712,9 @@ class PaperLedger:
 
         if not isinstance(order, Order):
             raise PaperOrderError("record_rejected_order expects an Order")
+        _validate_order_for_record(order)
         reason_text = str(reason).strip() or "rejected"
+        metadata_json = _metadata_json(order)
         with self._lock:
             try:
                 self._conn.execute("BEGIN IMMEDIATE")
@@ -562,7 +740,7 @@ class PaperLedger:
                         int(bool(order.reduce_only)),
                         None if order.timestamp is None else str(order.timestamp),
                         order.strategy,
-                        json.dumps(dict(order.metadata), default=str) if order.metadata else None,
+                        metadata_json,
                         now,
                         reason_text,
                         now,
@@ -688,8 +866,14 @@ class PaperLedger:
         with ``ok`` and a ``discrepancies`` tuple — it detects tampered
         or corrupted state, it never repairs it. An unknown
         ``initial_cash`` (missing meta row) is itself a discrepancy,
-        because cash then cannot be verified.
+        because cash then cannot be verified. Non-finite stored or
+        expected cash/position values are always discrepancies: NaN
+        comparisons are false, so a tolerance check alone would certify
+        ``-inf == -inf`` corrupted state as ok (M3).
         """
+        tolerance = _cash_to_float(tolerance, "tolerance")
+        if tolerance < 0:
+            raise PaperOrderError("tolerance must be non-negative")
         discrepancies: list[str] = []
         with self._lock:
             meta = self._conn.execute(
@@ -704,7 +888,22 @@ class PaperLedger:
             position_rows = self._conn.execute(
                 "SELECT symbol, quantity, average_cost, realized_pnl FROM positions"
             ).fetchall()
-            stored_cash = self.get_cash()
+            cash_row = self._conn.execute(
+                "SELECT amount FROM cash WHERE id = 1"
+            ).fetchone()
+        if cash_row is None:
+            discrepancies.append("cash row missing; cash cannot be verified")
+            stored_cash = float("nan")
+        else:
+            try:
+                stored_cash = float(cash_row["amount"])
+            except (TypeError, ValueError, OverflowError):
+                discrepancies.append(
+                    f"stored cash is not numeric: {cash_row['amount']!r}"
+                )
+                stored_cash = float("nan")
+        if not math.isfinite(stored_cash):
+            discrepancies.append(f"stored cash is non-finite: {stored_cash!r}")
         fills: list[Fill] = []
         for row in fill_rows:
             try:
@@ -721,7 +920,7 @@ class PaperLedger:
                         status=str(row["status"]),
                     )
                 )
-            except PaperOrderError as exc:
+            except (PaperOrderError, TypeError, ValueError, OverflowError) as exc:
                 discrepancies.append(f"invalid fill row for {row['order_id']!r}: {exc}")
         by_order: dict[str, int] = {}
         for fill in fills:
@@ -730,8 +929,16 @@ class PaperLedger:
             if count > 1:
                 discrepancies.append(f"order {order_id!r} has {count} fills")
         known = {str(row["order_id"]): str(row["status"]) for row in orders}
+        if len(known) != len(orders) or any(
+            row["order_id"] is None for row in orders
+        ):
+            discrepancies.append("orders contain duplicate or NULL order_id rows")
         for order_id, status in sorted(known.items()):
             count = by_order.get(order_id, 0)
+            if status not in _KNOWN_ORDER_STATUSES:
+                discrepancies.append(
+                    f"order {order_id!r} has unknown status {status!r}"
+                )
             if status == "filled" and count != 1:
                 discrepancies.append(
                     f"filled order {order_id!r} has {count} fill(s), expected 1"
@@ -746,13 +953,26 @@ class PaperLedger:
         if meta is None:
             discrepancies.append("initial_cash meta row missing; cash cannot be verified")
         else:
-            expected_cash = float(meta["value"]) + sum(fill.cash_flow for fill in fills)
-            cash_tolerance = max(tolerance, 1e-9 * max(1.0, abs(expected_cash)))
-            if abs(expected_cash - stored_cash) > cash_tolerance:
+            try:
+                initial_cash = float(meta["value"])
+            except (TypeError, ValueError, OverflowError):
                 discrepancies.append(
-                    f"cash mismatch: stored {stored_cash!r}, "
-                    f"initial_cash + fills = {expected_cash!r}"
+                    f"initial_cash meta value is not numeric: {meta['value']!r}"
                 )
+                initial_cash = float("nan")
+            expected_cash = initial_cash + sum(fill.cash_flow for fill in fills)
+            if not math.isfinite(expected_cash):
+                discrepancies.append(
+                    f"expected cash (initial_cash + fills) is non-finite: "
+                    f"{expected_cash!r}"
+                )
+            elif math.isfinite(stored_cash):
+                cash_tolerance = max(tolerance, 1e-9 * max(1.0, abs(expected_cash)))
+                if abs(expected_cash - stored_cash) > cash_tolerance:
+                    discrepancies.append(
+                        f"cash mismatch: stored {stored_cash!r}, "
+                        f"initial_cash + fills = {expected_cash!r}"
+                    )
         # Replay positions exactly as _apply_fill maintains them.
         replay: dict[str, list[float]] = {}
         for fill in fills:
@@ -765,7 +985,10 @@ class PaperLedger:
                 elif quantity == 0.0:
                     new_average = float(fill.price)
                 else:
-                    new_average = (average * quantity + float(fill.price) * signed) / new_quantity
+                    # Same incremental form as _apply_fill (overflow-safe).
+                    new_average = average + (float(fill.price) - average) * (
+                        signed / new_quantity
+                    )
             else:
                 closed = min(abs(quantity), abs(signed))
                 if quantity > 0:
@@ -779,18 +1002,23 @@ class PaperLedger:
                 else:
                     new_average = float(fill.price)
             replay[fill.symbol] = [new_quantity, new_average, realized]
-        stored = {
-            str(row["symbol"]): (
-                float(row["quantity"]),
-                float(row["average_cost"]),
-                float(row["realized_pnl"]),
-            )
-            for row in position_rows
-        }
+        stored: dict[str, tuple[float, float, float]] = {}
+        for row in position_rows:
+            try:
+                stored[str(row["symbol"])] = (
+                    float(row["quantity"]),
+                    float(row["average_cost"]),
+                    float(row["realized_pnl"]),
+                )
+            except (TypeError, ValueError, OverflowError):
+                discrepancies.append(
+                    f"position {row['symbol']!r} has non-numeric stored values"
+                )
+                stored[str(row["symbol"])] = (float("nan"),) * 3
         for symbol in sorted(set(replay) | set(stored)):
             expected = replay.get(symbol, [0.0, 0.0, 0.0])
             actual = stored.get(symbol, (0.0, 0.0, 0.0))
-            if any(
+            if not all(math.isfinite(value) for value in (*expected, *actual)) or any(
                 abs(e - a) > max(tolerance, 1e-9 * max(1.0, abs(e)))
                 for e, a in zip(expected, actual)
             ):

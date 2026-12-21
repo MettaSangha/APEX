@@ -110,7 +110,12 @@ class PaperBroker:
     # ---- pricing ------------------------------------------------------
     def _reference_price(self, symbol: str, price: float | None = None) -> float:
         if price is not None:
-            value = float(price)
+            if isinstance(price, bool):
+                raise PaperOrderError(f"invalid reference price for {symbol}")
+            try:
+                value = float(price)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise PaperOrderError(f"invalid reference price for {symbol}") from exc
             if not math.isfinite(value) or value <= 0:
                 raise PaperOrderError(f"invalid reference price for {symbol}")
             return value
@@ -200,7 +205,11 @@ class PaperBroker:
 
         existing = self.ledger.get_order(parsed.order_id)
         if existing is not None:
-            if not _same_paper_order(parsed, existing):
+            try:
+                same_payload = _same_paper_order(parsed, existing)
+            except (TypeError, ValueError, OverflowError):
+                same_payload = False
+            if not same_payload:
                 return Rejection(
                     parsed.order_id,
                     parsed.symbol,
@@ -208,7 +217,16 @@ class PaperBroker:
                     "order_id reused with different payload",
                     persisted=False,
                 )
-            fills = self.ledger.get_fills(parsed.order_id)
+            try:
+                fills = self.ledger.get_fills(parsed.order_id)
+            except PaperOrderError as exc:
+                return Rejection(
+                    parsed.order_id,
+                    parsed.symbol,
+                    parsed.side,
+                    f"stored fill is invalid; ledger inconsistency: {exc}",
+                    persisted=False,
+                )
             if fills:
                 if str(existing.get("status")) != "filled":
                     return Rejection(
@@ -271,21 +289,32 @@ class PaperBroker:
         new_quantity = position.quantity + signed_quantity
         if new_quantity < -1e-15 and not self.allow_short:
             return self._reject(parsed, "insufficient quantity")
+        # Finite quantity/price can still overflow notional, fees, or the
+        # execution price itself (extreme slippage). That is a rejection
+        # under the Fill|Rejection contract, never an exception escaping
+        # submit_order (M3) — for sells as well as buys.
+        if not math.isfinite(execution_price) or execution_price <= 0:
+            return self._reject(parsed, "non-finite execution price")
         notional = float(parsed.quantity) * execution_price
         fees = notional * self.fee_bps / 10_000.0 + self.commission
+        if not math.isfinite(notional) or not math.isfinite(fees):
+            return self._reject(parsed, "non-finite notional or fees")
         if parsed.is_buy and notional + fees > self.ledger.get_cash() + 1e-9:
             return self._reject(parsed, "insufficient funds")
 
-        fill = Fill(
-            order_id=parsed.order_id,
-            symbol=parsed.symbol,
-            side=parsed.normalized_side,
-            quantity=float(parsed.quantity),
-            price=float(execution_price),
-            fees=float(fees),
-            slippage=float(abs(execution_price - reference)),
-            timestamp=timestamp if timestamp is not None else parsed.timestamp,
-        )
+        try:
+            fill = Fill(
+                order_id=parsed.order_id,
+                symbol=parsed.symbol,
+                side=parsed.normalized_side,
+                quantity=float(parsed.quantity),
+                price=float(execution_price),
+                fees=float(fees),
+                slippage=float(abs(execution_price - reference)),
+                timestamp=timestamp if timestamp is not None else parsed.timestamp,
+            )
+        except PaperOrderError as exc:
+            return self._reject(parsed, str(exc))
         try:
             self.ledger.record_filled_order(parsed, fill)
         except PaperOrderError as exc:

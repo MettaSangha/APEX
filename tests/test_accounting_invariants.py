@@ -18,8 +18,11 @@ from __future__ import annotations
 import math
 import random
 import sqlite3
+from decimal import Decimal
+from fractions import Fraction
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from apex.paper.broker import PaperBroker, Rejection
@@ -443,3 +446,386 @@ def test_reconcile_detects_tampered_state(tmp_path, tamper):
     assert not report["ok"]
     assert report["discrepancies"]
     ledger.close()
+
+
+# ------------------------------------------- adversarial-review regressions
+# H1: magnitude normalization at extreme scales.
+@pytest.mark.parametrize(
+    "weights,kwargs,expected",
+    [
+        ([1e-320, 1e-320], {"max_weight": 0.6}, [0.5, 0.5]),
+        ([5e-324] * 3, {"max_weight": 0.9}, [1 / 3, 1 / 3, 1 / 3]),
+        ([1e308, 1e308], {"max_weight": 0.5}, [0.5, 0.5]),
+        # Cap redistribution reaches the tiny name: exact water-fill.
+        ([1e-320, 1e308], {"max_weight": 0.6}, [0.4, 0.6]),
+        ([1e308, 1e-320], {"max_weight": 0.6}, [0.6, 0.4]),
+        (
+            [1e-320, -1e-320],
+            {"max_weight": 0.6, "allow_short": True},
+            [0.5, -0.5],
+        ),
+        (
+            [1e308, -1e308],
+            {"max_weight": 0.5, "allow_short": True},
+            [0.5, -0.5],
+        ),
+        (
+            [1e-320, -1e308],
+            {"max_weight": 0.6, "allow_short": True},
+            [0.4, -0.6],
+        ),
+    ],
+)
+def test_h1_extreme_magnitudes_satisfy_cap_and_gross(weights, kwargs, expected):
+    result = enforce_exposure_limits(weights, **kwargs)
+    assert result == pytest.approx(expected)
+    assert np.all(np.abs(result) <= kwargs["max_weight"] + EPS)
+    assert np.abs(result).sum() <= 1.0 + EPS
+    assert np.any(result != 0.0)  # non-zero input never silently zeroed
+
+
+def test_h1_extreme_magnitudes_with_gross_and_buffer():
+    result = enforce_exposure_limits(
+        [1e-320, 1e308], max_weight=0.9, max_gross=0.5, cash_buffer=0.2
+    )
+    assert np.all(result <= 0.9 + EPS)
+    assert result.sum() == pytest.approx(0.4)
+    assert result.sum() <= 0.4 + EPS
+
+
+# H2: strict bool opt-in; bool/string weights rejected in any container;
+# Decimal/Fraction accepted consistently by float conversion.
+@pytest.mark.parametrize("allow_short", ["false", "true", 1, 0, None, np.bool_(True)])
+def test_h2_allow_short_must_be_exactly_bool(allow_short):
+    with pytest.raises(RiskError):
+        enforce_exposure_limits([1.0, -1.0], allow_short=allow_short)
+
+
+@pytest.mark.parametrize(
+    "weights",
+    [
+        pd.DataFrame({"w": [True, False]}),
+        pd.DataFrame({"w": pd.array([True, False], dtype=object)}),
+        pd.Series([True, False]),
+        [np.bool_(True), 1.0],
+        np.array([True, 1.0], dtype=object),
+        np.array([True, False]),
+        ["0.5", "0.5"],
+        pd.Series(["0.5", "0.5"]),
+        pd.DataFrame({"w": ["0.5", "0.5"]}),
+        np.array(["0.5", "0.5"], dtype=object),
+        [None, 1.0],
+        [1.0 + 1.0j, 1.0],
+    ],
+)
+def test_h2_bool_and_string_weights_rejected_in_any_container(weights):
+    with pytest.raises(RiskError):
+        enforce_exposure_limits(weights)
+
+
+def test_h2_decimal_fraction_policy_accepted_consistently():
+    # Weights and caps: Decimal/Fraction convert to float, finite-checked.
+    result = enforce_exposure_limits(
+        [Decimal("0.5"), Fraction(1, 2)],
+        max_weight=Decimal("0.6"),
+        max_gross=Fraction(4, 5),
+        cash_buffer=Decimal("0.25"),
+    )
+    assert result == pytest.approx([0.3, 0.3])
+    with pytest.raises(RiskError):
+        enforce_exposure_limits([Decimal("NaN"), 1.0])
+    with pytest.raises(RiskError):
+        enforce_exposure_limits([1.0, 1.0], max_weight=Decimal("Infinity"))
+    with pytest.raises(RiskError):
+        enforce_exposure_limits([1.0, 1.0], max_weight="0.5")
+    with pytest.raises(RiskError):
+        enforce_exposure_limits([1.0, 1.0], max_weight=np.bool_(True))
+    # Order/fill fields and ledger cash follow the same policy.
+    order = Order(
+        "A", "buy", Decimal("1.5"), order_type="limit",
+        limit_price=Fraction(201, 2), order_id="dec-1",
+    )
+    assert order.quantity == pytest.approx(1.5)
+    assert order.limit_price == pytest.approx(100.5)
+    fill = Fill("dec-1", "A", "buy", Decimal("1.5"), Fraction(201, 2),
+                fees=Decimal("0.10"))
+    assert fill.notional == pytest.approx(150.75)
+    ledger = PaperLedger(initial_cash=Decimal("1000"))
+    ledger.record_filled_order(order, fill)
+    assert ledger.reconcile()["ok"]
+    ledger.close()
+    with pytest.raises(PaperOrderError):
+        Order("A", "buy", Decimal("NaN"))
+    with pytest.raises(PaperOrderError):
+        PaperLedger(initial_cash=Decimal("Infinity"))
+
+
+# M2: duplicate check before any migration writes.
+def test_m2_duplicate_legacy_db_refused_with_zero_writes(tmp_path):
+    path = tmp_path / "legacy-dup-minimal.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        """
+        CREATE TABLE orders (
+            order_id TEXT PRIMARY KEY, symbol TEXT, side TEXT, quantity REAL,
+            order_type TEXT, limit_price REAL, reduce_only INTEGER,
+            timestamp TEXT, strategy TEXT, metadata TEXT, created_at TEXT
+        );
+        CREATE TABLE fills (
+            fill_id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT,
+            symbol TEXT, side TEXT, quantity REAL, price REAL, fees REAL,
+            slippage REAL, timestamp TEXT, status TEXT
+        );
+        INSERT INTO orders VALUES (
+            'o1', 'A', 'buy', 1.0, 'market', NULL, 0, NULL, NULL, NULL,
+            '2026-01-01T00:00:00Z'
+        );
+        INSERT INTO fills (order_id, symbol, side, quantity, price, fees,
+                           slippage, timestamp, status)
+        VALUES ('o1', 'A', 'buy', 1.0, 100.0, 0.0, 0.0, NULL, 'filled'),
+               ('o1', 'A', 'buy', 1.0, 100.0, 0.0, 0.0, NULL, 'filled');
+        """
+    )
+    conn.commit()
+    conn.close()
+    before = path.read_bytes()
+    with pytest.raises(PaperOrderError, match="duplicate fills.*o1"):
+        PaperLedger(path)
+    # Zero writes: identical bytes, no sidecars, no migration tables.
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == [path.name]
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        tables = {
+            row[0]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        # sqlite_sequence comes from the fixture's AUTOINCREMENT; the
+        # migration tables (cash/meta/positions) must not have appeared.
+        assert tables == {"orders", "fills", "sqlite_sequence"}
+    finally:
+        conn.close()
+
+
+def test_m2_legacy_db_missing_tables_opens_and_migrates(tmp_path):
+    empty = tmp_path / "empty.db"
+    empty.touch()
+    ledger = PaperLedger(empty, initial_cash=500.0)
+    assert ledger.get_cash() == pytest.approx(500.0)
+    assert ledger.reconcile()["ok"]
+    ledger.close()
+
+    only_orders = tmp_path / "only-orders.db"
+    conn = sqlite3.connect(only_orders)
+    conn.executescript(
+        """
+        CREATE TABLE orders (
+            order_id TEXT PRIMARY KEY, symbol TEXT, side TEXT, quantity REAL,
+            order_type TEXT, limit_price REAL, reduce_only INTEGER,
+            timestamp TEXT, strategy TEXT, metadata TEXT, created_at TEXT
+        );
+        INSERT INTO orders VALUES (
+            'old-9', 'A', 'buy', 1.0, 'market', NULL, 0, NULL, NULL, NULL,
+            '2026-01-01T00:00:00Z'
+        );
+        """
+    )
+    conn.commit()
+    conn.close()
+    ledger = PaperLedger(only_orders, initial_cash=500.0)
+    assert ledger.get_order("old-9")["status"] == "rejected"
+    assert ledger.reconcile()["ok"]
+    ledger.close()
+
+    only_fills = tmp_path / "only-fills.db"
+    conn = sqlite3.connect(only_fills)
+    conn.execute(
+        "CREATE TABLE fills (fill_id INTEGER PRIMARY KEY, order_id TEXT,"
+        " symbol TEXT, side TEXT, quantity REAL, price REAL, fees REAL,"
+        " slippage REAL, timestamp TEXT, status TEXT)"
+    )
+    conn.commit()
+    conn.close()
+    ledger = PaperLedger(only_fills, initial_cash=500.0)
+    assert ledger.get_fills() == []
+    assert ledger.reconcile()["ok"]
+    ledger.close()
+
+
+# M3: non-finite notional/cash-flow rejected; reconcile never certifies it.
+def test_m3_fill_overflow_rejected_at_construction():
+    with pytest.raises(PaperOrderError, match="notional"):
+        Fill("big1", "BTC", "buy", 1e308, 1e308)
+    with pytest.raises(PaperOrderError, match="cash flow"):
+        Fill("big2", "BTC", "buy", 1.0, 1e308, fees=1e308)
+
+
+def test_m3_record_time_overflow_rejected_without_mutation():
+    ledger = PaperLedger(initial_cash=1_000.0)
+    order = Order("BTC", "buy", 1e308, order_id="big1")
+    fill = Fill("big1", "BTC", "buy", 1e308, 1.0)
+    object.__setattr__(fill, "price", 1e308)  # mutated after construction
+    before = ledger.snapshot()
+    with pytest.raises(PaperOrderError, match="notional"):
+        ledger.record_filled_order(order, fill)
+    assert ledger.snapshot() == before
+
+    # Finite cash flow that would overflow the stored cash balance.
+    rich = PaperLedger(initial_cash=1e308)
+    rich.record_order(Order("A", "sell", 1.0, order_id="s1"))
+    with pytest.raises(PaperOrderError, match="non-finite"):
+        rich.record_fill(Fill("s1", "A", "sell", 1.0, 1e308))
+    assert rich.get_cash() == 1e308
+    assert rich.get_fills() == []
+    assert rich.get_order("s1")["status"] == "accepted"
+    ledger.close()
+    rich.close()
+
+
+def test_m3_reconcile_treats_nonfinite_as_discrepancy():
+    ledger, _, _ = _filled_ledger()
+    assert ledger.reconcile()["ok"]
+    # Stored and expected both -inf/inf must not compare as equal-ok.
+    ledger._conn.execute("UPDATE cash SET amount = 9e999 WHERE id = 1")
+    ledger._conn.execute(
+        "UPDATE meta SET value = 'inf' WHERE key = 'initial_cash'"
+    )
+    ledger._conn.commit()
+    report = ledger.reconcile()
+    assert not report["ok"]
+    assert any("non-finite" in item for item in report["discrepancies"])
+    ledger.close()
+
+    ledger, _, _ = _filled_ledger()
+    ledger._conn.execute("UPDATE positions SET quantity = 9e999 WHERE symbol = 'A'")
+    ledger._conn.commit()
+    assert not ledger.reconcile()["ok"]
+    ledger.close()
+
+    # A stored fill row whose notional overflows is invalid, not ok.
+    ledger, _, _ = _filled_ledger()
+    ledger._conn.execute(
+        "UPDATE fills SET quantity = 1e308, price = 1e308 WHERE order_id = 'o1'"
+    )
+    ledger._conn.commit()
+    report = ledger.reconcile()
+    assert not report["ok"]
+    assert report["discrepancies"]
+    ledger.close()
+
+
+def test_m3_broker_sell_overflow_returns_rejection_not_raise():
+    broker = PaperBroker(
+        initial_cash=1_000.0, prices={"BTC": 1e308}, fee_bps=0.0,
+        slippage_bps=0.0, allow_short=True,
+    )
+    result = broker.submit_order(Order("BTC", "sell", 1e308, order_id="sell-big"))
+    assert isinstance(result, Rejection)
+    assert broker.get_cash() == pytest.approx(1_000.0)
+    assert broker.get_positions() == {}
+    assert broker.get_fills() == []
+    assert broker.ledger.reconcile()["ok"]
+    # Buy side and extreme-slippage execution price follow the same contract.
+    broker2 = PaperBroker(
+        initial_cash=1_000.0, prices={"BTC": 1e308}, fee_bps=0.0,
+        slippage_bps=0.0,
+    )
+    assert isinstance(
+        broker2.submit_order(Order("BTC", "buy", 1e308, order_id="buy-big")),
+        Rejection,
+    )
+    broker3 = PaperBroker(
+        initial_cash=1_000.0, prices={"BTC": 1e308}, fee_bps=0.0,
+        slippage_bps=1e308,
+    )
+    assert isinstance(
+        broker3.submit_order(Order("BTC", "buy", 1.0, order_id="slip-big")),
+        Rejection,
+    )
+
+
+# M4: order_id / reduce_only / metadata validation, no mutation on rejection.
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"order_id": None},
+        {"order_id": 123},
+        {"order_id": ""},
+        {"reduce_only": "false"},
+        {"reduce_only": 1},
+        {"metadata": "evil"},
+        {"metadata": [("a", 1)]},
+    ],
+)
+def test_m4_direct_order_field_validation(kwargs):
+    with pytest.raises(PaperOrderError):
+        Order("A", "buy", 1.0, **kwargs)
+    # metadata=None is the documented alternative to a mapping.
+    assert Order("A", "buy", 1.0, metadata=None).metadata == {}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"symbol": "A", "side": "buy", "quantity": 1.0, "order_id": None},
+        {"symbol": "A", "side": "buy", "quantity": 1.0, "order_id": 123},
+        {"symbol": "A", "side": "buy", "quantity": 1.0, "order_id": ""},
+        {"symbol": "A", "side": "buy", "quantity": 1.0, "reduce_only": "false"},
+        {"symbol": "A", "side": "buy", "quantity": 1.0, "metadata": "evil"},
+        # Mixed-type unknown keys: PaperOrderError, not raw TypeError.
+        {"symbol": "BTC", "side": "buy", "quantity": 1, 1: "a", "x": 2},
+    ],
+)
+def test_m4_mapping_order_validation_no_broker_mutation(payload):
+    broker = PaperBroker(initial_cash=1_000.0, prices={"A": 100.0}, fee_bps=0.0)
+    broker.submit_order({"symbol": "A", "side": "buy", "quantity": 1.0,
+                         "order_id": "good-1"})
+    before = broker.ledger.snapshot()
+    with pytest.raises(PaperOrderError):
+        order_from_any(payload)
+    with pytest.raises(PaperOrderError):
+        broker.submit_order(payload)
+    assert broker.ledger.snapshot() == before
+    assert broker.ledger.reconcile()["ok"]
+
+
+# L2 (accounting): unknown order status; locked-DB error wrapping.
+def test_l2_record_fill_refuses_unknown_order_status():
+    ledger = PaperLedger(initial_cash=1_000.0)
+    ledger.record_order(Order("A", "buy", 1.0, order_id="w1"))
+    ledger._conn.execute("UPDATE orders SET status = 'weird' WHERE order_id = 'w1'")
+    ledger._conn.commit()
+    before = ledger.snapshot()
+    with pytest.raises(PaperOrderError, match="unknown status"):
+        ledger.record_fill(Fill("w1", "A", "buy", 1.0, 100.0))
+    assert ledger.snapshot() == before
+    assert not ledger.reconcile()["ok"]  # unknown status is a discrepancy
+    # The non-terminal contract states still execute.
+    ledger._conn.execute(
+        "UPDATE orders SET status = 'pending' WHERE order_id = 'w1'"
+    )
+    ledger._conn.commit()
+    ledger.record_fill(Fill("w1", "A", "buy", 1.0, 100.0))
+    assert ledger.get_cash() == pytest.approx(900.0)
+    assert ledger.reconcile()["ok"]
+    ledger.close()
+
+
+def test_l2_record_order_locked_db_raises_paper_order_error(tmp_path):
+    path = tmp_path / "locked.db"
+    ledger = PaperLedger(path, initial_cash=100.0)
+    external = sqlite3.connect(path)
+    external.execute("BEGIN IMMEDIATE")
+    external.execute("UPDATE cash SET amount = amount WHERE id = 1")
+    ledger._conn.execute("PRAGMA busy_timeout = 0")
+    try:
+        with pytest.raises(PaperOrderError, match="locked"):
+            ledger.record_order(Order("A", "buy", 1.0, order_id="lock-1"))
+        with pytest.raises(PaperOrderError, match="locked"):
+            ledger.record_fill(Fill("lock-1", "A", "buy", 1.0, 100.0))
+    finally:
+        external.rollback()
+        external.close()
+        ledger.close()

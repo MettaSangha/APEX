@@ -2,15 +2,25 @@
 
 Accounting invariants (APEX-008): an order is a single complete execution
 or a terminal rejection — partial fills are not implemented and fail
-closed. Quantities, prices, fees, and slippage are finite; sides are
-exactly ``buy``/``sell`` (plus non-executing ``hold`` orders). Malformed
-orders raise :class:`PaperOrderError` at parse/construction time, before
-any ledger or portfolio mutation.
+closed. Quantities, prices, fees, and slippage are finite, as are a
+fill's notional and cash flow (finite factors can still overflow when
+multiplied); sides are exactly ``buy``/``sell`` (plus non-executing
+``hold`` orders). ``order_id`` is a non-empty string, ``reduce_only`` is
+exactly a ``bool``, and ``metadata`` is a mapping or ``None`` (normalized
+to ``{}``). Malformed orders raise :class:`PaperOrderError` at
+parse/construction time, before any ledger or portfolio mutation.
+
+Numeric policy: ``Decimal``/``Fraction`` (and other ``numbers.Real``
+values) are accepted for quantity/price/fees/slippage by conversion to
+``float`` with a finiteness check — the same policy as exposure weights
+and caps. Booleans and strings are never accepted as numbers.
 """
 
 from __future__ import annotations
 
+import json
 import math
+from decimal import Decimal
 from numbers import Real
 import uuid
 from dataclasses import dataclass, field, replace
@@ -36,6 +46,25 @@ class UnknownSymbol(PaperOrderError):
     """Raised when a symbol is not available to the broker."""
 
 
+def _numeric_to_float(value: Any, name: str, *, allow_nonfinite: bool = False) -> float:
+    """Convert a numeric field to ``float`` under the APEX-008 policy.
+
+    ``Decimal``/``Fraction``/other ``Real`` values are accepted by
+    conversion; booleans, strings, and complex values are rejected.
+    Conversion overflow (e.g. a huge ``Fraction``/``int``) and, unless
+    ``allow_nonfinite``, NaN/inf raise :class:`PaperOrderError`.
+    """
+    if isinstance(value, bool) or not isinstance(value, (Real, Decimal)):
+        raise PaperOrderError(f"{name} must be a real number")
+    try:
+        converted = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise PaperOrderError(f"{name} must be a finite real number") from exc
+    if not allow_nonfinite and not math.isfinite(converted):
+        raise PaperOrderError(f"{name} must be a finite real number")
+    return converted
+
+
 @dataclass(frozen=True)
 class Order:
     symbol: str
@@ -57,24 +86,49 @@ class Order:
         side = self.side.lower()
         if side not in {"buy", "sell", "hold"}:
             raise PaperOrderError(f"unsupported side {self.side!r}; expected buy or sell")
-        if isinstance(self.quantity, bool) or not isinstance(self.quantity, Real):
-            raise PaperOrderError("quantity must be a real number")
+        if not isinstance(self.order_id, str) or not self.order_id:
+            raise PaperOrderError("order_id must be a non-empty string")
+        if type(self.reduce_only) is not bool:
+            raise PaperOrderError("reduce_only must be a bool")
+        if self.metadata is None:
+            object.__setattr__(self, "metadata", {})
+        elif not isinstance(self.metadata, Mapping):
+            raise PaperOrderError("metadata must be a mapping or None")
+        else:
+            # Copy so later caller mutation cannot rewrite a frozen order,
+            # and fail here (not inside the ledger transaction) if the
+            # content cannot be persisted as JSON.
+            metadata = dict(self.metadata)
+            try:
+                json.dumps(metadata, default=str)
+            except (TypeError, ValueError) as exc:
+                raise PaperOrderError("metadata must be JSON-serializable") from exc
+            object.__setattr__(self, "metadata", metadata)
+        if self.strategy is not None and not isinstance(self.strategy, str):
+            raise PaperOrderError("strategy must be a string or None")
         if side == "hold":
+            # Hold is non-executing: quantity type is still validated, but
+            # a NaN/inf placeholder quantity normalizes to zero.
+            _numeric_to_float(self.quantity, "quantity", allow_nonfinite=True)
             object.__setattr__(self, "quantity", 0.0)
             object.__setattr__(self, "order_type", "market")
-        elif not math.isfinite(float(self.quantity)) or float(self.quantity) <= 0:
-            raise PaperOrderError("quantity must be positive and finite")
-        if self.order_type not in {"market", "limit"}:
+        else:
+            quantity = _numeric_to_float(self.quantity, "quantity")
+            if quantity <= 0:
+                raise PaperOrderError("quantity must be positive and finite")
+            object.__setattr__(self, "quantity", quantity)
+        if not isinstance(self.order_type, str) or self.order_type not in {
+            "market",
+            "limit",
+        }:
             raise PaperOrderError("order_type must be 'market' or 'limit'")
         if self.order_type == "limit" and self.limit_price is None:
             raise PaperOrderError("limit orders require limit_price")
-        if self.limit_price is not None and (
-            isinstance(self.limit_price, bool)
-            or not isinstance(self.limit_price, Real)
-            or not math.isfinite(float(self.limit_price))
-            or float(self.limit_price) <= 0
-        ):
-            raise PaperOrderError("limit_price must be positive and finite")
+        if self.limit_price is not None:
+            limit_price = _numeric_to_float(self.limit_price, "limit_price")
+            if limit_price <= 0:
+                raise PaperOrderError("limit_price must be positive and finite")
+            object.__setattr__(self, "limit_price", limit_price)
         if "limit_price" not in self.__dict__:
             object.__setattr__(self, "limit_price", None)
 
@@ -111,15 +165,14 @@ class Order:
         if not isinstance(data, Mapping):
             raise PaperOrderError("order data must be a mapping")
         kwargs = dict(data)
-        unknown = sorted(set(kwargs) - _ORDER_FIELDS)
+        # Sort by string form: unknown keys may mix types (e.g. 1 and "x"),
+        # and sorting them directly would raise a raw TypeError.
+        unknown = sorted(set(kwargs) - _ORDER_FIELDS, key=str)
         if unknown:
             raise PaperOrderError(f"unknown order field(s): {', '.join(map(str, unknown))}")
         missing = sorted({"symbol", "side", "quantity"} - set(kwargs))
         if missing:
             raise PaperOrderError(f"missing order field(s): {', '.join(missing)}")
-        metadata = kwargs.get("metadata")
-        if metadata is not None and not isinstance(metadata, Mapping):
-            raise PaperOrderError("metadata must be a mapping")
         return cls(**kwargs)
 
 
@@ -140,6 +193,8 @@ class Fill:
         # not implemented, so anything but status "filled" (and a quantity
         # equal to the order's, enforced by the ledger) fails closed
         # instead of silently corrupting cash/positions.
+        if not isinstance(self.order_id, str) or not self.order_id:
+            raise PaperOrderError("fill order_id must be a non-empty string")
         if not isinstance(self.symbol, str) or not self.symbol.strip():
             raise PaperOrderError("fill symbol must be a non-empty string")
         if not isinstance(self.side, str) or self.side.lower() not in {"buy", "sell"}:
@@ -149,15 +204,22 @@ class Fill:
                 f"unsupported fill status {self.status!r}; partial fills are not implemented"
             )
         for name in ("quantity", "price", "fees", "slippage"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(float(value)):
-                raise PaperOrderError(f"fill {name} must be a finite real number")
-        if float(self.quantity) <= 0:
+            object.__setattr__(
+                self, name, _numeric_to_float(getattr(self, name), f"fill {name}")
+            )
+        if self.quantity <= 0:
             raise PaperOrderError("filled quantity must be positive")
-        if float(self.price) <= 0:
+        if self.price <= 0:
             raise PaperOrderError("fill price must be positive")
-        if float(self.fees) < 0 or float(self.slippage) < 0:
+        if self.fees < 0 or self.slippage < 0:
             raise PaperOrderError("fees and slippage must be non-negative")
+        # Finite factors can still overflow: quantity * price (and the
+        # resulting cash flow once fees are included) must be finite, or
+        # recording the fill would write infinite cash/positions.
+        if not math.isfinite(self.notional):
+            raise PaperOrderError("fill notional (quantity * price) must be finite")
+        if not math.isfinite(self.cash_flow):
+            raise PaperOrderError("fill cash flow must be finite")
 
     @property
     def notional(self) -> float:
