@@ -320,7 +320,10 @@ def ensure_complete(
     if len(timestamps) != expected:
         return False
     first = first_grid_bar(start, tf)
-    return int(timestamps[0]) == first and int(timestamps[-1]) == first + (expected - 1) * tf
+    # Require the exact grid: length plus endpoints is not enough, because a
+    # duplicated interior bar with a missing neighbour still matches both.
+    expected_grid = first + np.arange(expected, dtype="int64") * tf
+    return bool(np.array_equal(timestamps, expected_grid))
 
 
 def assert_in_range(frame: pd.DataFrame, start: int, end: int) -> None:
