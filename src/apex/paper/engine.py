@@ -27,7 +27,21 @@ import pandas as pd
 
 from .broker import PaperBroker, Rejection
 from .ledger import PaperLedger
-from .models import Fill, Order, PaperOrderError, Position, order_from_any
+from .models import (
+    Fill,
+    Order,
+    PaperOrderError,
+    Position,
+    _numeric_to_float,
+    order_from_any,
+)
+
+# Sentinel distinguishing "flag omitted" from "flag explicitly set to its
+# default" in PaperEngine: with a supplied broker, an explicitly restated
+# default that conflicts with the broker's configuration must raise rather
+# than be silently ignored, while an omitted flag leaves the broker
+# governing (Gate 4 A2).
+_UNSET: Any = object()
 
 
 class PaperContext:
@@ -229,7 +243,14 @@ class PaperEngine:
     ----------
     broker:
         Optional preconfigured broker. If omitted one is created with
-        ``initial_cash``/``fee_bps``/``slippage_bps``.
+        ``initial_cash``/``fee_bps``/``slippage_bps``/``prices``/
+        ``ledger``/``ledger_path``/``allow_short``. If supplied, those
+        broker-construction flags must be left omitted (or restated at
+        defaults matching the broker): a non-default or
+        broker-conflicting value raises instead of being silently
+        ignored, and ``allow_short`` must be exactly a bool either way.
+        ``strategy`` and ``price_field`` are engine settings and remain
+        usable with a supplied broker.
     strategy:
         Callable. The engine tries ``strategy(bar, context)`` and then
         ``strategy(context)``; either may return an ``Order``, an iterable of
@@ -246,28 +267,85 @@ class PaperEngine:
         broker: PaperBroker | None = None,
         *,
         strategy: Callable[..., Any] | None = None,
-        initial_cash: float = 100_000.0,
-        fee_bps: float = 5.0,
-        slippage_bps: float = 2.0,
-        prices: Any = None,
-        ledger: PaperLedger | None = None,
-        ledger_path: str | None = None,
-        allow_short: bool = False,
+        initial_cash: float = _UNSET,
+        fee_bps: float = _UNSET,
+        slippage_bps: float = _UNSET,
+        prices: Any = _UNSET,
+        ledger: PaperLedger | None = _UNSET,
+        ledger_path: str | None = _UNSET,
+        allow_short: bool = _UNSET,
         price_field: str = "close",
     ) -> None:
         self.strategy = strategy
         self.price_field = price_field
+        # Strict opt-in (N1/A2): allow_short must be exactly a bool even
+        # when a broker is supplied -- "false" must not construct.
+        if allow_short is not _UNSET and type(allow_short) is not bool:
+            raise PaperOrderError("allow_short must be a bool")
         if broker is None:
             self.broker = PaperBroker(
-                initial_cash,
-                fee_bps=fee_bps,
-                slippage_bps=slippage_bps,
-                prices=prices,
-                ledger=ledger,
-                ledger_path=ledger_path,
-                allow_short=allow_short,
+                100_000.0 if initial_cash is _UNSET else initial_cash,
+                fee_bps=5.0 if fee_bps is _UNSET else fee_bps,
+                slippage_bps=2.0 if slippage_bps is _UNSET else slippage_bps,
+                prices=None if prices is _UNSET else prices,
+                ledger=None if ledger is _UNSET else ledger,
+                ledger_path=None if ledger_path is _UNSET else ledger_path,
+                allow_short=False if allow_short is _UNSET else allow_short,
             )
         else:
+            # A2: broker-construction flags are not silently ignored
+            # alongside a supplied broker. An explicit non-default
+            # value raises (configure the broker instead); an explicit
+            # default that conflicts with the broker's own setting
+            # also raises, since honouring either reading would
+            # misstate the account. Omitted flags, explicit defaults
+            # matching the broker, and explicit None for the
+            # object-valued flags preserve legitimate usage.
+            for name, value, default in (
+                ("initial_cash", initial_cash, 100_000.0),
+                ("fee_bps", fee_bps, 5.0),
+                ("slippage_bps", slippage_bps, 2.0),
+            ):
+                if value is _UNSET:
+                    continue
+                # Same numeric policy as the broker: bool/string/NaN
+                # raise rather than compare equal to a default.
+                numeric = _numeric_to_float(value, name)
+                if numeric != default:
+                    raise PaperOrderError(
+                        f"{name} cannot be set with a supplied broker; "
+                        "configure the broker instead"
+                    )
+                broker_value = getattr(broker, name, None)
+                if numeric != broker_value:
+                    raise PaperOrderError(
+                        f"{name}={numeric!r} conflicts with supplied "
+                        f"broker {name}={broker_value!r}; omit it or "
+                        "configure the broker instead"
+                    )
+            if allow_short is not _UNSET:
+                if allow_short is not False:
+                    raise PaperOrderError(
+                        "allow_short cannot be set with a supplied "
+                        "broker; configure the broker instead"
+                    )
+                if getattr(broker, "allow_short", None) is not False:
+                    raise PaperOrderError(
+                        "allow_short=False conflicts with supplied "
+                        "broker allow_short="
+                        f"{getattr(broker, 'allow_short', None)!r}; "
+                        "omit it or configure the broker instead"
+                    )
+            for name, value in (
+                ("prices", prices),
+                ("ledger", ledger),
+                ("ledger_path", ledger_path),
+            ):
+                if value is not _UNSET and value is not None:
+                    raise PaperOrderError(
+                        f"{name} cannot be set with a supplied broker; "
+                        "configure the broker instead"
+                    )
             self.broker = broker
         self._last_equity: list[float] = []
 

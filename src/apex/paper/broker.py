@@ -146,11 +146,17 @@ class PaperBroker:
                 else:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price frame")
             elif isinstance(self._prices, pd.Series):
-                if symbol in self._prices.index:
-                    series = self._prices.dropna()
-                    raw = series.iloc[-1]
-                else:
+                # A Series price source is a symbol->price mapping: look
+                # up the order's own symbol. Never drop NaNs and take
+                # another element (that filled buy BTC at ETH's price,
+                # and filled instead of rejecting when BTC was NaN).
+                # A missing symbol raises here; a NaN/non-finite/bool/
+                # string value is rejected by _numeric_to_float below;
+                # duplicate index entries make loc return a Series,
+                # which likewise fails closed as ambiguous.
+                if symbol not in self._prices.index:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price series")
+                raw = self._prices.loc[symbol]
             elif isinstance(self._prices, Mapping):
                 if symbol not in self._prices:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price map")

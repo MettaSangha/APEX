@@ -1104,3 +1104,184 @@ def test_n4_check_exposure_limits_accepts_decimal_fraction_and_fails_closed():
         overflow = check_exposure_limits([1e308, 1e308], max_gross=1.0)
     assert math.isinf(overflow.gross)
     assert not overflow.ok
+
+
+# Gate 4 A1: a Series price source is a symbol->price mapping. The lookup
+# must use the order's symbol, never another element (pre-fix it dropped
+# NaNs and filled at the last element's price, e.g. buy BTC at ETH's 999).
+def test_a1_series_price_lookup_uses_symbol_not_last_element():
+    prices = pd.Series({"BTC": 100.0, "ETH": 999.0})
+    # Default fee 5bps / slippage 2bps: BTC fills at 100 * 1.0002.
+    broker = PaperBroker(100_000.0, prices=prices)
+    fill = broker.submit_order(Order("BTC", "buy", 1, order_id="a1-btc"))
+    assert isinstance(fill, Fill)
+    assert fill.price == pytest.approx(100.02)
+    assert fill.fees == pytest.approx(100.02 * 5.0 / 10_000.0)
+    assert broker.get_position("BTC").quantity == pytest.approx(1.0)
+    assert broker.get_position("ETH").quantity == 0.0
+    assert broker.get_cash() == pytest.approx(100_000.0 - 100.02 - fill.fees)
+
+    eth_broker = PaperBroker(100_000.0, prices=prices)
+    eth_fill = eth_broker.submit_order(Order("ETH", "buy", 1, order_id="a1-eth"))
+    assert isinstance(eth_fill, Fill)
+    assert eth_fill.price == pytest.approx(999.0 * 1.0002)
+
+
+@pytest.mark.parametrize(
+    "prices",
+    [
+        pd.Series({"ETH": 999.0}),  # symbol missing entirely
+        pd.Series({"BTC": float("nan"), "ETH": 999.0}),
+        pd.Series({"BTC": float("inf"), "ETH": 999.0}),
+        pd.Series({"BTC": float("-inf"), "ETH": 999.0}),
+        pd.Series({"BTC": 0.0, "ETH": 999.0}),
+        pd.Series({"BTC": -100.0, "ETH": 999.0}),
+        pd.Series([True, 999.0], index=["BTC", "ETH"], dtype=object),
+        pd.Series(["100", 999.0], index=["BTC", "ETH"], dtype=object),
+        pd.Series([None, 999.0], index=["BTC", "ETH"], dtype=object),
+        # Ambiguous duplicate symbol entries must not pick one silently.
+        pd.Series([100.0, 101.0], index=["BTC", "BTC"]),
+    ],
+)
+def test_a1_series_malformed_or_missing_price_rejects_no_accounting_mutation(prices):
+    broker = PaperBroker(100_000.0, prices=prices)
+    before = broker.ledger.snapshot()
+    result = broker.submit_order(Order("BTC", "buy", 1, order_id="a1-bad"))
+    assert isinstance(result, Rejection)
+    # No partial accounting mutation: cash, positions, and fills are
+    # exactly as before (the only ledger change is the intentional
+    # terminal rejection tombstone, per the order-lifecycle contract).
+    after = broker.ledger.snapshot()
+    assert after["cash"] == before["cash"]
+    assert after["positions"] == before["positions"]
+    assert after["fills"] == before["fills"] == []
+    assert broker.get_cash() == pytest.approx(100_000.0)
+    assert broker.get_positions() == {}
+    assert broker.get_fills() == []
+    assert broker.ledger.reconcile()["ok"]
+    assert [order["status"] for order in after["orders"]] == ["rejected"]
+
+
+# Gate 4 A2: PaperEngine broker-construction flags must not be silently
+# ignored when a broker is supplied. Non-default values, and explicit
+# defaults that conflict with the supplied broker, raise; omitted flags
+# (and explicit defaults matching the broker) preserve legitimate usage.
+def test_a2_engine_allow_short_false_conflicts_with_shorting_broker():
+    broker = PaperBroker(
+        100_000.0, prices={"BTC": 100.0}, fee_bps=0.0, slippage_bps=0.0,
+        allow_short=True,
+    )
+    with pytest.raises(PaperOrderError, match="allow_short"):
+        PaperEngine(broker=broker, allow_short=False)
+    # Omitting the flag leaves the supplied broker governing.
+    assert PaperEngine(broker=broker).broker is broker
+
+
+@pytest.mark.parametrize(
+    "allow_short", ["false", "true", 1, 0, None, np.bool_(True), [], 1.0]
+)
+def test_a2_engine_allow_short_strict_bool_even_with_supplied_broker(allow_short):
+    broker = PaperBroker(100_000.0, prices={"BTC": 100.0})
+    with pytest.raises(PaperOrderError, match="allow_short must be a bool"):
+        PaperEngine(broker=broker, allow_short=allow_short)
+
+
+@pytest.mark.parametrize(
+    "flag,kwargs",
+    [
+        ("initial_cash", {"initial_cash": 1_000.0}),
+        ("initial_cash", {"initial_cash": "100000"}),
+        ("initial_cash", {"initial_cash": True}),
+        ("fee_bps", {"fee_bps": 0.0}),
+        ("fee_bps", {"fee_bps": "5"}),
+        ("fee_bps", {"fee_bps": float("nan")}),
+        ("slippage_bps", {"slippage_bps": 0.0}),
+        ("slippage_bps", {"slippage_bps": "2"}),
+        ("prices", {"prices": {"BTC": 100.0}}),
+        ("ledger", {"ledger": PaperLedger(initial_cash=100_000.0)}),
+        ("allow_short", {"allow_short": True}),
+    ],
+)
+def test_a2_engine_nondefault_broker_flags_raise_with_supplied_broker(flag, kwargs):
+    broker = PaperBroker(100_000.0, prices={"BTC": 100.0})
+    with pytest.raises(PaperOrderError, match=flag):
+        PaperEngine(broker=broker, **kwargs)
+
+
+def test_a2_engine_ledger_path_raises_with_supplied_broker(tmp_path):
+    broker = PaperBroker(100_000.0, prices={"BTC": 100.0})
+    ledger_path = tmp_path / "never-created.db"
+    with pytest.raises(PaperOrderError, match="ledger_path"):
+        PaperEngine(broker=broker, ledger_path=str(ledger_path))
+    assert not ledger_path.exists()
+
+
+@pytest.mark.parametrize(
+    "flag,kwargs",
+    [
+        ("initial_cash", {"initial_cash": 100_000.0}),
+        ("fee_bps", {"fee_bps": 5.0}),
+        ("slippage_bps", {"slippage_bps": 2.0}),
+    ],
+)
+def test_a2_engine_explicit_default_conflicting_with_broker_raises(flag, kwargs):
+    broker = PaperBroker(
+        1_000.0, prices={"BTC": 100.0}, fee_bps=0.0, slippage_bps=0.0
+    )
+    with pytest.raises(PaperOrderError, match=flag):
+        PaperEngine(broker=broker, **kwargs)
+
+
+def test_a2_engine_supplied_broker_with_defaults_preserved():
+    broker = PaperBroker(100_000.0, prices={"BTC": 100.0})
+    engine = PaperEngine(
+        broker=broker,
+        strategy=lambda prices, context: None,
+        price_field="open",
+        initial_cash=100_000.0,
+        fee_bps=5.0,
+        slippage_bps=2.0,
+        prices=None,
+        ledger=None,
+        ledger_path=None,
+        allow_short=False,
+    )
+    assert engine.broker is broker
+    # Engine-owned settings remain usable with a supplied broker.
+    assert engine.price_field == "open"
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"initial_cash": True},
+        {"initial_cash": "1000"},
+        {"initial_cash": float("nan")},
+        {"fee_bps": "5"},
+        {"fee_bps": True},
+        {"slippage_bps": "2"},
+        {"slippage_bps": np.bool_(False)},
+        {"allow_short": "false"},
+        {"allow_short": 1},
+        {"allow_short": None},
+    ],
+)
+def test_a2_engine_internal_broker_flag_validation(kwargs):
+    with pytest.raises(PaperOrderError):
+        PaperEngine(**kwargs)
+
+
+def test_a2_engine_internal_broker_defaults_and_explicit_flags():
+    default_engine = PaperEngine()
+    assert default_engine.broker.initial_cash == pytest.approx(100_000.0)
+    assert default_engine.broker.fee_bps == pytest.approx(5.0)
+    assert default_engine.broker.slippage_bps == pytest.approx(2.0)
+    assert default_engine.broker.allow_short is False
+
+    explicit_engine = PaperEngine(
+        initial_cash=1_000.0, fee_bps=0.0, slippage_bps=0.0, allow_short=True
+    )
+    assert explicit_engine.broker.initial_cash == pytest.approx(1_000.0)
+    assert explicit_engine.broker.fee_bps == pytest.approx(0.0)
+    assert explicit_engine.broker.slippage_bps == pytest.approx(0.0)
+    assert explicit_engine.broker.allow_short is True
