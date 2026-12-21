@@ -70,6 +70,7 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 | Read-only degradation monitoring | `monitoring/degradation.py` + 15 tests; 5 fail when detection is disabled |
 | Manifest-level degradation checks | `monitoring/manifest.py` + 9 tests; baseline-guard mutation-checked |
 | Monitoring CLI | `monitoring/cli.py` + `__main__.py` + 6 tests; exit-code contract covered |
+| CLI alert log | `cli.py --alert-log/--always-alert` + 4 tests; JSONL retention and write-failure path covered |
 | Cycle monitoring wiring | `pipeline.py` + `manifest.apply_monitoring` + 10 tests; e2e cycle status preserved |
 | Live data integration | `tests/integration/test_data_network.py` + 2 new ensure_bars tests; 4/4 live, skipped by default |
 | Known slow test | `test_run_cycle_retains_coverage_rejection_when_registry_db_fails` ~62s (passes; low CPU, I/O-bound) |

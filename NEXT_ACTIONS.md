@@ -80,3 +80,4 @@ active.
 - CLI integrated: `python -m apex.monitoring` for alerting/ops; exit codes 0 ok, 1 degraded, 3 insufficient, 2 error.
 - Integrated: optional `degradation_baseline` config surfaces monitoring in the manifest/result without changing status; missing baselines are insufficient_data, not cycle failures.
 - Live integration extended: ensure_bars 1h/1w against Binance.US passes under APEX_ALLOW_NETWORK=1 (4/4); default runs skip these opt-in tests.
+- Alerting integrated: `python -m apex.monitoring ... --alert-log PATH` retains JSONL records; non-ok alerts by default, `--always-alert` for ok.
