@@ -66,15 +66,16 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 | `tests/test_risk_engine.py` | 14/14 with fix; 3 new tests fail on old code |
 | `tests/test_tournament_pbo.py` | 14/14 (6m28s wall) |
 | Focused T9 set (pbo + validation + parameter sensitivity) | 31/31 |
-| Full suite (background, final) | see `baseline_full.log` / result below |
+| Full suite (background, final, unbroken) | EXIT:0, 100%, 0 F/E, 272 collected; skip count not recoverable from truncated log (`docs/BASELINE_2026-12-21.md`) |
+| Read-only degradation monitoring | `monitoring/degradation.py` + 15 tests; 5 fail when detection is disabled |
 | Known slow test | `test_run_cycle_retains_coverage_rejection_when_registry_db_fails` ~62s (passes; low CPU, I/O-bound) |
 | Host constraint | C: ~13 GB free; full suite runtime is dominated by heavy backtests, not a hang |
 
 ## Open risks
 
 - Full-suite wall time exceeds 10 minutes on this host; segment-wise runs are green, but a single uninterrupted run is the preferred
-  baseline record; a final-code `--timeout=300` run is in background for exact counts.
-- T8/T7 independent re-review still pending before those items are closed.
-- A6/A7/A11 remain open (see NEXT_ACTIONS).
+  baseline record; the final unbroken `--timeout=300` run completed EXIT:0 (see baseline record).
+- T7/T8 re-review complete (`docs/T7_T8_REVIEW.md`); no open defects.
+- A6 remains open (owner decision, `docs/A6_PROMOTION_GATE_DECISION.md`); A5/A7/A8/A9/A10/A11 fixed.
 - `data/`, `.idea/`, `.mypy_cache/`, and `.git.bak-before-doc-reconciliation-.../`
   remain untracked; they were not modified or deleted.
