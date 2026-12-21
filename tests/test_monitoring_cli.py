@@ -1,0 +1,91 @@
+"""Tests for the monitoring CLI (read-only, exit-code contract)."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from apex.monitoring.cli import main
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _candidate(**overrides):
+    candidate = {
+        "candidate_id": "c1",
+        "hypothesis_id": "h1",
+        "title": "test",
+        "lifecycle": "PAPER_TRADING",
+        "rank": 1,
+        "summary": {"sharpe": 1.0, "max_drawdown": -0.15},
+        "dsr": {"dsr": 0.90},
+        "pbo": {"pbo": 0.30},
+    }
+    candidate.update(overrides)
+    return candidate
+
+
+def _write(tmp_path, manifest_candidates, baseline):
+    manifest = tmp_path / "manifest.json"
+    baseline_path = tmp_path / "baseline.json"
+    manifest.write_text(json.dumps({"candidates": list(manifest_candidates)}))
+    baseline_path.write_text(json.dumps(baseline))
+    return manifest, baseline_path
+
+
+BASELINE = {"sharpe": 1.0, "dsr": 0.90, "max_drawdown": 0.15, "pbo": 0.30}
+
+
+def test_cli_ok(tmp_path, capsys):
+    manifest, baseline_path = _write(tmp_path, [_candidate()], BASELINE)
+    code = main([str(manifest), str(baseline_path)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "status: ok" in out
+
+
+def test_cli_degraded(tmp_path, capsys):
+    manifest, baseline_path = _write(
+        tmp_path, [_candidate(summary={"sharpe": 0.20, "max_drawdown": -0.15})], BASELINE
+    )
+    code = main([str(manifest), str(baseline_path)])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "status: degraded" in out
+
+
+def test_cli_insufficient_data(tmp_path, capsys):
+    manifest, baseline_path = _write(
+        tmp_path, [_candidate(lifecycle="REJECTED", rejection_reason="failed")], BASELINE
+    )
+    code = main([str(manifest), str(baseline_path)])
+    out = capsys.readouterr().out
+    assert code == 3
+    assert "status: insufficient_data" in out
+
+
+def test_cli_json_output(tmp_path, capsys):
+    manifest, baseline_path = _write(tmp_path, [_candidate()], BASELINE)
+    code = main([str(manifest), str(baseline_path), "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["status"] == "ok"
+    assert set(payload["evaluated"]) == {"sharpe", "dsr", "pbo", "max_drawdown"}
+
+
+def test_cli_missing_file_returns_error(tmp_path, capsys):
+    code = main([str(tmp_path / "missing.json"), str(tmp_path / "baseline.json")])
+    assert code == 2
+    assert "error:" in capsys.readouterr().err
+
+
+def test_module_entry_point(tmp_path):
+    manifest, baseline_path = _write(tmp_path, [_candidate()], BASELINE)
+    result = subprocess.run(
+        [sys.executable, "-m", "apex.monitoring", str(manifest), str(baseline_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+    assert "status: ok" in result.stdout

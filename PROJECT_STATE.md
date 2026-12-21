@@ -95,3 +95,4 @@ in this environment; the segmented runs above are the verification record.
 - Audit closure (2026-12-21): A5/A7/A8/A9/A10/A11 fixed and merged (`5bc90b1`, `7aff832`, `bad83ac`); A6 remains OPEN as an owner decision — `docs/A6_PROMOTION_GATE_DECISION.md`.
 - Read-only degradation monitoring (2026-12-21): `src/apex/monitoring/degradation.py`, 15 tests, mutation-checked; detection only (no promotion, registry mutation, or orders).
 - Manifest-level degradation checks (2026-12-21): `monitoring/manifest.py`, 9 tests; rejects no-eligible-manifest and no-comparable-baseline.
+- Monitoring CLI (2026-12-21): `python -m apex.monitoring MANIFEST BASELINE`, exit 0/1/3/2; read-only; 6 tests.
