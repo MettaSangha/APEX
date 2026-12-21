@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 
+import numpy as np
 import pytest
 
-from apex.tournament.pipeline import _pbo_status, run_cycle
+import apex.tournament.pipeline as pipeline_module
+
+from apex.registry import ExperimentRegistry
+from apex.tournament.pipeline import _pbo_status, run_cycle, fold_variant_metrics as original_fold_variant_metrics
+from apex.tournament.research import build_hypotheses as build_hypotheses_impl
+from apex.tournament.stats import deflated_sharpe_ratio as tournament_dsr
 
 
 @pytest.mark.parametrize(
@@ -80,3 +87,495 @@ def test_run_cycle_marks_pbo_not_evaluable_for_two_folds_and_min_folds(tmp_path)
         assert candidate["statistical"]["pbo_evaluated"] is False
         assert candidate["statistical"]["pass"] is False
         assert "PBO not evaluable" in candidate["rejection_reason"]
+
+
+def _assert_t7_reconciliation(manifest: dict, coverage_rejected_ids: set[str]) -> None:
+    """Assert the T7 research-universe/MT counts reconcile and exclude rejects."""
+    universe = manifest["research_universe"]
+    mt = manifest["multiple_testing"]
+    candidates = manifest["candidates"]
+    rejected = manifest["rejected_candidates"]
+    assert universe["hypothesis_count"] == len(build_hypotheses_impl())
+    assert universe["candidate_count"] == len(candidates) + len(rejected)
+    assert universe["candidate_count"] == universe["hypothesis_count"]
+    assert (
+        universe["eligible_candidate_count"]
+        + universe["validation_rejected_candidate_count"]
+        + universe["coverage_rejected_hypothesis_count"]
+        == universe["candidate_count"]
+    )
+    assert universe["rejected_candidate_count"] == (
+        universe["validation_rejected_candidate_count"]
+        + universe["coverage_rejected_hypothesis_count"]
+    )
+    assert universe["coverage_rejected_hypothesis_count"] == len(rejected)
+    assert universe["coverage_rejection_count"] == len(manifest["coverage_rejections"])
+    for key in (
+        "hypothesis_count",
+        "candidate_count",
+        "eligible_candidate_count",
+        "validation_rejected_candidate_count",
+        "coverage_rejected_hypothesis_count",
+        "coverage_rejection_count",
+    ):
+        assert mt[key] == universe[key]
+    assert mt["rejected_hypothesis_count"] == universe["rejected_candidate_count"]
+    assert mt["n_tests"] == len(candidates)
+    candidate_ids = {candidate["hypothesis_id"] for candidate in candidates}
+    rejected_ids = {record["hypothesis_id"] for record in rejected}
+    assert candidate_ids.isdisjoint(coverage_rejected_ids)
+    assert rejected_ids == set(coverage_rejected_ids)
+    for hypothesis_id in coverage_rejected_ids:
+        assert hypothesis_id not in mt["p_values"]
+        assert hypothesis_id not in mt["rejected_holm_bh"]
+
+
+def test_run_cycle_retains_coverage_rejected_hypothesis(tmp_path, monkeypatch):
+    """T7: a coverage-rejected hypothesis stays in the registry and manifest."""
+    target = build_hypotheses_impl()[0]
+
+    def forced_invalid(panel, variant, fold, **kwargs):
+        if variant.hypothesis_id == target.id and int(fold["fold_id"]) == 1:
+            return {
+                "fold_id": int(fold["fold_id"]),
+                "valid": False,
+                "error": "forced coverage rejection",
+            }
+        return original_fold_variant_metrics(panel, variant, fold, **kwargs)
+
+    monkeypatch.setattr("apex.tournament.pipeline.fold_variant_metrics", forced_invalid)
+    config = {
+        "cycle": 9201,
+        "cycle_id": "TEST-T7-REJECTED",
+        "experiment_name": "APEX-TEST-T7-REJECTED",
+        "registry_path": str(tmp_path / "registry.sqlite3"),
+        "output_dir": str(tmp_path / "reports"),
+        "bars": 1000,
+        "symbols": ["AAA/USD", "BBB/USD"],
+        "timeframe": "1h",
+        "seed": 2,
+        "folds": 4,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 10,
+        "bootstrap_block": 10,
+        "min_folds": 3,
+    }
+
+    result = run_cycle(config)
+    manifest = json.loads(
+        (tmp_path / "reports" / "TEST-T7-REJECTED" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    rejected = [
+        record
+        for record in result["rejected_candidates"]
+        if record["hypothesis_id"] == target.id
+    ]
+    assert len(rejected) == 1
+    rejected = rejected[0]
+    assert rejected["lifecycle"] == "REJECTED"
+    assert rejected["missing_fold_ids"] == [1]
+    assert rejected["coverage"]["missing_fold_ids"] == [1]
+    assert rejected["coverage"]["all_fold_ids"] == [1, 2, 3, 4]
+    assert rejected["coverage"]["selected_fold_ids"] == [2, 3, 4]
+    assert rejected["coverage"]["selected_record_count"] == 3
+    assert rejected["coverage"]["first_error"] == "forced coverage rejection"
+    fold1 = next(
+        fold for fold in rejected["coverage"]["per_fold"] if fold["fold_id"] == 1
+    )
+    assert fold1["selected_variant_id"] is None
+    assert fold1["error"] == "forced coverage rejection"
+    assert fold1["attempted_variant_ids"]
+    assert fold1["valid_variant_ids"] == []
+    assert "missing folds 1" in rejected["rejection_reason"]
+    assert rejected["registry_run_id"]
+    assert rejected["registry_error"] is None
+    assert target.id in manifest["coverage_rejections"]
+    manifest_rejected = next(
+        record
+        for record in manifest["rejected_candidates"]
+        if record["hypothesis_id"] == target.id
+    )
+    assert manifest_rejected["coverage"] == rejected["coverage"]
+    _assert_t7_reconciliation(manifest, {target.id})
+    assert target.id not in {candidate["hypothesis_id"] for candidate in manifest["candidates"]}
+
+    with ExperimentRegistry(tmp_path / "registry.sqlite3") as registry:
+        run = registry.get_run(rejected["registry_run_id"])
+        assert run.status == "REJECTED"
+        assert run.metrics["hypothesis_id"] == target.id
+        assert run.metrics["coverage"]["missing_fold_ids"] == [1]
+        assert run.metrics["coverage"]["first_error"] == "forced coverage rejection"
+        assert run.metrics["coverage"]["per_fold"][0]["error"] == "forced coverage rejection"
+        assert run.metrics["lifecycle"] == "REJECTED"
+
+    evidence = json.loads(
+        (
+            tmp_path
+            / "reports"
+            / "TEST-T7-REJECTED"
+            / "evidence"
+            / "rejected_candidates.json"
+        ).read_text(encoding="utf-8")
+    )
+    evidence_record = next(
+        record for record in evidence if record["hypothesis_id"] == target.id
+    )
+    assert evidence_record["registry_run_id"]
+    assert evidence_record["coverage"]["first_error"] == "forced coverage rejection"
+
+
+def test_run_cycle_retains_coverage_rejection_when_registry_db_fails(
+    tmp_path, monkeypatch
+):
+    """T7: a registry DB failure retains the rejected record and warning."""
+    target = build_hypotheses_impl()[0]
+
+    def forced_invalid(panel, variant, fold, **kwargs):
+        if variant.hypothesis_id == target.id and int(fold["fold_id"]) == 1:
+            return {
+                "fold_id": int(fold["fold_id"]),
+                "valid": False,
+                "error": "forced coverage rejection",
+            }
+        return original_fold_variant_metrics(panel, variant, fold, **kwargs)
+
+    monkeypatch.setattr("apex.tournament.pipeline.fold_variant_metrics", forced_invalid)
+    original_record_run = ExperimentRegistry.record_run
+
+    def failing_record_run(self, experiment_id, **kwargs):
+        if kwargs.get("config", {}).get("selection") == "coverage rejection":
+            raise sqlite3.OperationalError("forced db failure")
+        return original_record_run(self, experiment_id, **kwargs)
+
+    monkeypatch.setattr(ExperimentRegistry, "record_run", failing_record_run)
+    config = {
+        "cycle": 9202,
+        "cycle_id": "TEST-T7-REGISTRY-FAILURE",
+        "experiment_name": "APEX-TEST-T7-REGISTRY-FAILURE",
+        "registry_path": str(tmp_path / "registry.sqlite3"),
+        "output_dir": str(tmp_path / "reports"),
+        "bars": 1000,
+        "symbols": ["AAA/USD", "BBB/USD"],
+        "timeframe": "1h",
+        "seed": 2,
+        "folds": 4,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 10,
+        "bootstrap_block": 10,
+        "min_folds": 3,
+    }
+
+    result = run_cycle(config)
+    manifest = json.loads(
+        (
+            tmp_path
+            / "reports"
+            / "TEST-T7-REGISTRY-FAILURE"
+            / "manifest.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert result["status"] == "COMPLETED_WITH_REGISTRY_WARNING"
+    assert manifest["status"] == "COMPLETED_WITH_REGISTRY_WARNING"
+    rejected = next(
+        record
+        for record in result["rejected_candidates"]
+        if record["hypothesis_id"] == target.id
+    )
+    assert rejected["registry_run_id"] is None
+    assert "OperationalError" in rejected["registry_error"]
+    assert rejected["coverage"]["first_error"] == "forced coverage rejection"
+    assert any(
+        warning["scope"] == "rejected_candidate"
+        and warning["hypothesis_id"] == target.id
+        for warning in manifest["registry_warnings"]
+    )
+    _assert_t7_reconciliation(manifest, {target.id})
+    evidence = json.loads(
+        (
+            tmp_path
+            / "reports"
+            / "TEST-T7-REGISTRY-FAILURE"
+            / "evidence"
+            / "rejected_candidates.json"
+        ).read_text(encoding="utf-8")
+    )
+    evidence_record = next(
+        record for record in evidence if record["hypothesis_id"] == target.id
+    )
+    assert evidence_record["registry_run_id"] is None
+    assert "OperationalError" in evidence_record["registry_error"]
+    assert evidence_record["coverage"]["first_error"] == "forced coverage rejection"
+
+
+def test_run_cycle_multiple_coverage_rejections_reconcile_and_exclude_from_mt(
+    tmp_path, monkeypatch
+):
+    """T7: multiple coverage rejections reconcile and stay out of MT."""
+    targets = {"H-ALPHA-001", "H-ALPHA-002"}
+    control = "H-ALPHA-005"
+
+    def forced_metrics(panel, variant, fold, **kwargs):
+        metrics = original_fold_variant_metrics(panel, variant, fold, **kwargs)
+        if variant.hypothesis_id in targets and int(fold["fold_id"]) == 1:
+            return {
+                "fold_id": int(fold["fold_id"]),
+                "valid": False,
+                "error": "forced coverage rejection",
+            }
+        if variant.hypothesis_id == control and metrics.get("valid"):
+            fold_id = int(fold["fold_id"])
+            fold_sharpe = {1: 8.0, 2: 7.0, 3: 8.0, 4: 6.0, 5: 7.0, 6: 6.0}.get(
+                fold_id, 6.0
+            )
+            metrics["train_sharpe"] = fold_sharpe
+            metrics["test_sharpe"] = fold_sharpe
+            metrics["test_total_return"] = 0.5 * fold_sharpe
+            metrics["test_max_drawdown"] = -1.0
+            metrics["test_trades"] = 100
+            original_returns = list(metrics.get("test_returns", []))
+            if original_returns:
+                metrics["test_returns"] = [0.002] * len(original_returns)
+                metrics["test_total_return"] = 0.002 * len(original_returns)
+        elif variant.hypothesis_id == "H-ALPHA-006" and metrics.get("valid"):
+            fold_id = int(fold["fold_id"])
+            fold_sharpe = {1: 1.0, 2: 2.0, 3: 1.0, 4: 2.0, 5: 1.0, 6: 2.0}.get(
+                fold_id, 1.5
+            )
+            metrics["train_sharpe"] = fold_sharpe
+            metrics["test_sharpe"] = fold_sharpe
+            metrics["test_total_return"] = 0.1 * fold_sharpe
+            metrics["test_max_drawdown"] = -1.0
+            metrics["test_trades"] = 100
+        return metrics
+
+    monkeypatch.setattr(
+        "apex.tournament.pipeline.fold_variant_metrics", forced_metrics
+    )
+    original_adversarial = pipeline_module._adversarial_audit
+
+    def forced_adversarial(summary, stress, fold_sharpes, sensitivity, limits):
+        # The synthetic baseline does not produce a candidate that survives the
+        # adversarial audit.  Require a candidate whose fold Sharpes are all
+        # >= 6 (the injected control), rather than a single >= 6 fold, so the
+        # mixed eligible/coverage-rejected lifecycle path is exercised without
+        # accidentally flagging another candidate.
+        observed_values = list(fold_sharpes.values())
+        if observed_values and min(observed_values) >= 6.0 and max(observed_values) >= 8.0:
+            return {
+                "challenge": "injected control",
+                "survived": True,
+                "passed": True,
+            }
+        return original_adversarial(
+            summary, stress, fold_sharpes, sensitivity, limits
+        )
+
+    monkeypatch.setattr(
+        "apex.tournament.pipeline._adversarial_audit", forced_adversarial
+    )
+    config = {
+        "cycle": 9206,
+        "cycle_id": "TEST-T7-MULTI",
+        "experiment_name": "APEX-TEST-T7-MULTI",
+        "registry_path": str(tmp_path / "registry.sqlite3"),
+        "output_dir": str(tmp_path / "reports"),
+        "bars": 1200,
+        "symbols": ["AAA/USD", "BBB/USD"],
+        "timeframe": "1h",
+        "seed": 3,
+        "folds": 6,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 100,
+        "bootstrap_block": 10,
+        "min_folds": 4,
+    }
+
+    result = run_cycle(config)
+    manifest = json.loads(
+        (tmp_path / "reports" / "TEST-T7-MULTI" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    rejected_ids = {
+        record["hypothesis_id"] for record in manifest["rejected_candidates"]
+    }
+    assert rejected_ids == targets
+    assert manifest["research_universe"]["coverage_rejected_hypothesis_count"] == 2
+    _assert_t7_reconciliation(manifest, targets)
+    assert manifest["research_universe"]["eligible_candidate_count"] >= 1
+    control_candidate = next(
+        candidate
+        for candidate in manifest["candidates"]
+        if candidate["hypothesis_id"] == control
+    )
+    assert control_candidate["lifecycle"] == "CONDITIONALLY_ACCEPTED"
+    assert control in manifest["multiple_testing"]["rejected_holm_bh"]
+    assert control_candidate["statistical"]["multiple_testing_rejected"] is False
+    assert any(
+        candidate["lifecycle"] != "REJECTED"
+        for candidate in manifest["candidates"]
+    )
+    h006 = next(
+        (
+            candidate
+            for candidate in manifest["candidates"] + manifest["rejected_candidates"]
+            if candidate["hypothesis_id"] == "H-ALPHA-006"
+        ),
+        None,
+    )
+    assert h006 is not None
+    assert h006["lifecycle"] == "REJECTED"
+    for rejected in result["rejected_candidates"]:
+        assert rejected["coverage"]["first_error"] == "forced coverage rejection"
+        assert rejected["coverage"]["per_fold"][0]["selected_variant_id"] is None
+    with ExperimentRegistry(tmp_path / "registry.sqlite3") as registry:
+        for hypothesis_id in targets:
+            record = next(
+                candidate
+                for candidate in manifest["rejected_candidates"]
+                if candidate["hypothesis_id"] == hypothesis_id
+            )
+            run = registry.get_run(record["registry_run_id"])
+            assert run.status == "REJECTED"
+            assert run.metrics["hypothesis_id"] == hypothesis_id
+            assert run.metrics["coverage"]["first_error"] == "forced coverage rejection"
+
+
+def test_tournament_dsr_normal_approximation_fallback_and_trial_sensitivity() -> None:
+    """T9 closure: document approximation, exercise fallback and trial sensitivity.
+
+    The tournament DSR uses a normal approximation to E[max]; ``sr_variance`` is
+    a reported observed-variance diagnostic/fallback.  This test pins the
+    fallback and the trial-count sensitivity without changing the statistical
+    formula.  A formula change requires independent statistical review.
+    """
+    returns = np.array(
+        [0.001 + 0.00015 * np.sin(i / 7.0) + 0.00005 * np.cos(i / 3.0) for i in range(240)]
+    )
+    mean = float(np.mean(returns))
+    std = float(np.std(returns, ddof=1))
+    assert std > 0
+    observed = mean / std
+    centered = (returns - mean) / std
+    skew = float(np.mean(centered**3))
+    kurtosis = float(np.mean(centered**4))
+
+    one = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=1,
+        skew=skew,
+        kurtosis=kurtosis,
+    )
+    many = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=50,
+        skew=skew,
+        kurtosis=kurtosis,
+    )
+    fallback = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=None,
+    )
+    finite = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=1e-6,
+    )
+    invalid = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=float("nan"),
+    )
+    zero = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=0.0,
+    )
+    negative = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=10,
+        skew=skew,
+        kurtosis=kurtosis,
+        sr_variance=-1.0,
+    )
+
+    assert one["evaluated"] is True
+    assert 0.0 <= one["dsr"] <= 1.0
+    assert many["dsr"] <= one["dsr"]
+    assert many["n_trials"] == 50
+    assert fallback["evaluated"] is True
+    assert fallback["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
+    assert finite["evaluated"] is True
+    assert finite["sr_variance"] == pytest.approx(1e-6)
+    assert invalid["evaluated"] is True
+    assert invalid["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
+    assert zero["evaluated"] is True
+    assert zero["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
+    assert negative["evaluated"] is True
+    assert negative["sr_variance"] == pytest.approx(max(observed**2, 1e-12))
+    # The docstring says sr_variance is a reported/fallback-only diagnostic:
+    # for the same observed/skew/kurtosis/trials, it must not move z/DSR.
+    assert fallback["z"] == pytest.approx(finite["z"])
+    assert fallback["dsr"] == pytest.approx(finite["dsr"])
+    # n_trials=2 is the code's max(n_trials, 2) boundary.
+    two = tournament_dsr(
+        observed,
+        n_observations=len(returns),
+        n_trials=2,
+        skew=skew,
+        kurtosis=kurtosis,
+    )
+    assert two["evaluated"] is True
+    assert 0.0 <= two["dsr"] <= 1.0
+    assert two["dsr"] <= one["dsr"]
+
+
+def test_validation_rejection_reasons_uses_candidate_level_mt_flag():
+    """F1: MT reason follows the candidate, not the family-level evaluated flag."""
+    from apex.tournament.pipeline import _validation_rejection_reasons
+
+    common = {
+        "pre_mt_pass": True,
+        "pbo_evaluable": True,
+        "pbo_reason": "",
+        "mt_rejected": True,
+        "mt_not_evaluated": True,
+        "risk_passed": True,
+        "adversarial_survived": True,
+        "dsr_evaluated": True,
+    }
+    assert _validation_rejection_reasons(**common) == [
+        "multiple testing not evaluable"
+    ]
+
+    common["mt_not_evaluated"] = False
+    assert _validation_rejection_reasons(**common) == [
+        "multiple testing: not significant after Holm/BH"
+    ]
+
+    common["pre_mt_pass"] = False
+    assert _validation_rejection_reasons(**common) == [
+        "statistical significance/DSR/PBO",
+        "multiple testing: not significant after Holm/BH",
+    ]

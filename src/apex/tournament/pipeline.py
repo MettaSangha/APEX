@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import sqlite3
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -109,6 +110,221 @@ def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(_jsonable(payload), indent=2, sort_keys=True), encoding="utf-8")
     temporary.replace(path)
+
+
+def _atomic_write_jsonl(path: Path, rows: Iterable[Mapping[str, Any]]) -> None:
+    """Atomically write newline-delimited JSON, leaving no partial row file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        for row in rows:
+            handle.write(json.dumps(_jsonable(row), sort_keys=True) + "\n")
+    temporary.replace(path)
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _evidence_files(output_root: Path) -> list[Path]:
+    """Return the files whose bytes make a cycle complete, in stable order."""
+    files: list[Path] = []
+    candidates = output_root / "candidates.json"
+    if candidates.is_file():
+        files.append(candidates)
+    evidence_dir = output_root / "evidence"
+    if evidence_dir.is_dir():
+        files.extend(
+            sorted(
+                path
+                for path in evidence_dir.iterdir()
+                if path.is_file()
+                and path.suffix in {".json", ".jsonl"}
+                and not path.name.endswith(".tmp")
+            )
+        )
+    return sorted(files, key=lambda path: path.relative_to(output_root).as_posix())
+
+
+def _compute_evidence_digest(
+    output_root: Path,
+) -> tuple[str, dict[str, str]]:
+    """Hash the relative path and content of every evidence file."""
+    files = _evidence_files(output_root)
+    if not files:
+        raise RuntimeError("no evidence files to hash")
+    digest = hashlib.sha256()
+    files_digest: dict[str, str] = {}
+    for path in files:
+        relative = path.relative_to(output_root).as_posix()
+        file_digest = _sha256_file(path)
+        files_digest[relative] = file_digest
+        digest.update(relative.encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(file_digest.encode("ascii"))
+        digest.update(b"\n")
+    return digest.hexdigest(), files_digest
+
+
+def _manifest_payload_digest(manifest: Mapping[str, Any]) -> str:
+    """Digest the manifest's authoritative payload, excluding integrity fields.
+
+    The evidence digest covers candidates/evidence files; this digest covers
+    the manifest's embedded candidates/ranking/fold_results/coverage/MT data and
+    the duplicate completion metadata so accidental edits are detected. It is
+    tamper-evident for accidental/crash consistency, not a signature: a local
+    writer that can recompute both digests can make a tampered manifest
+    self-consistent. Integrity fields and diagnostic timestamps are excluded and
+    are themselves covered by the evidence/completion checks or the FAILED status.
+    """
+    excluded = {
+        "manifest_payload_digest",
+        "evidence_digest",
+        "evidence_files",
+        "completed_at",
+        "failure_at",
+        "failure_reason",
+        "evidence_status",
+    }
+    payload = {key: value for key, value in manifest.items() if key not in excluded}
+    canonical = json.dumps(_jsonable(payload), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def manifest_completion_status(output_root: str | Path) -> dict[str, Any]:
+    """Report manifest completion and evidence integrity.
+
+    ``complete`` is strict: it is true only for status ``COMPLETED`` with a
+    valid payload and evidence digest. ``COMPLETED_WITH_REGISTRY_WARNING`` has
+    ``evidence_intact`` true when its payload/evidence verify but ``complete``
+    false, so consumers that gate on ``complete`` cannot mistake a registry
+    warning for a clean completion.
+
+    This is a read-only check; it does not modify or delete outputs.
+    """
+    root = Path(output_root)
+    manifest_path = root / "manifest.json"
+    if not manifest_path.is_file():
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": "MISSING",
+            "reason": "manifest.json missing",
+        }
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": "INVALID_MANIFEST",
+            "reason": f"{type(exc).__name__}: {exc}",
+        }
+    if not isinstance(manifest, dict):
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": "INVALID_MANIFEST",
+            "reason": "manifest.json is not a JSON object",
+        }
+    status = manifest.get("status")
+    if status not in {"COMPLETED", "COMPLETED_WITH_REGISTRY_WARNING"}:
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": str(status),
+            "reason": "manifest is not completed",
+        }
+    expected_payload = manifest.get("manifest_payload_digest")
+    if not expected_payload:
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": status,
+            "reason": "manifest lacks payload digest",
+        }
+    if _manifest_payload_digest(manifest) != expected_payload:
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": status,
+            "reason": "manifest payload digest mismatch",
+            "expected_manifest_payload_digest": expected_payload,
+            "actual_manifest_payload_digest": _manifest_payload_digest(manifest),
+        }
+    expected_digest = manifest.get("evidence_digest")
+    expected_files = manifest.get("evidence_files")
+    if not expected_digest or not isinstance(expected_files, dict) or not expected_files:
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": status,
+            "reason": "manifest lacks evidence digest/files",
+        }
+    try:
+        digest, files = _compute_evidence_digest(root)
+    except (OSError, RuntimeError) as exc:
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": status,
+            "reason": f"evidence unreadable: {exc}",
+        }
+    if digest != expected_digest or files != expected_files:
+        return {
+            "complete": False,
+            "evidence_intact": False,
+            "status": status,
+            "reason": "evidence digest/file set mismatch",
+            "expected_evidence_digest": expected_digest,
+            "actual_evidence_digest": digest,
+        }
+    warning_ids = manifest.get("registry_warning_ids") or []
+    missing_ids = manifest.get("registry_missing_run_ids") or []
+    return {
+        "complete": status == "COMPLETED",
+        "evidence_intact": True,
+        "status": status,
+        "manifest_payload_digest": expected_payload,
+        "evidence_digest": digest,
+        "evidence_files": files,
+        "registry_warning_ids": warning_ids,
+        "registry_missing_run_ids": missing_ids,
+        "registry_warning_count": manifest.get(
+            "registry_warning_count", len(warning_ids)
+        ),
+    }
+
+
+def _missing_registry_runs(
+    registry: ExperimentRegistry, candidates: Iterable[Mapping[str, Any]]
+) -> list[str]:
+    """Return candidate IDs whose registry run is absent/invalid.
+
+    A REJECTED candidate with a registry_error and no run id is exempt: its
+    write failed, so there is no run to read. Any candidate with a run id must
+    be readable, including a REJECTED candidate whose run exists but cannot be
+    read; accepted/conditionally-accepted candidates without a run id are
+    missing. The caller decides whether a missing run is a hard failure.
+    """
+    missing: list[str] = []
+    for candidate in candidates:
+        candidate_id = str(candidate.get("candidate_id"))
+        run_id = candidate.get("registry_run_id")
+        if not run_id:
+            if candidate.get("registry_error") and candidate.get("lifecycle") == "REJECTED":
+                continue
+            missing.append(candidate_id)
+            continue
+        try:
+            registry.get_run(str(run_id))
+        except Exception:
+            missing.append(candidate_id)
+    return missing
 
 
 def _cycle_id(config: Mapping[str, Any]) -> str:
@@ -344,8 +560,44 @@ def _fold_result(
         run_prefix=run_prefix,
     )
     if not isinstance(result, dict) or not result.get("valid"):
-        return {"valid": False, "error": "variant did not produce valid fold metrics"}
+        error = (
+            result.get("error")
+            if isinstance(result, dict) and result.get("error")
+            else "variant did not produce valid fold metrics"
+        )
+        return {"valid": False, "error": error}
     return result
+
+
+def _validation_rejection_reasons(
+    *,
+    pre_mt_pass: bool,
+    pbo_evaluable: bool,
+    pbo_reason: str,
+    mt_rejected: bool,
+    mt_not_evaluated: bool,
+    risk_passed: bool,
+    adversarial_survived: bool,
+    dsr_evaluated: bool,
+) -> list[str]:
+    reasons: list[str] = []
+    if not pre_mt_pass:
+        reasons.append(
+            "statistical significance/DSR/PBO" if pbo_evaluable else "statistical significance/DSR"
+        )
+    if not pbo_evaluable:
+        reasons.append(f"PBO not evaluable: {pbo_reason}")
+    if mt_rejected:
+        reasons.append(
+            "multiple testing not evaluable" if mt_not_evaluated else "multiple testing: not significant after Holm/BH"
+        )
+    if not risk_passed:
+        reasons.append("risk limits")
+    if not adversarial_survived:
+        reasons.append("adversarial challenge")
+    if not dsr_evaluated:
+        reasons.append("DSR evaluated")
+    return reasons
 
 
 def _stress_metrics(
@@ -406,7 +658,12 @@ def _stress_metrics(
     }
 
 
-def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality) -> dict[str, Any]:
+def _data_audit(
+    panel: Panel,
+    folds: list[dict[str, Any]],
+    quality: DataQuality,
+    expected_fold_ids: Iterable[int] | None = None,
+) -> dict[str, Any]:
     fold_checks = []
     for fold in folds:
         fold_checks.append(
@@ -432,6 +689,20 @@ def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality)
         for fold in folds
     )
     fold_ids = [int(fold["fold_id"]) for fold in folds]
+    fold_ids_set = set(fold_ids)
+    expected_ids_set = (
+        None if expected_fold_ids is None else {int(value) for value in expected_fold_ids}
+    )
+    missing_expected_folds = (
+        sorted(expected_ids_set - fold_ids_set)
+        if expected_ids_set is not None
+        else []
+    )
+    unexpected_folds = (
+        sorted(fold_ids_set - expected_ids_set)
+        if expected_ids_set is not None
+        else []
+    )
     ordered_fold_ids = sorted(fold_ids)
     contiguous_ids = bool(ordered_fold_ids) and all(
         ordered_fold_ids[index] + 1 == ordered_fold_ids[index + 1]
@@ -460,6 +731,8 @@ def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality)
         },
         "provenance_rows_by_symbol": provenance_rows,
         "duplicate_folds": len(fold_ids) - len(set(fold_ids)),
+        "missing_expected_folds": bool(missing_expected_folds),
+        "unexpected_folds": bool(unexpected_folds),
         "ordered_folds": all(
             folds[index]["test_end"] <= folds[index + 1]["test_start"]
             for index in range(len(folds) - 1)
@@ -479,6 +752,10 @@ def _data_audit(panel: Panel, folds: list[dict[str, Any]], quality: DataQuality)
             failures.append(key)
     if checks["duplicate_folds"] != 0:
         failures.append("duplicate_folds")
+    if checks["missing_expected_folds"]:
+        failures.append("missing_expected_folds")
+    if checks["unexpected_folds"]:
+        failures.append("unexpected_folds")
     if not len(folds):
         failures.append("no_folds")
     if not quality.passed:
@@ -660,6 +937,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     _atomic_write_json(manifest_path, manifest)
 
     registry = ExperimentRegistry(config["registry_path"])
+    evidence_complete = False
     try:
         try:
             experiment = registry.get_experiment(config["experiment_name"])
@@ -680,7 +958,12 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             embargo=config["embargo"],
             fold_bounds=config.get("fold_bounds"),
         )
-        data_audit = _data_audit(panel, folds, quality)
+        data_audit = _data_audit(
+            panel,
+            folds,
+            quality,
+            expected_fold_ids=set(range(1, int(config["folds"]) + 1)),
+        )
         manifest["folds"] = folds
         manifest["data_audit"] = data_audit
         pbo_status = _pbo_status(len(folds), int(config["min_folds"]))
@@ -718,6 +1001,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         candidate_fold_records: dict[str, list[dict[str, Any]]] = {
             hypothesis.id: [] for hypothesis in hypotheses
         }
+        candidate_attempted_records: dict[str, list[dict[str, Any]]] = {
+            hypothesis.id: [] for hypothesis in hypotheses
+        }
         baseline_fold_records: list[dict[str, Any]] = []
         hypothesis_by_variant = {
             variant.id: variant.hypothesis_id for variant in variants
@@ -741,6 +1027,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     run_prefix=f"{cycle_id}-{fold['fold_id']}",
                 )
                 fold_metrics[variant.id] = metrics
+                candidate_attempted_records[variant.hypothesis_id].append(
+                    {
+                        "fold_id": fold["fold_id"],
+                        "variant_id": variant.id,
+                        "valid": bool(metrics.get("valid")),
+                        "error": None if metrics.get("valid") else metrics.get("error"),
+                        "test_sharpe": _safe_float(metrics.get("test_sharpe")),
+                    }
+                )
             baseline_metrics = _fold_result(
                 panel,
                 baseline,
@@ -983,7 +1278,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "error": stress_error or "stress evidence is incomplete",
                 }
 
-            # Parameter sensitivity: the selected walk-forward fold evidence
+# Parameter sensitivity: the selected walk-forward fold evidence
             # is the validation sample. The full parameter grid is reported,
             # but a non-selected variant missing a fold must not veto a
             # complete selected coverage, and grid dispersion includes poor
@@ -1001,6 +1296,10 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             if coverage_error is not None:
                 coverage_rejections[hypothesis.id] = coverage_error
                 continue
+            sensitivity["incomplete_variant_coverage"] = {
+                **sensitivity["selected_incomplete_variants"],
+                **sensitivity["non_selected_incomplete_variants"],
+            }
 
             regime = stats_lib.regime_metrics(
                 oos_returns,
@@ -1068,6 +1367,135 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             }
             candidates.append(candidate)
 
+        # T7: retain coverage-rejected hypotheses as rejected lifecycle
+        # records with structured coverage evidence and a registry run.  They
+        # are intentionally excluded from eligible ranking/multiple-testing
+        # p-values but remain part of the auditable research universe.
+        rejected_candidates: list[dict[str, Any]] = []
+        registry_warnings: list[dict[str, str]] = []
+        for hypothesis in hypotheses:
+            reason = coverage_rejections.get(hypothesis.id)
+            if reason is None:
+                continue
+            records = candidate_fold_records.get(hypothesis.id, [])
+            selected_for_rejection = [record for record in records if record.get("selected")]
+            selected_fold_ids = {int(record["fold_id"]) for record in selected_for_rejection}
+            attempted_records = candidate_attempted_records.get(hypothesis.id, [])
+            per_fold_evidence: list[dict[str, Any]] = []
+            for fold_id in sorted(all_fold_ids):
+                fold_attempts = [
+                    record for record in attempted_records if int(record["fold_id"]) == fold_id
+                ]
+                fold_selected = next(
+                    (
+                        record
+                        for record in selected_for_rejection
+                        if int(record["fold_id"]) == fold_id
+                    ),
+                    None,
+                )
+                per_fold_evidence.append(
+                    {
+                        "fold_id": fold_id,
+                        "attempted_variant_ids": sorted(
+                            {str(record["variant_id"]) for record in fold_attempts}
+                        ),
+                        "valid_variant_ids": sorted(
+                            {
+                                str(record["variant_id"])
+                                for record in fold_attempts
+                                if record.get("valid")
+                            }
+                        ),
+                        "selected_variant_id": (
+                            str(fold_selected["variant_id"]) if fold_selected else None
+                        ),
+                        "error": next(
+                            (
+                                record.get("error")
+                                for record in fold_attempts
+                                if not record.get("valid") and record.get("error")
+                            ),
+                            None,
+                        ),
+                    }
+                )
+            first_error = next(
+                (
+                    record.get("error")
+                    for record in attempted_records
+                    if not record.get("valid") and record.get("error")
+                ),
+                None,
+            )
+            coverage = {
+                "reason": reason,
+                "all_fold_ids": sorted(all_fold_ids),
+                "selected_record_count": len(selected_for_rejection),
+                "selected_fold_ids": sorted(selected_fold_ids),
+                "missing_fold_ids": sorted(all_fold_ids - selected_fold_ids),
+                "observed_variant_ids": sorted(
+                    {str(record["variant_id"]) for record in records}
+                ),
+                "attempted_variant_ids": sorted(
+                    {str(record["variant_id"]) for record in attempted_records}
+                ),
+                "attempted_records": attempted_records,
+                "per_fold": per_fold_evidence,
+                "first_error": first_error,
+            }
+            rejected_metrics = {
+                "candidate_id": hypothesis.candidate_id,
+                "hypothesis_id": hypothesis.id,
+                "title": hypothesis.title,
+                "lifecycle": "REJECTED",
+                "rejection_reason": reason,
+                "coverage": coverage,
+                "status": "REJECTED",
+            }
+            rejected_config = {
+                "cycle_id": cycle_id,
+                "candidate_id": hypothesis.candidate_id,
+                "hypothesis_id": hypothesis.id,
+                "selection": "coverage rejection",
+                "folds": folds,
+                "data_path": config.get("data_path"),
+            }
+            registry_run_id = None
+            registry_error = None
+            try:
+                registry_run_id = registry.record_run(
+                    experiment_id,
+                    config=rejected_config,
+                    metrics=rejected_metrics,
+                    dataset=panel,
+                    status="REJECTED",
+                    notes=reason,
+                    seed=config["seed"],
+                )
+            except (RegistryError, ValueError, sqlite3.Error) as exc:
+                registry_error = f"{type(exc).__name__}: {exc}"
+                registry_warnings.append(
+                    {
+                        "scope": "rejected_candidate",
+                        "candidate_id": hypothesis.candidate_id,
+                        "hypothesis_id": hypothesis.id,
+                        "error": registry_error,
+                    }
+                )
+            rejected_candidates.append(
+                {
+                    "candidate_id": hypothesis.candidate_id,
+                    "hypothesis_id": hypothesis.id,
+                    "title": hypothesis.title,
+                    "lifecycle": "REJECTED",
+                    "rejection_reason": reason,
+                    "coverage": coverage,
+                    "registry_run_id": registry_run_id,
+                    "registry_error": registry_error,
+                }
+            )
+
         # Multiple testing across the candidate set, using each candidate's
         # per-fold walk-forward selected Sharpe.
         if candidates:
@@ -1087,21 +1515,28 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "n_tests": 0.0,
                 "evaluated": False,
             }
-        mt_evaluated = bool(mt.get("evaluated", True))
         mt_not_evaluated = set(mt.get("not_evaluated", []))
         for candidate in candidates:
             candidate["multiple_testing"] = mt
-            candidate["statistical"]["multiple_testing_evaluated"] = mt_evaluated
-            candidate["statistical"]["multiple_testing_not_evaluated"] = candidate["hypothesis_id"] in mt_not_evaluated
+            pre_mt_pass = bool(candidate["statistical"]["pass"])
+            candidate["statistical"]["multiple_testing_evaluated"] = (
+                candidate["hypothesis_id"] not in mt_not_evaluated
+            )
+            candidate["statistical"]["multiple_testing_not_evaluated"] = (
+                candidate["hypothesis_id"] in mt_not_evaluated
+            )
+            # ``rejected_holm_bh`` contains candidates that are significant
+            # after Holm/BH adjustment; they are eligible, not rejected.
+            # A candidate not in that list, or with no evaluable test, is
+            # rejected for multiple testing.
             candidate["statistical"]["multiple_testing_rejected"] = (
-                candidate["hypothesis_id"] in mt.get("rejected_holm_bh", [])
-                or not mt_evaluated
+                candidate["hypothesis_id"] in mt_not_evaluated
+                or candidate["hypothesis_id"]
+                not in mt.get("rejected_holm_bh", [])
             )
             candidate["statistical"]["multiple_testing_n_tests"] = mt.get("n_tests")
-            candidate["statistical"]["pass"] = bool(
-                candidate["statistical"]["pass"]
-                and not candidate["statistical"]["multiple_testing_rejected"]
-            )
+            mt_rejected = bool(candidate["statistical"]["multiple_testing_rejected"])
+            candidate["statistical"]["pass"] = bool(pre_mt_pass and not mt_rejected)
             pbo_evaluable = bool(candidate["pbo"].get("evaluated", False))
             pbo_reason = candidate["pbo"].get("reason") or "PBO not evaluable"
             validation = bool(
@@ -1112,24 +1547,17 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 and candidate["dsr"].get("evaluated", False)
             )
             if not validation:
-                reasons: list[str] = []
-                if not candidate["statistical"]["pass"]:
-                    reasons.append(
-                        "statistical significance/DSR/PBO"
-                        if pbo_evaluable
-                        else "statistical significance/DSR"
-                    )
-                if not pbo_evaluable:
-                    reasons.append(f"PBO not evaluable: {pbo_reason}")
-                reasons.extend(
-                    label
-                    for label, condition in (
-                        ("multiple testing not evaluable", bool(mt.get("evaluated", True))),
-                        ("risk limits", candidate["risk"]["passed"]),
-                        ("adversarial challenge", candidate["adversarial"]["survived"]),
-                        ("DSR evaluated", bool(candidate["dsr"].get("evaluated"))),
-                    )
-                    if not condition
+                reasons = _validation_rejection_reasons(
+                    pre_mt_pass=pre_mt_pass,
+                    pbo_evaluable=pbo_evaluable,
+                    pbo_reason=pbo_reason,
+                    mt_rejected=mt_rejected,
+                    mt_not_evaluated=bool(
+                        candidate["statistical"]["multiple_testing_not_evaluated"]
+                    ),
+                    risk_passed=bool(candidate["risk"]["passed"]),
+                    adversarial_survived=bool(candidate["adversarial"]["survived"]),
+                    dsr_evaluated=bool(candidate["dsr"].get("evaluated", False)),
                 )
                 candidate["lifecycle"] = "REJECTED"
                 candidate["rejection_reason"] = (
@@ -1160,6 +1588,50 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             candidate["rank"] = rank
         for candidate in candidates:
             candidate.setdefault("rank", None)
+
+        # Final research-universe counts must reconcile exactly: every
+        # hypothesis is either an eligible candidate, a validation-rejected
+        # candidate, or a coverage-rejected hypothesis.  Coverage rejections
+        # are not eligible candidates and must not appear in MT p-values.
+        eligible_candidate_count = len(eligible)
+        validation_rejected_candidate_count = len(candidates) - eligible_candidate_count
+        coverage_rejected_hypothesis_count = len(rejected_candidates)
+        rejected_candidate_count = (
+            validation_rejected_candidate_count + coverage_rejected_hypothesis_count
+        )
+        candidate_count = len(candidates) + coverage_rejected_hypothesis_count
+        hypothesis_count = len(hypotheses)
+        if hypothesis_count != candidate_count:
+            raise RuntimeError(
+                "research universe counts do not reconcile: "
+                f"hypotheses={hypothesis_count}, candidates={candidate_count}"
+            )
+        if coverage_rejected_hypothesis_count != len(coverage_rejections):
+            raise RuntimeError(
+                "coverage rejection count does not reconcile: "
+                f"rejected={coverage_rejected_hypothesis_count}, "
+                f"reasons={len(coverage_rejections)}"
+            )
+        research_universe = {
+            "hypothesis_count": hypothesis_count,
+            "candidate_count": candidate_count,
+            "eligible_candidate_count": eligible_candidate_count,
+            "validation_rejected_candidate_count": validation_rejected_candidate_count,
+            "coverage_rejected_hypothesis_count": coverage_rejected_hypothesis_count,
+            "rejected_candidate_count": rejected_candidate_count,
+            "coverage_rejection_count": len(coverage_rejections),
+        }
+        mt.update(
+            {
+                "hypothesis_count": hypothesis_count,
+                "candidate_count": candidate_count,
+                "eligible_candidate_count": eligible_candidate_count,
+                "validation_rejected_candidate_count": validation_rejected_candidate_count,
+                "coverage_rejected_hypothesis_count": coverage_rejected_hypothesis_count,
+                "rejected_hypothesis_count": rejected_candidate_count,
+                "coverage_rejection_count": len(coverage_rejections),
+            }
+        )
 
         # Persist one immutable registry run per candidate with its evidence.
         for candidate in candidates:
@@ -1201,8 +1673,16 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     notes=candidate["rejection_reason"] or candidate["lifecycle"],
                     seed=config["seed"],
                 )
-            except (RegistryError, ValueError) as exc:
+            except (RegistryError, ValueError, sqlite3.Error) as exc:
                 candidate["registry_error"] = f"{type(exc).__name__}: {exc}"
+                registry_warnings.append(
+                    {
+                        "scope": "candidate",
+                        "candidate_id": candidate["candidate_id"],
+                        "hypothesis_id": candidate["hypothesis_id"],
+                        "error": candidate["registry_error"],
+                    }
+                )
 
         ranking = [
             {
@@ -1225,7 +1705,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
 
         manifest.update(
             {
-                "status": "COMPLETED",
+                "status": "COMPLETED_WITH_REGISTRY_WARNING" if registry_warnings else "COMPLETED",
                 "completed_at": _utc_now(),
                 "data": {
                     "source_type": panel.provenance.get("source_type"),
@@ -1237,6 +1717,9 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "folds": folds,
                 "fold_results": fold_results,
                 "coverage_rejections": coverage_rejections,
+                "rejected_candidates": rejected_candidates,
+                "research_universe": research_universe,
+                "registry_warnings": registry_warnings,
                 "baseline_fold_records": baseline_fold_records,
                 "candidates": candidates,
                 "ranking": ranking,
@@ -1282,7 +1765,6 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "next_objective": "The highest-leverage next step is a purged walk-forward study on a frozen, versioned public dataset with a pre-registered out-of-sample window and a second independent cost/liquidity model.",
             }
         )
-        _atomic_write_json(output_root / "manifest.json", manifest)
         _atomic_write_json(
             output_root / "candidates.json",
             {
@@ -1290,25 +1772,78 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "candidates": candidates,
                 "ranking": ranking,
                 "multiple_testing": mt,
+                "rejected_candidates": rejected_candidates,
+                "research_universe": research_universe,
+                "registry_warnings": registry_warnings,
             },
         )
         evidence_dir = output_root / "evidence"
         evidence_dir.mkdir(parents=True, exist_ok=True)
-        with (evidence_dir / "fold_results.jsonl").open("w", encoding="utf-8") as handle:
-            for row in fold_results:
-                handle.write(json.dumps(_jsonable(row), sort_keys=True) + "\n")
+        _atomic_write_jsonl(evidence_dir / "fold_results.jsonl", fold_results)
         _atomic_write_json(evidence_dir / "coverage_rejections.json", coverage_rejections)
-        with (evidence_dir / "candidate_metrics.jsonl").open("w", encoding="utf-8") as handle:
-            for candidate in candidates:
-                handle.write(json.dumps(_jsonable(candidate), sort_keys=True) + "\n")
-        with (evidence_dir / "events.jsonl").open("w", encoding="utf-8") as handle:
-            for event in manifest["agent_activity"]:
-                handle.write(json.dumps(_jsonable({"event": "agent_activity", **event}), sort_keys=True) + "\n")
-            handle.write(json.dumps(_jsonable({"event": "cycle_completed", "cycle_id": cycle_id}), sort_keys=True) + "\n")
+        _atomic_write_json(evidence_dir / "rejected_candidates.json", rejected_candidates)
+        _atomic_write_jsonl(evidence_dir / "candidate_metrics.jsonl", candidates)
+        events = [
+            _jsonable({"event": "agent_activity", **event})
+            for event in manifest["agent_activity"]
+        ]
+        events.append(_jsonable({"event": "cycle_completed", "cycle_id": cycle_id}))
+        _atomic_write_jsonl(evidence_dir / "events.jsonl", events)
+
+        evidence_digest, evidence_files = _compute_evidence_digest(output_root)
+        evidence_complete = True
+        missing_registry = _missing_registry_runs(registry, manifest["candidates"])
+        if missing_registry:
+            raise RuntimeError(f"missing/invalid registry runs: {missing_registry}")
+        registry_warning_ids = sorted(
+            {
+                str(candidate["candidate_id"])
+                for candidate in manifest["candidates"]
+                if candidate.get("registry_error")
+            }
+            | {
+                str(warning["candidate_id"])
+                for warning in registry_warnings
+                if warning.get("candidate_id")
+            }
+        )
+        if registry_warning_ids:
+            manifest["status"] = "COMPLETED_WITH_REGISTRY_WARNING"
+            manifest["registry_warning_ids"] = registry_warning_ids
+            # No successful run exists in an outage: this list holds candidate
+            # IDs, not registry run IDs.
+            manifest["registry_exempt_run_ids"] = registry_warning_ids
+            manifest["registry_warning_count"] = len(registry_warning_ids)
+        else:
+            manifest["status"] = "COMPLETED"
+            manifest["registry_warning_ids"] = []
+            manifest["registry_exempt_run_ids"] = []
+            manifest["registry_warning_count"] = 0
+        manifest["completed_at"] = _utc_now()
+        manifest["evidence_digest"] = evidence_digest
+        manifest["evidence_files"] = evidence_files
+        manifest["registry_run_ids"] = {
+            str(candidate["candidate_id"]): candidate.get("registry_run_id")
+            for candidate in manifest["candidates"]
+        }
+        manifest["registry_missing_run_ids"] = missing_registry
+        manifest["completion"] = {
+            "protocol": "evidence-then-manifest-v1",
+            "evidence_digest": evidence_digest,
+            "evidence_file_count": len(evidence_files),
+        }
+        manifest["manifest_payload_digest"] = _manifest_payload_digest(manifest)
+        _atomic_write_json(manifest_path, manifest)
+        verification = manifest_completion_status(output_root)
+        if verification.get("status") not in {
+            "COMPLETED",
+            "COMPLETED_WITH_REGISTRY_WARNING",
+        } or verification.get("evidence_intact") is not True:
+            raise RuntimeError("completed manifest verification failed")
 
         return {
             "cycle_id": cycle_id,
-            "status": "COMPLETED",
+            "status": manifest["status"],
             "experiment_id": experiment_id,
             "experiment_name": config["experiment_name"],
             "panel_fingerprint": panel.provenance.get("fingerprint"),
@@ -1337,13 +1872,51 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 )
             ],
             "ranking": ranking,
+            "rejected_candidates": [
+                {
+                    "candidate_id": rejected["candidate_id"],
+                    "hypothesis_id": rejected["hypothesis_id"],
+                    "title": rejected["title"],
+                    "lifecycle": rejected["lifecycle"],
+                    "rejection_reason": rejected["rejection_reason"],
+                    "coverage": rejected["coverage"],
+                    "missing_fold_ids": rejected["coverage"]["missing_fold_ids"],
+                    "registry_run_id": rejected["registry_run_id"],
+                    "registry_error": rejected["registry_error"],
+                }
+                for rejected in rejected_candidates
+            ],
+            "research_universe": research_universe,
+            "registry_warnings": registry_warnings,
+            "multiple_testing": mt,
             "output_dir": str(output_root),
             "manifest_path": str(manifest_path),
+            "evidence_digest": evidence_digest,
+            "evidence_files": evidence_files,
+            "registry_missing_run_ids": missing_registry,
+            "registry_warning_ids": registry_warning_ids,
+            "manifest_completion": manifest_completion_status(output_root),
         }
     except Exception as exc:
         manifest["status"] = "FAILED"
         manifest["failure_reason"] = f"{type(exc).__name__}: {exc}"
         manifest["completed_at"] = _utc_now()
+        manifest["failure_at"] = manifest["completed_at"]
+        if evidence_complete:
+            try:
+                digest, files = _compute_evidence_digest(output_root)
+                manifest["evidence_status"] = "complete_unmanifested"
+                manifest["evidence_digest"] = digest
+                manifest["evidence_files"] = files
+            except (OSError, RuntimeError):
+                manifest["evidence_status"] = "partial"
+        else:
+            manifest["evidence_status"] = (
+                "partial"
+                if (output_root / "candidates.json").is_file()
+                or (output_root / "evidence").is_dir()
+                else "not_started"
+            )
         try:
             _atomic_write_json(manifest_path, manifest)
         except OSError:
