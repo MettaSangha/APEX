@@ -92,3 +92,4 @@ in this environment; the segmented runs above are the verification record.
 - T7/T8 independent re-review (2026-12-21): `docs/T7_T8_REVIEW.md`; T8 15/15 re-verified on the current tree; T7/T9 14/14 green post-T9 with no tournament code changed since; no open defects found.
 
 - Verified baseline (2026-12-21): `docs/BASELINE_2026-12-21.md`; complete suite in three verified segments (T8 15/15, T7/T9 14/14, remaining 258 tests 100% exit 0), 272 collected, no F/E; single unbroken run still not captured due to the 600 s foreground cap.
+- Audit closure (2026-12-21): A5/A7/A8/A9/A10/A11 fixed and merged (`5bc90b1`, `7aff832`, `bad83ac`); A6 remains OPEN as an owner decision — `docs/A6_PROMOTION_GATE_DECISION.md`.

@@ -59,9 +59,9 @@ The broker exposes `persisted` on each `Rejection`: `True` when the rejection ha
 | A5 | `enforce_exposure_limits` renormalized past `max_weight` when the gross target exceeded cap capacity; short side could also exceed the cap | Low | Fixed (`7a51852`, merged `7aff832`) | Long-only water-fill leaves residual in cash when the cap cannot absorb the target; short side clipped both sides and trimmed. Three regression tests fail on the old implementation and pass on the new. |
 | A6 | Registry promotion accepts a self-declared `VALIDATED` status without validation evidence or approver authentication | Low | Open | Add validation evidence/approval gate |
 | A7 | Direct `ledger.record_fill` can double-count; fills table had no `UNIQUE(order_id)` | Low | Fixed (`b251d79`, merged `bad83ac`) | Unique index on `fills(order_id)` with a duplicate pre-check; opening a ledger containing duplicates fails closed. Regression test covers DB-level rejection and fail-closed reopen; focused ledger/paper/API/registry suite 47/47. |
-| A8 | `order_from_any` has a dead `action` branch | Low | Open | Fix condition |
-| A9 | `GET /api/runs` creates schema/WAL state on a missing registry | Process | Open | Read-only API registry or document |
-| A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Open | Add type checks/`__post_init__` |
+| A8 | `order_from_any` had a dead `action` branch | Low | Fixed (`5bc90b1`, merged) | `action` is popped and mapped to `side`, with conflict validation; `tests/test_paper_order_any.py` covers it. |
+| A9 | `GET /api/runs` created schema/WAL state on a missing registry | Process | Fixed (`5bc90b1`, merged) | API is read-only; a missing registry is reported via `registry_path`, not created. |
+| A10 | Config booleans coerced without type checks; direct `Config` construction bypassed validation | Process | Fixed (`5bc90b1`, merged) | Strict `_bool`/`_int` raise `ConfigError` on non-bool/non-int; constructor validation enforced. |
 | A11 | Local API had no bind restriction; `--host` was unrestricted | Low | Fixed (`b251d79`, merged `bad83ac`) | Non-loopback binds refused unless `allow_non_loopback`/`--allow-non-loopback`; loopback (incl. localhost/::1) default. `/api/backtest` is compute-only (synthetic bars, no order placement), so no origin/order-path change was needed. Regression tests cover refusal, opt-in, and loopback detection. |
 
 ### T7 implementation/schema note (committed `b846c06`)
