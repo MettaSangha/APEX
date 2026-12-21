@@ -1,7 +1,17 @@
-"""Order, fill, position, and portfolio-result data models."""
+"""Order, fill, position, and portfolio-result data models.
+
+Accounting invariants (APEX-008): an order is a single complete execution
+or a terminal rejection — partial fills are not implemented and fail
+closed. Quantities, prices, fees, and slippage are finite; sides are
+exactly ``buy``/``sell`` (plus non-executing ``hold`` orders). Malformed
+orders raise :class:`PaperOrderError` at parse/construction time, before
+any ledger or portfolio mutation.
+"""
 
 from __future__ import annotations
 
+import math
+from numbers import Real
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -40,22 +50,31 @@ class Order:
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        if not str(self.symbol).strip():
-            raise PaperOrderError("symbol must not be empty")
-        side = str(self.side).lower()
+        if not isinstance(self.symbol, str) or not self.symbol.strip():
+            raise PaperOrderError("symbol must be a non-empty string")
+        if not isinstance(self.side, str):
+            raise PaperOrderError(f"unsupported side {self.side!r}; expected buy or sell")
+        side = self.side.lower()
         if side not in {"buy", "sell", "hold"}:
             raise PaperOrderError(f"unsupported side {self.side!r}; expected buy or sell")
+        if isinstance(self.quantity, bool) or not isinstance(self.quantity, Real):
+            raise PaperOrderError("quantity must be a real number")
         if side == "hold":
             object.__setattr__(self, "quantity", 0.0)
             object.__setattr__(self, "order_type", "market")
-        elif float(self.quantity) <= 0:
-            raise PaperOrderError("quantity must be positive")
+        elif not math.isfinite(float(self.quantity)) or float(self.quantity) <= 0:
+            raise PaperOrderError("quantity must be positive and finite")
         if self.order_type not in {"market", "limit"}:
             raise PaperOrderError("order_type must be 'market' or 'limit'")
         if self.order_type == "limit" and self.limit_price is None:
             raise PaperOrderError("limit orders require limit_price")
-        if self.limit_price is not None and float(self.limit_price) <= 0:
-            raise PaperOrderError("limit_price must be positive")
+        if self.limit_price is not None and (
+            isinstance(self.limit_price, bool)
+            or not isinstance(self.limit_price, Real)
+            or not math.isfinite(float(self.limit_price))
+            or float(self.limit_price) <= 0
+        ):
+            raise PaperOrderError("limit_price must be positive and finite")
         if "limit_price" not in self.__dict__:
             object.__setattr__(self, "limit_price", None)
 
@@ -89,8 +108,18 @@ class Order:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Order":
+        if not isinstance(data, Mapping):
+            raise PaperOrderError("order data must be a mapping")
         kwargs = dict(data)
-        kwargs.pop("metadata", None)
+        unknown = sorted(set(kwargs) - _ORDER_FIELDS)
+        if unknown:
+            raise PaperOrderError(f"unknown order field(s): {', '.join(map(str, unknown))}")
+        missing = sorted({"symbol", "side", "quantity"} - set(kwargs))
+        if missing:
+            raise PaperOrderError(f"missing order field(s): {', '.join(missing)}")
+        metadata = kwargs.get("metadata")
+        if metadata is not None and not isinstance(metadata, Mapping):
+            raise PaperOrderError("metadata must be a mapping")
         return cls(**kwargs)
 
 
@@ -107,6 +136,22 @@ class Fill:
     status: str = "filled"
 
     def __post_init__(self) -> None:
+        # A fill is a complete execution of its order: partial fills are
+        # not implemented, so anything but status "filled" (and a quantity
+        # equal to the order's, enforced by the ledger) fails closed
+        # instead of silently corrupting cash/positions.
+        if not isinstance(self.symbol, str) or not self.symbol.strip():
+            raise PaperOrderError("fill symbol must be a non-empty string")
+        if not isinstance(self.side, str) or self.side.lower() not in {"buy", "sell"}:
+            raise PaperOrderError(f"unsupported fill side {self.side!r}; expected buy or sell")
+        if self.status != "filled":
+            raise PaperOrderError(
+                f"unsupported fill status {self.status!r}; partial fills are not implemented"
+            )
+        for name in ("quantity", "price", "fees", "slippage"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(float(value)):
+                raise PaperOrderError(f"fill {name} must be a finite real number")
         if float(self.quantity) <= 0:
             raise PaperOrderError("filled quantity must be positive")
         if float(self.price) <= 0:
@@ -221,13 +266,45 @@ class PortfolioResult:
         return getattr(self, key, default)
 
 
+_ORDER_FIELDS = frozenset(
+    {
+        "symbol",
+        "side",
+        "quantity",
+        "order_type",
+        "limit_price",
+        "reduce_only",
+        "timestamp",
+        "order_id",
+        "strategy",
+        "metadata",
+    }
+)
+
+
 def order_from_any(order: Any) -> Order:
+    """Parse an order from an ``Order``, a mapping, or ``"SYMBOL side"``.
+
+    Mapping contract (APEX-008 / A8): ``action`` is an alias for ``side``
+    when ``side`` is absent. If both are present they must agree
+    (case-insensitively); a conflict, an unknown action/side, an unknown
+    field, or a missing required field raises :class:`PaperOrderError`
+    before any ledger or portfolio state is touched. Parsing never
+    guesses: malformed input is rejected, not repaired.
+    """
     if isinstance(order, Order):
         return order
     if isinstance(order, Mapping):
         data = dict(order)
-        if "side" in data and "action" in data and "side" not in data:
-            data["side"] = data.pop("action")
+        if "action" in data:
+            action = data.pop("action")
+            if "side" in data:
+                if str(data["side"]).lower() != str(action).lower():
+                    raise PaperOrderError(
+                        f"conflicting side {data['side']!r} and action {action!r}"
+                    )
+            else:
+                data["side"] = action
         return Order.from_dict(data)
     if isinstance(order, str):
         parts = order.split()

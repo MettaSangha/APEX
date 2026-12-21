@@ -396,31 +396,84 @@ def enforce_exposure_limits(
     allow_short: bool = False,
     cash_buffer: float = 0.0,
 ) -> np.ndarray:
-    """Clip weights to the constraints and renormalize long-only exposure.
+    """Return weights satisfying the exposure caps (APEX-008 / A5).
 
-    The function is idempotent for already-valid weights. A negative or zero
-    gross value is rejected because it has no meaningful normalized target.
+    Caps-only semantics: the per-name cap is a hard bound that
+    renormalization must never break. Magnitudes are scaled by a single
+    water-filling factor ``lambda`` so each result is
+    ``sign(w) * min(max_weight, lambda * |w|)`` — relative weights among
+    uncapped names are preserved, capped names sit exactly at the cap.
+    The gross target is ``min(1, max_gross) * (1 - cash_buffer)``. If the
+    caps cannot absorb the target (e.g. ``n * max_weight < 1``, or too few
+    non-zero names), the result sums to less than the target and the
+    remainder is cash; the cap is never violated to reach full investment.
+    Zero-weight names stay zero. Already-valid weights summing to the
+    target are returned unchanged (idempotent).
+
+    Invalid inputs fail closed with :class:`RiskError`: empty, non-numeric,
+    multi-dimensional, NaN/inf, or all-zero weights; negative weights when
+    ``allow_short`` is false (they are not silently clipped to zero);
+    ``max_weight`` outside ``(0, 1]``; ``max_gross`` outside ``(0, 1]``;
+    ``cash_buffer`` outside ``[0, 1)``. Booleans are not accepted as
+    numbers. All-zero weights are an error, not a zero allocation, because
+    they have no meaningful normalized target (pre-existing contract).
     """
-    arr = np.asarray(weights, dtype="float64").reshape(-1)
-    if arr.size == 0 or not np.all(np.isfinite(arr)):
-        raise RiskError("weights must be a finite, non-empty one-dimensional vector")
-    if not allow_short:
-        arr = np.maximum(arr, 0.0)
-    arr = np.minimum(arr, max_weight)
-    gross = float(np.sum(np.abs(arr)))
-    if gross <= 0:
-        raise RiskError("weights have no gross exposure after clipping")
-    arr = arr / gross
-    if max_gross is not None:
-        if gross > max_gross + 1e-12:
-            # Scale down the entire portfolio, preserving relative weights and
-            # leaving the remainder in cash. This is an allocation, not a short.
-            arr = arr * max_gross
-    if not (0.0 <= float(cash_buffer) < 1.0):
-        raise RiskError("cash_buffer must be in [0, 1)")
-    if cash_buffer:
-        arr = arr * (1.0 - float(cash_buffer))
-    return arr
+    for name, value in (
+        ("max_weight", max_weight),
+        ("max_gross", max_gross),
+        ("cash_buffer", cash_buffer),
+    ):
+        if name == "max_gross" and value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(
+            value, (int, float, np.integer, np.floating)
+        ):
+            raise RiskError(f"{name} must be a real number")
+    if not math.isfinite(float(max_weight)) or not (0.0 < float(max_weight) <= 1.0):
+        raise RiskError("max_weight must be finite and in (0, 1]")
+    if max_gross is not None and (
+        not math.isfinite(float(max_gross)) or not (0.0 < float(max_gross) <= 1.0)
+    ):
+        raise RiskError("max_gross must be finite and in (0, 1]")
+    if not math.isfinite(float(cash_buffer)) or not (0.0 <= float(cash_buffer) < 1.0):
+        raise RiskError("cash_buffer must be finite and in [0, 1)")
+    if isinstance(weights, (list, tuple)) and any(
+        isinstance(item, bool) for item in weights
+    ):
+        raise RiskError("weights must be numeric, not boolean")
+    if isinstance(weights, np.ndarray) and weights.dtype == bool:
+        raise RiskError("weights must be numeric, not boolean")
+    if isinstance(weights, pd.Series) and weights.dtype == bool:
+        raise RiskError("weights must be numeric, not boolean")
+    arr = _as_1d(weights, "weights")
+    if not allow_short and np.any(arr < 0.0):
+        raise RiskError("negative weights require allow_short=True")
+    magnitudes = np.abs(arr)
+    if float(np.sum(magnitudes)) <= 0.0:
+        raise RiskError("weights have no gross exposure")
+    cap = float(max_weight)
+    target = (1.0 if max_gross is None else float(max_gross)) * (1.0 - float(cash_buffer))
+    # Water-filling: find lambda with sum(min(cap, lambda * m)) == target,
+    # or saturate every non-zero name at the cap (cash remainder).
+    result = np.zeros_like(magnitudes)
+    active = magnitudes > 0.0
+    remaining = target
+    while np.any(active):
+        scale = remaining / float(np.sum(magnitudes[active]))
+        scaled = magnitudes[active] * scale
+        over = scaled > cap
+        if not np.any(over):
+            result[active] = scaled
+            break
+        capped_idx = np.flatnonzero(active)[over]
+        result[capped_idx] = cap
+        remaining -= cap * len(capped_idx)
+        active[capped_idx] = False
+        if remaining <= 0.0:
+            break
+    # Guard against float dust pushing a capped name a hair over the cap.
+    result = np.minimum(result, cap)
+    return np.sign(arr) * result
 
 
 def correlation_matrix(returns: Any, *, periods_per_year: int = 252) -> pd.DataFrame:
