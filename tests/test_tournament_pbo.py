@@ -579,3 +579,96 @@ def test_validation_rejection_reasons_uses_candidate_level_mt_flag():
         "statistical significance/DSR/PBO",
         "multiple testing: not significant after Holm/BH",
     ]
+
+def _assert_per_hypothesis_fold_evidence(manifest: dict) -> None:
+    """Assert per-hypothesis rows cover every fold and differ from global selection."""
+    assert manifest["status"] == "COMPLETED"
+    evidence = manifest["per_hypothesis_fold_evidence"]
+    assert evidence
+    fold_ids = [int(fold["fold_id"]) for fold in manifest["folds"]]
+    global_selection = {
+        int(row["fold_id"]): row["selection"] for row in manifest["fold_results"]
+    }
+    assert len(manifest["candidates"]) >= 2
+    distinct_candidates = 0
+    for candidate in manifest["candidates"]:
+        hypothesis_id = candidate["hypothesis_id"]
+        assert hypothesis_id in evidence
+        rows = evidence[hypothesis_id]
+        assert [int(row["fold_id"]) for row in rows] == fold_ids
+        assert all(row["selected"] for row in rows)
+        assert {row["variant_id"] for row in rows} <= set(candidate["selected_variants"])
+        assert len(rows) == len(candidate["fold_sharpes"])
+        assert [row["test_sharpe"] for row in rows] == pytest.approx(candidate["fold_sharpes"])
+        assert all(len(row["test_returns"]) > 0 for row in rows)
+        assert candidate["fold_evidence"] == rows
+        if [row["variant_id"] for row in rows] != [
+            global_selection[int(row["fold_id"])] for row in rows
+        ]:
+            distinct_candidates += 1
+    assert distinct_candidates >= 1
+    assert len(manifest["fold_results"]) == len(fold_ids)
+    assert manifest["fold_evidence_scope"].startswith(
+        "per-hypothesis selected fold evidence"
+    )
+    assert "coverage-rejected" in manifest["fold_evidence_scope"]
+
+
+def test_run_cycle_manifest_has_per_hypothesis_fold_evidence(tmp_path) -> None:
+    """T6: manifest exposes per-hypothesis selected fold evidence, not only the global winner."""
+    config = {
+        "cycle": 9203,
+        "cycle_id": "TEST-T6-FOLD-EVIDENCE",
+        "experiment_name": "APEX-TEST-T6-FOLD-EVIDENCE",
+        "registry_path": str(tmp_path / "registry.sqlite3"),
+        "output_dir": str(tmp_path / "reports"),
+        "bars": 400,
+        "symbols": ["AAA/USD", "BBB/USD"],
+        "timeframe": "1h",
+        "seed": 1,
+        "folds": 2,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 10,
+        "bootstrap_block": 10,
+        "min_folds": 3,
+    }
+
+    run_cycle(config)
+    manifest = json.loads(
+        (tmp_path / "reports" / "TEST-T6-FOLD-EVIDENCE" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    _assert_per_hypothesis_fold_evidence(manifest)
+
+
+def test_run_cycle_manifest_has_per_hypothesis_fold_evidence_accepted_path(tmp_path) -> None:
+    """T6: the same evidence contract on a PBO-eligible 6-fold cycle."""
+    config = {
+        "cycle": 9205,
+        "cycle_id": "TEST-T6-FOLD-EVIDENCE-6FOLD",
+        "experiment_name": "APEX-TEST-T6-FOLD-EVIDENCE-6FOLD",
+        "registry_path": str(tmp_path / "registry.sqlite3"),
+        "output_dir": str(tmp_path / "reports"),
+        "bars": 1200,
+        "symbols": ["AAA/USD", "BBB/USD"],
+        "timeframe": "1h",
+        "seed": 3,
+        "folds": 6,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 10,
+        "bootstrap_block": 10,
+        "min_folds": 4,
+    }
+
+    run_cycle(config)
+    manifest = json.loads(
+        (tmp_path / "reports" / "TEST-T6-FOLD-EVIDENCE-6FOLD" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["pbo_status"]["eligible"] is True
+    assert any(candidate["pbo"].get("evaluated") for candidate in manifest["candidates"])
+    _assert_per_hypothesis_fold_evidence(manifest)

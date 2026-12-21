@@ -831,6 +831,30 @@ def _risk_audit(
     }
 
 
+def _fold_evidence(selected_records: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Serialize a hypothesis's selected per-fold evidence for lineage/T6."""
+    evidence: list[dict[str, Any]] = []
+    for record in sorted(selected_records, key=lambda item: int(item["fold_id"])):
+        evidence.append(
+            {
+                "fold_id": int(record["fold_id"]),
+                "variant_id": str(record["variant_id"]),
+                "effective_test_start": int(record["effective_test_start"]),
+                "effective_test_end": int(record["effective_test_end"]),
+                "effective_train_start": int(
+                    record.get("effective_train_start", record["effective_test_start"])
+                ),
+                "test_sharpe": _safe_float(record.get("test_sharpe")),
+                "test_total_return": _safe_float(record.get("test_total_return")),
+                "test_max_drawdown": _safe_float(record.get("test_max_drawdown")),
+                "test_trades": int(record.get("test_trades", 0)),
+                "selected": True,
+                "test_returns": [float(value) for value in record.get("test_returns", [])],
+            }
+        )
+    return evidence
+
+
 def _adversarial_audit(
     summary: Mapping[str, Any],
     stress: Mapping[str, Any],
@@ -1345,6 +1369,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "selected_variants": [str(record["variant_id"]) for record in selected_records],
                 "selection_frequency": sensitivity["selection_frequency"],
                 "fold_sharpes": fold_sharpes,
+                "fold_evidence": _fold_evidence(selected_records),
                 "oos_returns": [float(value) for value in oos_returns],
                 "summary": summary,
                 "bootstrap": bootstrap,
@@ -1495,6 +1520,14 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "registry_error": registry_error,
                 }
             )
+
+        # T6: per-hypothesis selected fold evidence.  The global fold_results
+        # remains the global per-fold selection; this mapping is the
+        # hypothesis-level lineage used by audits/replay.
+        per_hypothesis_fold_evidence = {
+            candidate["hypothesis_id"]: candidate["fold_evidence"]
+            for candidate in candidates
+        }
 
         # Multiple testing across the candidate set, using each candidate's
         # per-fold walk-forward selected Sharpe.
@@ -1651,6 +1684,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                     "lifecycle": candidate["lifecycle"],
                     "rejection_reason": candidate["rejection_reason"],
                     "fold_sharpes": candidate["fold_sharpes"],
+                    "fold_evidence": candidate.get("fold_evidence"),
                     "selected_variants": candidate["selected_variants"],
                 }
             )
@@ -1716,6 +1750,12 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 },
                 "folds": folds,
                 "fold_results": fold_results,
+                "per_hypothesis_fold_evidence": per_hypothesis_fold_evidence,
+                "fold_evidence_scope": (
+                    "per-hypothesis selected fold evidence; "
+                    "fold_results remains the global per-fold selection; "
+                    "coverage-rejected hypotheses are excluded (T7)"
+                ),
                 "coverage_rejections": coverage_rejections,
                 "rejected_candidates": rejected_candidates,
                 "research_universe": research_universe,
