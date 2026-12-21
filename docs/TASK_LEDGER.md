@@ -69,6 +69,7 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 | Full suite (background, final, unbroken) | EXIT:0, 100%, 0 F/E, 272 collected; skip count not recoverable from truncated log (`docs/BASELINE_2026-12-21.md`) |
 | Read-only degradation monitoring | `monitoring/degradation.py` + 15 tests; 5 fail when detection is disabled |
 | Manifest-level degradation checks | `monitoring/manifest.py` + 9 tests; baseline-guard mutation-checked |
+| Monitoring CLI | `monitoring/cli.py` + `__main__.py` + 6 tests; exit-code contract covered |
 | Known slow test | `test_run_cycle_retains_coverage_rejection_when_registry_db_fails` ~62s (passes; low CPU, I/O-bound) |
 | Host constraint | C: ~13 GB free; full suite runtime is dominated by heavy backtests, not a hang |
 

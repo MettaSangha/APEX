@@ -77,3 +77,4 @@ active.
 - Next: wire the detector into cycle completion/reporting (read-only), add alerting/retention, and a live-network opt-in data check.
 - Acceptance: flags known breaches, stays ok within tolerance, never promotes or orders.
 - Integrated: manifest-level checks (`check_manifest_files`) for any cycle output; the detector remains read-only and never changes status or promotion.
+- CLI integrated: `python -m apex.monitoring` for alerting/ops; exit codes 0 ok, 1 degraded, 3 insufficient, 2 error.
