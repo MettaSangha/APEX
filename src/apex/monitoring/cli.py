@@ -48,11 +48,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="also write an alert record when the status is ok",
     )
+    parser.add_argument(
+        "--max-log-bytes",
+        type=int,
+        default=0,
+        metavar="N",
+        help="rotate the alert log to PATH.1 when it reaches N bytes (0 disables)",
+    )
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.max_log_bytes < 0:
+        print("error: --max-log-bytes must be >= 0", file=sys.stderr)
+        return EXIT_ERROR
     try:
         report = check_manifest_files(Path(args.manifest), Path(args.baseline))
     except (OSError, json.JSONDecodeError) as exc:
@@ -62,7 +72,9 @@ def main(argv: list[str] | None = None) -> int:
     _emit(report, args.json)
     if args.alert_log and (args.always_alert or report.status != "ok"):
         try:
-            _append_alert(args.alert_log, args.manifest, args.baseline, report)
+            _append_alert(
+                args.alert_log, args.manifest, args.baseline, report, args.max_log_bytes
+            )
         except OSError as exc:
             print(f"error: could not write alert log: {exc}", file=sys.stderr)
             return EXIT_ERROR
@@ -83,7 +95,24 @@ def _emit(report: DegradationReport, as_json: bool) -> None:
             print(f"  - {reason}")
 
 
-def _append_alert(path: str, manifest: str, baseline: str, report: DegradationReport) -> None:
+def _rotate_if_needed(target: Path, max_bytes: int) -> None:
+    if max_bytes <= 0:
+        return
+    if target.exists() and target.stat().st_size >= max_bytes:
+        backup = target.with_suffix(target.suffix + ".1")
+        backup.unlink(missing_ok=True)
+        target.replace(backup)
+
+
+def _append_alert(
+    path: str,
+    manifest: str,
+    baseline: str,
+    report: DegradationReport,
+    max_bytes: int = 0,
+) -> None:
+    target = Path(path)
+    _rotate_if_needed(target, max_bytes)
     record = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "manifest": manifest,
@@ -92,7 +121,7 @@ def _append_alert(path: str, manifest: str, baseline: str, report: DegradationRe
         "reasons": list(report.reasons),
         "evaluated": list(report.evaluated),
     }
-    with Path(path).open("a", encoding="utf-8") as handle:
+    with target.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 
