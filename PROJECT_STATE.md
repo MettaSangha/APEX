@@ -98,3 +98,4 @@ in this environment; the segmented runs above are the verification record.
 - Monitoring CLI (2026-12-21): `python -m apex.monitoring MANIFEST BASELINE`, exit 0/1/3/2; read-only; 6 tests.
 - Cycle-level monitoring (2026-12-21): optional `degradation_baseline` adds a read-only manifest section before the digest; status/lifecycle untouched; 1 end-to-end cycle test + 9 integration tests.
 - Live data integration (2026-12-21): tests/integration/test_data_network.py now covers ensure_bars for 1h and Monday-opened 1w against Binance.US; 4/4 pass with APEX_ALLOW_NETWORK=1, skipped by default.
+- CLI alerting (2026-12-21): `--alert-log` appends JSONL records on non-ok (or `--always-alert`); write failure exits 2 with stderr; 4 new tests.
