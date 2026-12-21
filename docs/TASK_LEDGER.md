@@ -29,7 +29,7 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 | WP4 | Merge T6 (unmerged af6d396/0c721bf) | Lead | Complete | `c1e27ca`; 13/13 PBO tests; manual 3-way resolution of additive conflicts |
 | WP5 | Merge T7 (unmerged docs commit 513266d) | Lead | Complete | `fd9ec85`; docs-only, clean |
 | WP6 | T9 independent review + variance-aware DSR | Lead | Complete | `6e003c1`, merged `7266afe`; parity 1e-12; review doc |
-| WP7 | Full test suite | Lead | In progress → verified below | `baseline_full.log` |
+| WP7 | Full test suite | Lead | Complete (segmented; final 300s run pending counts) | `baseline_full.log` |
 | WP8 | Documentation reconciliation (PROJECT_STATE/NEXT_ACTIONS/AUDIT_FINDINGS) | Lead | Complete (see commits) | Docs updated with commits, counts, statuses |
 | WP9 | Task ledger / dependency map | Lead | Complete | This file |
 | WP10 | A6/A7/A11 resolution | Lead | Not started | Next phase; see NEXT_ACTIONS |
@@ -71,8 +71,8 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 
 ## Open risks
 
-- Full-suite wall time exceeds 10 minutes on this host; segment-wise runs are
-  green, but a single uninterrupted run is the preferred baseline record.
+- Full-suite wall time exceeds 10 minutes on this host; segment-wise runs are green, but a single uninterrupted run is the preferred
+  baseline record; a final-code `--timeout=300` run is in background for exact counts.
 - T8/T7 independent re-review still pending before those items are closed.
 - A6/A7/A11 remain open (see NEXT_ACTIONS).
 - `data/`, `.idea/`, `.mypy_cache/`, and `.git.bak-before-doc-reconciliation-.../`

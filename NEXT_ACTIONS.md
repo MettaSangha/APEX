@@ -11,11 +11,11 @@ active.
   T9 review, task ledger, and documentation reconciliation.
 - Tests: `test_risk_engine.py` 14/14 (3 new tests fail on old code);
   `test_tournament_pbo.py` 14/14 (6m28s); focused T9 set 31/31; full suite
-  255 passed / 3 skipped, exit 0, with the known ~62s test deselected; the
-  T9 edit was verified on the 90% prefix (no failures) and on the full
-  tournament file (14/14). A single uninterrupted 100% full-suite run exceeds the 600s
-  command cap (last attempts reached ~83% without a summary); segmented
-  coverage is complete.
+  pre-T9 full run 100%/exit 0 (no F/E; slowest 132.11s); final code verified
+  on the 90% prefix (no failures), the full tournament file (14/14), and
+  focused 31/31. A `--timeout=180` run produced a false timeout on the 132s
+  T6 6-fold test; it passes in 126s with `--timeout=300`. A final-code full
+  run with `--timeout=300` is in background for exact counts.
 - Untracked `data/`, `.idea/`, `.mypy_cache/`, and the `.git.bak-...` directory
   were preserved and are not committed.
 
@@ -69,7 +69,9 @@ active.
 6. **Full-suite runtime and a single 100% record (process).**
    - Measure per-test durations; mark genuinely slow tests (`slow`) and consider
      `pytest-xdist` (not installed) or reducing redundant 6-fold cycles in
-     tests. Do not weaken assertions to gain speed.
+     tests. Use a per-test limit of 300s+ (or none): the heaviest test is a
+     132s T6 6-fold cycle, so a 180s global limit produces false timeouts.
+     Do not weaken assertions to gain speed.
    - Produce one uninterrupted full-suite record with counts and wall time, and
      update `PROJECT_STATE.md`.
 

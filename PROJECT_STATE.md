@@ -46,10 +46,16 @@ commercial/financial actions remains active; no such action was taken.
 | `tests/test_risk_engine.py` | 14/14 with fix; 3 new tests fail on the old implementation (mutation check) |
 | `tests/test_tournament_pbo.py` | 14/14, 6m28s wall on this host |
 | Focused T9 set (pbo + validation + parameter sensitivity) | 31/31 |
-| Full suite, deselecting the known ~62s test | 255 passed, 3 skipped, exit 0, 100% (before the T9 edit) |
-| Full suite with T9 edit, 90% prefix (`-x`, no failures) | all files before `test_tournament_pbo.py` pass |
-| T9 edit on the tournament file | 14/14 |
-| Single uninterrupted full-suite run | a single full run exceeds the 600s command cap (last attempts reached ~83% without a summary); segmented coverage is complete |
+| Full suite, pre-T9 code (`--durations=15`) | 100%, exit 0, no F/E; slowest: 132.11s T6 6-fold, 106.38s, 96.14s T8, 63.95s/61.39s T6 |
+| Final code, `--timeout=180` | false timeout on the 132s T6 6-fold test (>180s under load); isolated re-run passes in 126s with `--timeout=300` |
+| Final code, 90% prefix (`-x`, no failures) | all files before `test_tournament_pbo.py` pass |
+| Final code, tournament file | 14/14 |
+| Final code, full 100% run | in background with `--timeout=300`; exact counts pending that run |
+
+The 180s global per-test timeout is too tight for this suite: the heaviest
+test is a 6-fold T6 cycle at ~132s (126s in isolation). Use `--timeout=300`
+or no global timeout, and/or mark heavy tests `slow`; do not treat an 180s
+timeout as a code failure.
 
 Runtime note: the suite is dominated by heavy backtests (the tournament PBO
 file alone is 6m28s; one coverage/registry test is ~62s). This is a runtime
