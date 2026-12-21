@@ -66,7 +66,7 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 | `tests/test_risk_engine.py` | 14/14 with fix; 3 new tests fail on old code |
 | `tests/test_tournament_pbo.py` | 14/14 (6m28s wall) |
 | Focused T9 set (pbo + validation + parameter sensitivity) | 31/31 |
-| Full suite (background, final, unbroken) | EXIT:0, 100%, 0 F/E, 272 collected; skip count not recoverable from truncated log (`docs/BASELINE_2026-12-21.md`) |
+| Full suite (background, final, unbroken, 317 tests) | EXIT:0, 100%, 0 F/E; skip count not recoverable from truncated log (`docs/BASELINE_2026-12-21.md`) |
 | Read-only degradation monitoring | `monitoring/degradation.py` + 15 tests; 5 fail when detection is disabled |
 | Manifest-level degradation checks | `monitoring/manifest.py` + 9 tests; baseline-guard mutation-checked |
 | Monitoring CLI | `monitoring/cli.py` + `__main__.py` + 6 tests; exit-code contract covered |
