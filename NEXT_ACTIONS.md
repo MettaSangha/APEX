@@ -79,3 +79,4 @@ active.
 - Integrated: manifest-level checks (`check_manifest_files`) for any cycle output; the detector remains read-only and never changes status or promotion.
 - CLI integrated: `python -m apex.monitoring` for alerting/ops; exit codes 0 ok, 1 degraded, 3 insufficient, 2 error.
 - Integrated: optional `degradation_baseline` config surfaces monitoring in the manifest/result without changing status; missing baselines are insufficient_data, not cycle failures.
+- Live integration extended: ensure_bars 1h/1w against Binance.US passes under APEX_ALLOW_NETWORK=1 (4/4); default runs skip these opt-in tests.
