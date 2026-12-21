@@ -396,28 +396,72 @@ def enforce_exposure_limits(
     allow_short: bool = False,
     cash_buffer: float = 0.0,
 ) -> np.ndarray:
-    """Clip weights to the constraints and renormalize long-only exposure.
+    """Clip weights to the constraints and normalize long-only exposure.
 
-    The function is idempotent for already-valid weights. A negative or zero
-    gross value is rejected because it has no meaningful normalized target.
+    Long-only weights are water-filled toward the target gross exposure while
+    respecting the per-position cap. If the cap cannot absorb the target, the
+    residual is left in cash rather than renormalizing past the cap. For
+    allow_short, weights are clipped on both sides and scaled to the target,
+    then proportionally trimmed if the cap still binds.
     """
     arr = np.asarray(weights, dtype="float64").reshape(-1)
     if arr.size == 0 or not np.all(np.isfinite(arr)):
         raise RiskError("weights must be a finite, non-empty one-dimensional vector")
-    if not allow_short:
-        arr = np.maximum(arr, 0.0)
-    arr = np.minimum(arr, max_weight)
-    gross = float(np.sum(np.abs(arr)))
-    if gross <= 0:
-        raise RiskError("weights have no gross exposure after clipping")
-    arr = arr / gross
-    if max_gross is not None:
-        if gross > max_gross + 1e-12:
-            # Scale down the entire portfolio, preserving relative weights and
-            # leaving the remainder in cash. This is an allocation, not a short.
-            arr = arr * max_gross
     if not (0.0 <= float(cash_buffer) < 1.0):
         raise RiskError("cash_buffer must be in [0, 1)")
+
+    if allow_short:
+        if max_weight < 0:
+            raise RiskError("max_weight must be non-negative")
+        arr = np.clip(arr, -max_weight, max_weight)
+        gross = float(np.sum(np.abs(arr)))
+        if gross <= 0:
+            raise RiskError("weights have no gross exposure after clipping")
+        target = 1.0 if max_gross is None else float(max_gross)
+        if target <= 0:
+            raise RiskError("max_gross must be positive for allow_short")
+        arr = arr * (target / gross)
+        cap = float(np.max(np.abs(arr)))
+        if cap > max_weight:
+            arr = arr * (max_weight / cap)
+    else:
+        arr = np.maximum(arr, 0.0)
+        if max_weight < 0:
+            raise RiskError("max_weight must be non-negative")
+        arr = np.minimum(arr, max_weight)
+        gross = float(np.sum(arr))
+        if gross <= 0:
+            raise RiskError("weights have no gross exposure after clipping")
+        target = 1.0 if max_gross is None else min(float(max_gross), 1.0)
+        if target <= 0:
+            raise RiskError("max_gross must be positive for long-only weights")
+        w = arr.copy()
+        # Water-fill to target. When the per-position cap cannot absorb the
+        # remaining allocation, leave the residual in cash instead of
+        # renormalizing past the cap (the old implementation did exactly that).
+        for _ in range(1000):
+            total = float(w.sum())
+            if abs(total - target) <= 1e-12:
+                break
+            if total > target:
+                reducible = w
+                capacity = float(reducible.sum())
+                if capacity <= 1e-15:
+                    break
+                w = np.maximum(w - (total - target) * reducible / capacity, 0.0)
+            else:
+                capacity = max_weight - w
+                capacity_sum = float(capacity.sum())
+                if capacity_sum <= 1e-15:
+                    break
+                if capacity_sum + 1e-12 < target - total:
+                    # Cap cannot absorb the remaining allocation; leave cash.
+                    break
+                w = w + (target - total) * capacity / capacity_sum
+                w = np.minimum(w, max_weight)
+        w = np.minimum(w, max_weight)
+        arr = w
+
     if cash_buffer:
         arr = arr * (1.0 - float(cash_buffer))
     return arr
