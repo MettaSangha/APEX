@@ -68,8 +68,42 @@ with dated labels.
   Suite: 2,756 passed, 2 skipped (local Python 3.11 and 3.12;
   GitHub Actions pending). Independent adversarial review: ACCEPT
   after 11 preserved REJECT cycles. Combined APEX-002+APEX-003
-  tree check (branches unmerged): 2,764 passed, 2 skipped
+  tree check (historical, pre-integration): 2,764 passed, 2 skipped
   (local Python 3.12).
+
+## Unreleased — Wave 2 API containment + accounting integrity (local, unpublished)
+
+APEX-007/008 developed on base `e1a6383` (branch HEAD `ae6fd75`, full suite
+511 passed/2 skipped on local Python 3.11 and 3.12), integrated locally with
+Wave 1 (APEX-002/003) on the integration branch. Unpublished; GitHub
+Actions has not run; combined-tree full suite is a pending gate.
+
+- **A9/A11 (APEX-007)**: API GETs open the registry read-only (SQLite
+  `mode=ro`/`immutable=1` selection; missing registry serves empty/404 and
+  creates nothing; hot-WAL reads may create a `-shm` sidecar but never modify
+  DB/WAL bytes). Non-loopback `--host` refused unless `--allow-remote`;
+  strict-bool opt-ins; Host/Origin/Sec-Fetch-Site/Content-Type containment on
+  POST; dashboard output escaped. Residual: no authentication — loopback and
+  local processes are trusted; `--allow-remote` is for trusted networks and
+  Host checks still apply.
+- **A5/A7/A8 (APEX-008)**: exposure limits are caps-only water-filling
+  (magnitude-safe; caps that cannot absorb the target leave a cash remainder;
+  invalid inputs fail closed). Fills carry `UNIQUE(order_id)`; legacy
+  duplicate-fill ledgers refuse to open before any schema/index migration
+  writes and a refused open never modifies database/WAL bytes — in the
+  common no-hot-sidecar case the pre-check is `immutable=1` and creates no
+  sidecars, while in hot-WAL/journal state it reads the WAL (`mode=ro`)
+  and SQLite may create a `-shm` sidecar beside the resolved file (and
+  may fail where that directory is unwritable); operator repair required,
+  duplicates never silently deleted. `action` order alias fixed;
+  malformed orders fail closed without mutation; partial fills unsupported
+  and rejected; `PaperLedger.reconcile()` detects cash/position/fill
+  inconsistencies and non-finite state. Broker `allow_short` must be
+  exactly a `bool` and broker cash/fee/slippage/price inputs follow the
+  same numeric policy as order fields (bool/string rejected,
+  Decimal/Fraction/NumPy numbers accepted); `check_exposure_limits`
+  parses weights/caps under the same policy as `enforce_exposure_limits`;
+  writes through a read-only registry raise `RegistryError`.
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 
@@ -94,9 +128,8 @@ reviewed before acceptance. Suite: 273 passed, 2 skipped.
   per-hypothesis and per-variant fold evidence tables. Inverted
   multiple-testing gate corrected.
 
-Still open: A5 (exposure limits), A7 (ledger schema uniqueness), A8
-(order contract), A9/A11 (API read-only behavior and exposure). See
-`KNOWN_ISSUES.md`.
+A5/A7/A8/A9/A11 were still open at Wave 0 closure; see the Wave 2 entry
+above and `KNOWN_ISSUES.md` for current status and residuals.
 
 ## 0.1.0
 

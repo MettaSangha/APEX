@@ -65,15 +65,20 @@ DSR/PBO are screening statistics (see statistical limitations in
 `README.md`); survivorship exposure from incomplete variants is recorded,
 not solved.
 
-Still open after Wave 0: **A5** (exposure limits can exceed `max_weight`
-after renormalization), **A7** (ledger fills table has no
-`UNIQUE(order_id)`; direct SQL / second instance can double-count),
-**A8** (dead `action` branch in order parsing), **A9** (read-only API
-GET creates registry state), **A11** (API `--host` unrestricted, no
-auth/origin checks). APEX remains paper-only, not profitability-validated,
+Still open after Wave 0 were A5/A7/A8/A9/A11; Wave 2 (local branch
+`apex/wave2-007-008` on `e1a6383`, integrated locally with Wave 1,
+unpublished, CI pending) closed them: caps-only magnitude-safe exposure limits,
+`UNIQUE(order_id)` fills with fail-closed legacy-duplicate migration
+(refused open never modifies database/WAL bytes; no sidecars when no
+hot sidecar exists, but a hot-WAL/journal duplicate pre-check reads the
+WAL and may create `-shm` beside the resolved file, and may fail where
+that directory is unwritable), `action` order alias, read-only API
+GETs, and loopback/`--allow-remote` bind containment with Host/Origin
+checks. Residuals: no API authentication, hot-WAL `-shm` sidecar
+creation on read, legacy duplicate ledgers require operator repair. APEX remains paper-only, not profitability-validated,
 and not live-trading-ready.
 
-## Wave 1 — APEX-002 lifecycle binding (2026-12-19, pending review)
+## Wave 1 — APEX-002 lifecycle binding (2026-12-19, review ACCEPT, pending publication)
 
 Finding (2026-12-19 §11 audit, Critical): synthetic tournament evidence
 plus the `allow_paper_trading` config boolean produced `PAPER_TRADING`
@@ -126,13 +131,13 @@ human attestation (APEX-011 scope).
 | T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Closed (`7d2ecce`, `fdf1819`) | Tombstone candidates in full MT family (p=1.0), REJECTED registry runs, Student-t raw p, per-candidate verdicts, inverted gate corrected; review ACCEPT. |
 | T8 | Manifest marked `COMPLETED` before evidence writes; registry creation outside the failure handler | Process | Closed (`076b8a2`) | Evidence-first atomic completion, verified resume, failure history preserved; review ACCEPT (3 passes). Residual: internal consistency, not authenticity. |
 | T9 | DSR `sr_variance` fallback; pooled per-fold variants; `n_trials=16` | Low methodological | Closed (`7d2ecce`, `fdf1819`) | BLP SR0 from measured cross-trial variance, `n_trials=19` declared convention, validation.py unified; review ACCEPT. |
-| A5 | `enforce_exposure_limits` can exceed `max_weight` after renormalization | Low | Open | Reorder clip/normalize or document |
+| A5 | `enforce_exposure_limits` can exceed `max_weight` after renormalization | Low | Closed Wave 2 (local) | Caps-only water-filling; cash remainder; invalid inputs fail closed |
 | A6 | Registry promotion accepts a self-declared `VALIDATED` status without validation evidence or approver authentication | Low | Closed (`f0847c9`) | Evidence-linked VALIDATED, named recorder, approver/recorder/validator distinct, re-verification at promotion; review ACCEPT. Residual: attested strings, not authenticated humans. |
-| A7 | Direct `ledger.record_fill` can double-count; fills table has no `UNIQUE(order_id)` | Low | Open | Add constraint/guard |
-| A8 | `order_from_any` has a dead `action` branch | Low | Open | Fix condition |
-| A9 | `GET /api/runs` creates schema/WAL state on a missing registry | Process | Open | Read-only API registry or document |
+| A7 | Direct `ledger.record_fill` can double-count; fills table has no `UNIQUE(order_id)` | Low | Closed Wave 2 (local) | Unique constraint + fail-closed migration; reconcile() |
+| A8 | `order_from_any` has a dead `action` branch | Low | Closed Wave 2 (local) | Alias fixed; malformed orders fail closed |
+| A9 | `GET /api/runs` creates schema/WAL state on a missing registry | Process | Closed Wave 2 (local) | Read-only registry open; hot-WAL `-shm` residual documented |
 | A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Closed (`f6383fd`, `2120a48`) | Strict fail-closed validation at load and construction; review ACCEPT. Residual: not an in-process security boundary. |
-| A11 | Local API has no auth/origin check; `--host` is unrestricted | Low/UNVERIFIED | Open | Bind loopback/auth docs |
+| A11 | Local API has no auth/origin check; `--host` is unrestricted | Low | Closed Wave 2 (local), residual | Loopback default + `--allow-remote` + Host/Origin checks; still no authentication |
 
 ## Verified good
 

@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from decimal import Decimal
+from fractions import Fraction
+from numbers import Real
 from typing import Any, Iterable, Mapping, Sequence
 
 import numpy as np
@@ -17,6 +20,91 @@ import pandas as pd
 
 class RiskError(ValueError):
     """Raised when a risk calculation receives invalid input."""
+
+
+def _strict_bool(value: Any, name: str) -> bool:
+    """Return *value* only if it is exactly a ``bool`` (fail closed).
+
+    Truthy non-bools such as ``"false"``, ``1``, or ``np.bool_(True)`` are
+    not consent/opt-in values and raise :class:`RiskError`.
+    """
+    if type(value) is not bool:
+        raise RiskError(f"{name} must be a bool")
+    return value
+
+
+def _real_to_float(value: Any, name: str) -> float:
+    """Convert a real numeric scalar to ``float`` under the APEX-008 policy.
+
+    Accepted: ``int``/``float`` and other :class:`numbers.Real` values
+    (including ``Fraction`` and NumPy integer/floating scalars), plus
+    ``Decimal``. ``Decimal``/``Fraction`` are accepted consistently here,
+    in order/fill fields, and in ledger cash, by conversion to ``float``
+    with a finiteness check. Booleans (including ``np.bool_``), strings,
+    bytes, complex values, and ``None`` are rejected, never coerced.
+    """
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (Real, Decimal)):
+        raise RiskError(f"{name} must be a real number")
+    try:
+        converted = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise RiskError(f"{name} must be a finite real number") from exc
+    if not math.isfinite(converted):
+        raise RiskError(f"{name} must be a finite real number")
+    return converted
+
+
+def _weights_to_array(weights: Any) -> np.ndarray:
+    """Parse exposure weights, rejecting bool/string elements in any container.
+
+    The element type is inspected before float conversion, so the bool
+    rejection cannot be bypassed via a DataFrame, an object-dtype array,
+    or a list containing ``np.bool_``; string weights such as ``"0.5"``
+    are likewise rejected rather than parsed.
+    """
+    raw: Any = weights
+    if isinstance(raw, pd.DataFrame):
+        if raw.shape[1] != 1:
+            raise RiskError(f"weights must contain one column; got {raw.shape[1]}")
+        raw = raw.iloc[:, 0]
+    if isinstance(raw, pd.Series):
+        if raw.dtype == bool:
+            raise RiskError("weights must be numeric, not boolean")
+        if getattr(raw.dtype, "kind", "O") in "iuf":
+            values = raw.to_numpy(dtype="float64", copy=True)
+        else:
+            values = np.array(
+                [_real_to_float(item, "weights") for item in raw.tolist()],
+                dtype="float64",
+            )
+    elif isinstance(raw, np.ndarray):
+        if raw.ndim != 1:
+            raise RiskError(f"weights must be one-dimensional; got shape {raw.shape}")
+        if raw.dtype == bool:
+            raise RiskError("weights must be numeric, not boolean")
+        if raw.dtype.kind in "iuf":
+            values = raw.astype("float64", copy=True)
+        elif raw.dtype.kind == "O":
+            values = np.array(
+                [_real_to_float(item, "weights") for item in raw.tolist()],
+                dtype="float64",
+            )
+        else:
+            raise RiskError("weights must be numeric")
+    elif isinstance(raw, (str, bytes, Mapping, set, frozenset)) or not isinstance(
+        raw, Sequence
+    ):
+        raise RiskError("weights must be a one-dimensional numeric sequence")
+    else:
+        values = np.array(
+            [_real_to_float(item, "weights") for item in raw], dtype="float64"
+        )
+    values = np.asarray(values, dtype="float64").reshape(-1)
+    if values.size == 0:
+        raise RiskError("weights must not be empty")
+    if not np.all(np.isfinite(values)):
+        raise RiskError("weights contains non-finite values")
+    return values
 
 
 def _as_1d(values: Any, name: str = "values") -> np.ndarray:
@@ -352,32 +440,41 @@ def check_exposure_limits(
     max_net: float | None = None,
     allow_short: bool = False,
 ) -> LimitResult:
-    arr = np.asarray(weights, dtype="float64").reshape(-1)
-    if arr.size == 0 or not np.all(np.isfinite(arr)):
-        raise RiskError("weights must be a finite, non-empty one-dimensional vector")
-    if max_weight <= 0:
+    allow_short = _strict_bool(allow_short, "allow_short")
+    # Same weight/cap numeric policy as enforce_exposure_limits (N4):
+    # bool/string weights in any container and bool/string/non-finite
+    # caps raise RiskError instead of being coerced via
+    # np.asarray(dtype=float) (["0.5", "0.5"] and [True, True] used to
+    # report ok). Decimal/Fraction/NumPy numbers convert to float.
+    # Gross overflow (e.g. [1e308, 1e308]) still reports gross=inf with
+    # ok=False — fail-closed, not a silent pass.
+    arr = _weights_to_array(weights)
+    cap = _real_to_float(max_weight, "max_weight")
+    if cap <= 0:
         raise RiskError("max_weight must be positive")
+    gross_cap = None if max_gross is None else _real_to_float(max_gross, "max_gross")
+    net_cap = None if max_net is None else _real_to_float(max_net, "max_net")
     gross = float(np.sum(np.abs(arr)))
     net = float(np.sum(arr))
     violations: list[dict[str, Any]] = []
-    if np.any(arr > max_weight + 1e-12):
+    if np.any(arr > cap + 1e-12):
         violations.append(
-            {"constraint": "max_weight", "limit": max_weight, "value": float(np.max(arr))}
+            {"constraint": "max_weight", "limit": cap, "value": float(np.max(arr))}
         )
     if not allow_short and np.any(arr < -1e-12):
         violations.append(
             {"constraint": "allow_short", "limit": False, "value": float(np.min(arr))}
         )
-    if max_gross is not None and gross > max_gross + 1e-12:
-        violations.append({"constraint": "max_gross", "limit": float(max_gross), "value": gross})
-    if max_net is not None and abs(net) > max_net + 1e-12:
-        violations.append({"constraint": "max_net", "limit": float(max_net), "value": net})
+    if gross_cap is not None and gross > gross_cap + 1e-12:
+        violations.append({"constraint": "max_gross", "limit": gross_cap, "value": gross})
+    if net_cap is not None and abs(net) > net_cap + 1e-12:
+        violations.append({"constraint": "max_net", "limit": net_cap, "value": net})
     return LimitResult(
         ok=not violations,
         weights=arr.copy(),
         gross=gross,
         net=net,
-        max_weight=float(max_weight),
+        max_weight=cap,
         violations=tuple(violations),
     )
 
@@ -396,31 +493,102 @@ def enforce_exposure_limits(
     allow_short: bool = False,
     cash_buffer: float = 0.0,
 ) -> np.ndarray:
-    """Clip weights to the constraints and renormalize long-only exposure.
+    """Return weights satisfying the exposure caps (APEX-008 / A5).
 
-    The function is idempotent for already-valid weights. A negative or zero
-    gross value is rejected because it has no meaningful normalized target.
+    Caps-only semantics: the per-name cap is a hard bound that
+    renormalization must never break. Magnitudes are scaled by a single
+    water-filling factor ``lambda`` so each result is
+    ``sign(w) * min(max_weight, lambda * |w|)`` — relative weights among
+    uncapped names are preserved, capped names sit exactly at the cap.
+    The gross target is ``min(1, max_gross) * (1 - cash_buffer)``. If the
+    caps cannot absorb the target (e.g. ``n * max_weight < 1``, or too few
+    non-zero names), the result sums to less than the target and the
+    remainder is cash; the cap is never violated to reach full investment.
+    Zero-weight names stay zero. Already-valid weights summing to the
+    target are returned unchanged (idempotent).
+
+    Invalid inputs fail closed with :class:`RiskError`: empty, non-numeric,
+    multi-dimensional, NaN/inf, or all-zero weights; negative weights when
+    ``allow_short`` is false (they are not silently clipped to zero);
+    ``max_weight`` outside ``(0, 1]``; ``max_gross`` outside ``(0, 1]``;
+    ``cash_buffer`` outside ``[0, 1)``. Booleans (in any container,
+    including ``np.bool_`` and object-dtype arrays) and strings are not
+    accepted as numbers, and ``allow_short`` must be exactly a ``bool`` —
+    ``"false"``/``1`` are not opt-ins. ``Decimal``/``Fraction`` weights
+    and caps are accepted by conversion to ``float`` with a finiteness
+    check, consistently with order/fill fields. All-zero weights are an
+    error, not a zero allocation, because they have no meaningful
+    normalized target (pre-existing contract).
+
+    Magnitudes are normalized by their maximum before water-filling, and
+    the water-fill itself runs in exact rational arithmetic: in float,
+    ``remaining / sum(magnitudes)`` overflows for subnormal weights
+    (``1e-320``), the sum overflows for huge weights (``1e308``), and a
+    float-normalized tiny weight underflows to zero beside a huge one,
+    losing the allocation the cap redistribution should give it.
     """
-    arr = np.asarray(weights, dtype="float64").reshape(-1)
-    if arr.size == 0 or not np.all(np.isfinite(arr)):
-        raise RiskError("weights must be a finite, non-empty one-dimensional vector")
-    if not allow_short:
-        arr = np.maximum(arr, 0.0)
-    arr = np.minimum(arr, max_weight)
-    gross = float(np.sum(np.abs(arr)))
-    if gross <= 0:
-        raise RiskError("weights have no gross exposure after clipping")
-    arr = arr / gross
-    if max_gross is not None:
-        if gross > max_gross + 1e-12:
-            # Scale down the entire portfolio, preserving relative weights and
-            # leaving the remainder in cash. This is an allocation, not a short.
-            arr = arr * max_gross
-    if not (0.0 <= float(cash_buffer) < 1.0):
-        raise RiskError("cash_buffer must be in [0, 1)")
-    if cash_buffer:
-        arr = arr * (1.0 - float(cash_buffer))
-    return arr
+    allow_short = _strict_bool(allow_short, "allow_short")
+    cap = _real_to_float(max_weight, "max_weight")
+    if not (0.0 < cap <= 1.0):
+        raise RiskError("max_weight must be finite and in (0, 1]")
+    gross_cap = None if max_gross is None else _real_to_float(max_gross, "max_gross")
+    if gross_cap is not None and not (0.0 < gross_cap <= 1.0):
+        raise RiskError("max_gross must be finite and in (0, 1]")
+    buffer = _real_to_float(cash_buffer, "cash_buffer")
+    if not (0.0 <= buffer < 1.0):
+        raise RiskError("cash_buffer must be finite and in [0, 1)")
+    arr = _weights_to_array(weights)
+    if not allow_short and np.any(arr < 0.0):
+        raise RiskError("negative weights require allow_short=True")
+    magnitudes = np.abs(arr)
+    max_magnitude = float(np.max(magnitudes))
+    if max_magnitude <= 0.0:
+        raise RiskError("weights have no gross exposure")
+    target = (1.0 if gross_cap is None else gross_cap) * (1.0 - buffer)
+    # Water-filling on max-normalized magnitudes in exact rational
+    # arithmetic: find lambda with sum(min(cap, lambda * m)) == target,
+    # or saturate every non-zero name at the cap (cash remainder).
+    # Sorting descending, the capped names are a prefix; suffix sums are
+    # built from the smallest magnitude up so a tiny tail beside a huge
+    # name is preserved exactly instead of rounding away.
+    cap_exact = Fraction(cap)
+    target_exact = Fraction(target)
+    max_exact = Fraction(max_magnitude)
+    live = sorted(
+        (index for index, magnitude in enumerate(magnitudes) if magnitude > 0.0),
+        key=lambda index: magnitudes[index],
+        reverse=True,
+    )
+    normalized = [Fraction(float(magnitudes[index])) / max_exact for index in live]
+    suffix = [Fraction(0)] * (len(live) + 1)
+    for position in range(len(live) - 1, -1, -1):
+        suffix[position] = suffix[position + 1] + normalized[position]
+    capped = 0
+    scale = Fraction(0)
+    while capped < len(live):
+        remaining = target_exact - capped * cap_exact
+        if remaining <= 0:
+            break
+        scale = remaining / suffix[capped]
+        if scale * normalized[capped] <= cap_exact:
+            break
+        capped += 1
+    result = np.zeros_like(magnitudes)
+    for position, index in enumerate(live):
+        allocation = cap_exact if position < capped else scale * normalized[position]
+        # Allocation is <= cap <= 1, so float conversion cannot overflow;
+        # a proportional allocation below the subnormal floor converts
+        # to 0.0, which is the float64 representation limit.
+        result[index] = float(allocation)
+    # Guard against float dust pushing a capped name a hair over the cap
+    # or the gross a hair over the target.
+    result = np.minimum(result, cap)
+    while float(np.sum(result)) > target:
+        reduced = np.nextafter(result, 0.0)
+        if np.array_equal(reduced, result):
+            break
+        result = reduced
+    return np.sign(arr) * result
 
 
 def correlation_matrix(returns: Any, *, periods_per_year: int = 252) -> pd.DataFrame:

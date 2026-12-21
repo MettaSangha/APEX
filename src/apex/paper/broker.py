@@ -19,6 +19,7 @@ from .models import (
     PaperOrderError,
     Position,
     UnknownSymbol,
+    _numeric_to_float,
     order_from_any,
 )
 
@@ -90,15 +91,26 @@ class PaperBroker:
         market: str = "binanceus",
         timestamp: Any = None,
     ) -> None:
-        if float(initial_cash) < 0:
+        # Strict opt-in (N1): allow_short must be exactly a bool, like
+        # Order.reduce_only and the risk-engine flag. A truthy string such
+        # as "false" (e.g. plumbed from config/env), 1, None, or
+        # np.bool_(True) is not consent to short and fails closed before
+        # any ledger is opened or created.
+        if type(allow_short) is not bool:
+            raise PaperOrderError("allow_short must be a bool")
+        # Numeric policy (N3, same as models): Decimal/Fraction/NumPy
+        # numbers convert to float with a finiteness check; booleans
+        # (incl. np.bool_) and strings are never accepted as numbers, so
+        # initial_cash=True or fee_bps="5" cannot silently misprice.
+        self.initial_cash = _numeric_to_float(initial_cash, "initial_cash")
+        self.fee_bps = _numeric_to_float(fee_bps, "fee_bps")
+        self.slippage_bps = _numeric_to_float(slippage_bps, "slippage_bps")
+        self.commission = _numeric_to_float(commission, "commission")
+        if self.initial_cash < 0:
             raise ValueError("initial_cash must be non-negative")
-        if float(fee_bps) < 0 or float(slippage_bps) < 0 or float(commission) < 0:
+        if self.fee_bps < 0 or self.slippage_bps < 0 or self.commission < 0:
             raise ValueError("fees, slippage, and commission must be non-negative")
-        self.initial_cash = float(initial_cash)
-        self.fee_bps = float(fee_bps)
-        self.slippage_bps = float(slippage_bps)
-        self.commission = float(commission)
-        self.allow_short = bool(allow_short)
+        self.allow_short = allow_short
         self.market = str(market)
         self.timestamp = timestamp
         self._prices = prices
@@ -109,43 +121,52 @@ class PaperBroker:
 
     # ---- pricing ------------------------------------------------------
     def _reference_price(self, symbol: str, price: float | None = None) -> float:
+        # Every price source (explicit argument, callable, frame, series,
+        # mapping) goes through the models numeric policy (N3): booleans
+        # incl. np.bool_ and strings are rejected, never coerced via
+        # float() — price=True/np.bool_(True) must not fill at 1.0 and
+        # price="100" must not parse. Decimal/Fraction/NumPy numbers are
+        # accepted by conversion with a finiteness check.
         if price is not None:
-            value = float(price)
-            if not math.isfinite(value) or value <= 0:
+            value = _numeric_to_float(price, f"reference price for {symbol}")
+            if value <= 0:
                 raise PaperOrderError(f"invalid reference price for {symbol}")
             return value
         if self._prices is None:
             raise UnknownSymbol(f"no price source for {symbol}")
         try:
             if callable(self._prices):
-                value = float(self._prices(symbol))
+                raw = self._prices(symbol)
             elif isinstance(self._prices, pd.DataFrame):
                 if symbol in self._prices.columns:
                     series = self._prices[symbol].dropna()
                     if series.empty:
                         raise UnknownSymbol(f"no price for {symbol}")
-                    value = float(series.iloc[-1])
+                    raw = series.iloc[-1]
                 else:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price frame")
             elif isinstance(self._prices, pd.Series):
                 if symbol in self._prices.index:
                     series = self._prices.dropna()
-                    value = float(series.iloc[-1])
+                    raw = series.iloc[-1]
                 else:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price series")
             elif isinstance(self._prices, Mapping):
                 if symbol not in self._prices:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price map")
-                value = float(self._prices[symbol])
+                raw = self._prices[symbol]
             else:
                 raise UnknownSymbol(f"unsupported price source for {symbol}")
+            value = _numeric_to_float(raw, f"price for {symbol}")
         except UnknownSymbol:
             raise
+        except PaperOrderError as exc:
+            raise UnknownSymbol(str(exc)) from exc
         except Exception as exc:
             raise UnknownSymbol(f"cannot resolve price for {symbol}: {exc}") from exc
-        if not math.isfinite(value) or value <= 0:
+        if value <= 0:
             raise UnknownSymbol(f"invalid price for {symbol}: {value}")
-        return float(value)
+        return value
 
     # ---- order entry --------------------------------------------------
     def _reject(self, order: Order, reason: str, *, persisted: bool = True) -> Rejection:
@@ -232,7 +253,11 @@ class PaperBroker:
 
         existing = self.ledger.get_order(parsed.order_id)
         if existing is not None:
-            if not _same_paper_order(parsed, existing):
+            try:
+                same_payload = _same_paper_order(parsed, existing)
+            except (TypeError, ValueError, OverflowError):
+                same_payload = False
+            if not same_payload:
                 return Rejection(
                     parsed.order_id,
                     parsed.symbol,
@@ -240,7 +265,16 @@ class PaperBroker:
                     "order_id reused with different payload",
                     persisted=False,
                 )
-            fills = self.ledger.get_fills(parsed.order_id)
+            try:
+                fills = self.ledger.get_fills(parsed.order_id)
+            except PaperOrderError as exc:
+                return Rejection(
+                    parsed.order_id,
+                    parsed.symbol,
+                    parsed.side,
+                    f"stored fill is invalid; ledger inconsistency: {exc}",
+                    persisted=False,
+                )
             if fills:
                 if str(existing.get("status")) != "filled":
                     return Rejection(
@@ -303,21 +337,32 @@ class PaperBroker:
         new_quantity = position.quantity + signed_quantity
         if new_quantity < -1e-15 and not self.allow_short:
             return self._reject(parsed, "insufficient quantity")
+        # Finite quantity/price can still overflow notional, fees, or the
+        # execution price itself (extreme slippage). That is a rejection
+        # under the Fill|Rejection contract, never an exception escaping
+        # submit_order (M3) — for sells as well as buys.
+        if not math.isfinite(execution_price) or execution_price <= 0:
+            return self._reject(parsed, "non-finite execution price")
         notional = float(parsed.quantity) * execution_price
         fees = notional * self.fee_bps / 10_000.0 + self.commission
+        if not math.isfinite(notional) or not math.isfinite(fees):
+            return self._reject(parsed, "non-finite notional or fees")
         if parsed.is_buy and notional + fees > self.ledger.get_cash() + 1e-9:
             return self._reject(parsed, "insufficient funds")
 
-        fill = Fill(
-            order_id=parsed.order_id,
-            symbol=parsed.symbol,
-            side=parsed.normalized_side,
-            quantity=float(parsed.quantity),
-            price=float(execution_price),
-            fees=float(fees),
-            slippage=float(abs(execution_price - reference)),
-            timestamp=timestamp if timestamp is not None else parsed.timestamp,
-        )
+        try:
+            fill = Fill(
+                order_id=parsed.order_id,
+                symbol=parsed.symbol,
+                side=parsed.normalized_side,
+                quantity=float(parsed.quantity),
+                price=float(execution_price),
+                fees=float(fees),
+                slippage=float(abs(execution_price - reference)),
+                timestamp=timestamp if timestamp is not None else parsed.timestamp,
+            )
+        except PaperOrderError as exc:
+            return self._reject(parsed, str(exc))
         try:
             self.ledger.record_filled_order(parsed, fill)
         except PaperOrderError as exc:
