@@ -8,7 +8,7 @@ import pytest
 
 from apex.data import DataValidationError, PublicMarketDataClient
 from apex.data.adapter import COLUMNS, SUPPORTED_TIMEFRAMES
-from apex.data.pipeline import DataFetchError, load_range
+from apex.data.pipeline import DataFetchError, ensure_bars, load_range
 from apex.data.store import LocalDataStore, ensure_complete
 from apex.safety import SafetyViolation
 
@@ -411,5 +411,52 @@ def test_load_range_rejects_missing_week_1w() -> None:
         assert store.upsert(rows, "BTC/USD", "1w") == 2
         with pytest.raises(DataFetchError):
             load_range(store, "BTC/USD", "1w", START, START + 3 * 7 * 24 * HOUR)
+    finally:
+        store.close()
+
+
+def test_ensure_bars_fails_closed_on_partial_stub_response() -> None:
+    """Integration: a stub one bar short must raise, never return a partial range."""
+    rows = _rows(9)  # 9 hours available for a 10-hour request
+    client = PublicMarketDataClient(FakeExchange(rows), base_delay=0.001)
+    store = LocalDataStore(":memory:")
+    try:
+        with pytest.raises(DataFetchError):
+            ensure_bars(client, store, "BTC/USD", "1h", START, START + 10 * HOUR)
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1h", START, START + 10 * HOUR)
+    finally:
+        store.close()
+
+
+def test_ensure_bars_accepts_complete_monday_opened_weekly_grid() -> None:
+    """Integration: a complete Monday-opened 1w fixture is accepted and aligned."""
+    week = 7 * 24 * HOUR
+    # FakeExchange expects raw [ts, o, h, l, c, v] rows.
+    rows = [
+        [START + i * week, 100.0, 101.0, 99.0, 100.5, 10.0]
+        for i in range(3)
+    ]
+    client = PublicMarketDataClient(FakeExchange(rows), base_delay=0.001)
+    store = LocalDataStore(":memory:")
+    try:
+        frame = ensure_bars(client, store, "BTC/USD", "1w", START, START + 3 * week)
+        assert len(frame) == 3
+        assert frame["timestamp"].tolist() == [START, START + week, START + 2 * week]
+    finally:
+        store.close()
+
+
+def test_ensure_bars_uses_complete_store_without_network() -> None:
+    """Integration: a complete local range is served without calling the exchange."""
+    rows = _full_rows([START + i * HOUR for i in range(3)])
+    store = LocalDataStore(":memory:")
+    try:
+        assert store.upsert(rows, "BTC/USD", "1h") == 3
+        fake = FakeExchange([])
+        client = PublicMarketDataClient(fake, base_delay=0.001)
+        frame = ensure_bars(client, store, "BTC/USD", "1h", START, START + 3 * HOUR)
+        assert len(frame) == 3
+        assert fake.calls == []
     finally:
         store.close()
