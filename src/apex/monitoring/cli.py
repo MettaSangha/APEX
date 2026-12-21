@@ -55,6 +55,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="rotate the alert log to PATH.1 when it reaches N bytes (0 disables)",
     )
+    parser.add_argument(
+        "--log-backups",
+        type=int,
+        default=1,
+        metavar="N",
+        help="number of rotated alert-log backups to keep (default 1)",
+    )
     return parser
 
 
@@ -62,6 +69,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.max_log_bytes < 0:
         print("error: --max-log-bytes must be >= 0", file=sys.stderr)
+        return EXIT_ERROR
+    if args.log_backups < 1:
+        print("error: --log-backups must be >= 1", file=sys.stderr)
         return EXIT_ERROR
     try:
         report = check_manifest_files(Path(args.manifest), Path(args.baseline))
@@ -73,7 +83,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.alert_log and (args.always_alert or report.status != "ok"):
         try:
             _append_alert(
-                args.alert_log, args.manifest, args.baseline, report, args.max_log_bytes
+                args.alert_log,
+                args.manifest,
+                args.baseline,
+                report,
+                args.max_log_bytes,
+                args.log_backups,
             )
         except OSError as exc:
             print(f"error: could not write alert log: {exc}", file=sys.stderr)
@@ -95,13 +110,21 @@ def _emit(report: DegradationReport, as_json: bool) -> None:
             print(f"  - {reason}")
 
 
-def _rotate_if_needed(target: Path, max_bytes: int) -> None:
-    if max_bytes <= 0:
+def _rotate_if_needed(target: Path, max_bytes: int, backups: int) -> None:
+    if max_bytes <= 0 or backups < 1:
         return
-    if target.exists() and target.stat().st_size >= max_bytes:
-        backup = target.with_suffix(target.suffix + ".1")
-        backup.unlink(missing_ok=True)
-        target.replace(backup)
+    if not (target.exists() and target.stat().st_size >= max_bytes):
+        return
+    suffix = target.suffix
+    stem = target.name[: -len(suffix)] if suffix else target.name
+    oldest = target.with_name(f"{stem}{suffix}.{backups}")
+    if oldest.exists():
+        oldest.unlink()
+    for index in range(backups - 1, 0, -1):
+        src = target.with_name(f"{stem}{suffix}.{index}")
+        if src.exists():
+            src.replace(target.with_name(f"{stem}{suffix}.{index + 1}"))
+    target.replace(target.with_name(f"{stem}{suffix}.1"))
 
 
 def _append_alert(
@@ -110,9 +133,10 @@ def _append_alert(
     baseline: str,
     report: DegradationReport,
     max_bytes: int = 0,
+    backups: int = 1,
 ) -> None:
     target = Path(path)
-    _rotate_if_needed(target, max_bytes)
+    _rotate_if_needed(target, max_bytes, backups)
     record = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "manifest": manifest,
