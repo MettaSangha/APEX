@@ -83,9 +83,13 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    Wave 2 (local, unpublished; Wave 1 not integrated, CI pending) closed
    **A5** (caps-only magnitude-safe water-filling; unabsorbable target leaves
    cash; invalid inputs fail closed), **A7** (`UNIQUE(order_id)`; legacy
-   duplicate ledgers refuse to open before any writes — operator repair
-   required), **A8** (`action` alias fixed; malformed orders fail closed
-   without mutation; partial fills rejected), **A9** (GETs read-only;
+   duplicate ledgers refuse to open before any migration writes, never
+   modifying database/WAL bytes — no sidecars in the common
+   no-hot-sidecar case, but a hot-WAL/journal pre-check may create
+   `-shm` beside the resolved file and may fail in an unwritable
+   directory; operator repair required), **A8** (`action` alias fixed;
+   malformed orders fail closed without mutation; partial fills
+   rejected), **A9** (GETs read-only;
    missing registry creates nothing; hot-WAL reads may create `-shm` but
    never modify DB/WAL bytes), **A11** (loopback default, `--allow-remote`
    opt-in, Host/Origin/Content-Type containment). Residuals: no API

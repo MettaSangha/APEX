@@ -153,8 +153,16 @@ def test_read_only_registry_refuses_missing_and_writes(tmp_path) -> None:
         pass
     with ExperimentRegistry(str(db), read_only=True) as registry:
         assert registry.list_runs() == []
-        with pytest.raises(Exception):
+        # N4: read-only writes raise RegistryError, not a raw
+        # sqlite3.OperationalError, and mutate nothing.
+        with pytest.raises(RegistryError, match="read-only"):
             registry.create_experiment("nope")
+        with pytest.raises(RegistryError, match="read-only"):
+            registry.ensure_experiment("nope-2")
+    with ExperimentRegistry(str(db), read_only=True) as registry:
+        assert registry.list_runs() == []
+        with pytest.raises(RegistryError):
+            registry.get_experiment("nope")
 
 
 def test_corrupt_registry_is_500_not_silently_empty(serve, tmp_path) -> None:

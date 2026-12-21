@@ -13,8 +13,14 @@ Accounting invariants (APEX-008 / A7):
   schema (new databases) or a unique index added by migration (existing
   databases). A pre-existing duplicate makes opening the ledger fail
   closed with an explicit error naming the duplicated order ids, checked
-  before any schema/index migration writes — a refused open leaves the
-  file byte-for-byte unchanged. Duplicates are never silently deleted
+  before any schema/index migration writes. A refused open never
+  modifies the database or WAL bytes. In the common case (no hot
+  ``-wal``/``-journal`` sidecar) the pre-check opens ``immutable=1``
+  and creates no sidecars at all; in hot-WAL/journal state the
+  pre-check must read the WAL (``mode=ro``), so SQLite may create a
+  ``-shm`` sidecar beside the resolved file and the open may fail
+  where that directory is unwritable (same residual as registry
+  reads). Duplicates are never silently deleted
   or double-counted. Duplicate ``record_fill``/``record_filled_order``
   calls raise :class:`PaperOrderError` (explicit error, not idempotent
   return; idempotency lives in the broker's ``submit_order`` contract).
@@ -245,8 +251,10 @@ class PaperLedger:
         # or migrate a file.
         opening_cash = _cash_to_float(initial_cash)
         self._lock = threading.RLock()
-        # M2: a pre-existing duplicate fill must be diagnosed before any
-        # schema/index migration writes, leaving the file unchanged.
+        # M2/N2: a pre-existing duplicate fill must be diagnosed before
+        # any schema/index migration writes; a refused open never
+        # modifies database/WAL bytes (hot-WAL -shm residual documented
+        # in _precheck_no_duplicate_fills).
         self._precheck_no_duplicate_fills()
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
@@ -281,18 +289,37 @@ class PaperLedger:
     def _precheck_no_duplicate_fills(self) -> None:
         """Read-only duplicate check on an existing file, before migration.
 
-        Opens the file with SQLite ``mode=ro`` so a refused open performs
-        zero writes (no schema tables, no index, no journal) and the
-        operator gets the duplicate diagnosis even on a read-only file.
-        A missing file, a missing ``fills`` table, or an empty file has
-        no duplicates to refuse; schema creation handles those after.
+        The operator gets the duplicate diagnosis even on a read-only
+        file, and a refused open never modifies the database or WAL
+        bytes (no schema tables, no index, no journal writes). Sidecar
+        behavior (N2, mirroring the registry read path): the path is
+        resolved first, so the sidecar check and any sidecar SQLite
+        creates refer to the resolved target, never a symlink to it.
+        With no hot sidecar (the common case) the check opens
+        ``mode=ro&immutable=1`` and creates zero sidecars. With a hot
+        (non-empty) ``-wal`` or a ``-journal`` present, ``immutable=1``
+        would ignore uncheckpointed fills, so the check opens plain
+        ``mode=ro`` to read the WAL; SQLite may then create a ``-shm``
+        sidecar beside the resolved file, and the open may fail where
+        that directory is unwritable. Data bytes are still never
+        modified. A missing file, a missing ``fills`` table, or an
+        empty file has no duplicates to refuse; schema creation
+        handles those after. (A sidecar appearing after this check is
+        still caught by the re-check under the init write lock, before
+        any DDL.)
         """
         if self.path == ":memory:":
             return
         existing = Path(self.path)
         if not existing.is_file():
             return
-        uri = existing.absolute().as_uri() + "?mode=ro"
+        resolved = existing.resolve()
+        wal = Path(f"{resolved}-wal")
+        journal = Path(f"{resolved}-journal")
+        hot_sidecar = (wal.is_file() and wal.stat().st_size > 0) or journal.exists()
+        uri = resolved.as_uri() + "?mode=ro"
+        if not hot_sidecar:
+            uri += "&immutable=1"
         conn = sqlite3.connect(uri, uri=True)
         try:
             conn.row_factory = sqlite3.Row
@@ -852,7 +879,12 @@ class PaperLedger:
         total = cash
         for symbol, position in self.get_positions().items():
             if symbol in prices:
-                total += position.quantity * float(prices[symbol])
+                # Same numeric policy as order/fill fields (N3): a bool
+                # or string mark price is rejected, never coerced to
+                # 1.0 / parsed.
+                total += position.quantity * _cash_to_float(
+                    prices[symbol], f"price for {symbol}"
+                )
         return float(total)
 
     def reconcile(self, *, tolerance: float = 1e-9) -> dict[str, Any]:

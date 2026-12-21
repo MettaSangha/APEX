@@ -19,6 +19,7 @@ from .models import (
     PaperOrderError,
     Position,
     UnknownSymbol,
+    _numeric_to_float,
     order_from_any,
 )
 
@@ -90,15 +91,26 @@ class PaperBroker:
         market: str = "binanceus",
         timestamp: Any = None,
     ) -> None:
-        if float(initial_cash) < 0:
+        # Strict opt-in (N1): allow_short must be exactly a bool, like
+        # Order.reduce_only and the risk-engine flag. A truthy string such
+        # as "false" (e.g. plumbed from config/env), 1, None, or
+        # np.bool_(True) is not consent to short and fails closed before
+        # any ledger is opened or created.
+        if type(allow_short) is not bool:
+            raise PaperOrderError("allow_short must be a bool")
+        # Numeric policy (N3, same as models): Decimal/Fraction/NumPy
+        # numbers convert to float with a finiteness check; booleans
+        # (incl. np.bool_) and strings are never accepted as numbers, so
+        # initial_cash=True or fee_bps="5" cannot silently misprice.
+        self.initial_cash = _numeric_to_float(initial_cash, "initial_cash")
+        self.fee_bps = _numeric_to_float(fee_bps, "fee_bps")
+        self.slippage_bps = _numeric_to_float(slippage_bps, "slippage_bps")
+        self.commission = _numeric_to_float(commission, "commission")
+        if self.initial_cash < 0:
             raise ValueError("initial_cash must be non-negative")
-        if float(fee_bps) < 0 or float(slippage_bps) < 0 or float(commission) < 0:
+        if self.fee_bps < 0 or self.slippage_bps < 0 or self.commission < 0:
             raise ValueError("fees, slippage, and commission must be non-negative")
-        self.initial_cash = float(initial_cash)
-        self.fee_bps = float(fee_bps)
-        self.slippage_bps = float(slippage_bps)
-        self.commission = float(commission)
-        self.allow_short = bool(allow_short)
+        self.allow_short = allow_short
         self.market = str(market)
         self.timestamp = timestamp
         self._prices = prices
@@ -109,48 +121,52 @@ class PaperBroker:
 
     # ---- pricing ------------------------------------------------------
     def _reference_price(self, symbol: str, price: float | None = None) -> float:
+        # Every price source (explicit argument, callable, frame, series,
+        # mapping) goes through the models numeric policy (N3): booleans
+        # incl. np.bool_ and strings are rejected, never coerced via
+        # float() — price=True/np.bool_(True) must not fill at 1.0 and
+        # price="100" must not parse. Decimal/Fraction/NumPy numbers are
+        # accepted by conversion with a finiteness check.
         if price is not None:
-            if isinstance(price, bool):
-                raise PaperOrderError(f"invalid reference price for {symbol}")
-            try:
-                value = float(price)
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise PaperOrderError(f"invalid reference price for {symbol}") from exc
-            if not math.isfinite(value) or value <= 0:
+            value = _numeric_to_float(price, f"reference price for {symbol}")
+            if value <= 0:
                 raise PaperOrderError(f"invalid reference price for {symbol}")
             return value
         if self._prices is None:
             raise UnknownSymbol(f"no price source for {symbol}")
         try:
             if callable(self._prices):
-                value = float(self._prices(symbol))
+                raw = self._prices(symbol)
             elif isinstance(self._prices, pd.DataFrame):
                 if symbol in self._prices.columns:
                     series = self._prices[symbol].dropna()
                     if series.empty:
                         raise UnknownSymbol(f"no price for {symbol}")
-                    value = float(series.iloc[-1])
+                    raw = series.iloc[-1]
                 else:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price frame")
             elif isinstance(self._prices, pd.Series):
                 if symbol in self._prices.index:
                     series = self._prices.dropna()
-                    value = float(series.iloc[-1])
+                    raw = series.iloc[-1]
                 else:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price series")
             elif isinstance(self._prices, Mapping):
                 if symbol not in self._prices:
                     raise UnknownSymbol(f"symbol {symbol!r} not in price map")
-                value = float(self._prices[symbol])
+                raw = self._prices[symbol]
             else:
                 raise UnknownSymbol(f"unsupported price source for {symbol}")
+            value = _numeric_to_float(raw, f"price for {symbol}")
         except UnknownSymbol:
             raise
+        except PaperOrderError as exc:
+            raise UnknownSymbol(str(exc)) from exc
         except Exception as exc:
             raise UnknownSymbol(f"cannot resolve price for {symbol}: {exc}") from exc
-        if not math.isfinite(value) or value <= 0:
+        if value <= 0:
             raise UnknownSymbol(f"invalid price for {symbol}: {value}")
-        return float(value)
+        return value
 
     # ---- order entry --------------------------------------------------
     def _reject(self, order: Order, reason: str, *, persisted: bool = True) -> Rejection:

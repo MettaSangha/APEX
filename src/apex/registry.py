@@ -450,6 +450,16 @@ class ExperimentRegistry:
             return experiment_id
         except sqlite3.IntegrityError as exc:
             raise ExperimentExists(f"experiment already exists: {name}") from exc
+        except sqlite3.OperationalError as exc:
+            # N4: a write through a read-only registry is a RegistryError,
+            # not a raw sqlite3 error (record_run/promote already wrap
+            # their write paths the same way). No mutation has occurred.
+            self._conn.rollback()
+            if self.read_only:
+                raise RegistryError(
+                    f"registry is read-only; cannot create experiment: {exc}"
+                ) from exc
+            raise
 
     def ensure_experiment(
         self,

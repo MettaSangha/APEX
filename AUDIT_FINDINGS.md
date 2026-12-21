@@ -68,11 +68,14 @@ not solved.
 Still open after Wave 0 were A5/A7/A8/A9/A11; Wave 2 (local branch
 `apex/wave2-007-008` on `e1a6383`, unpublished, CI pending, Wave 1 not
 integrated) closed them: caps-only magnitude-safe exposure limits,
-`UNIQUE(order_id)` fills with fail-closed legacy-duplicate migration,
-`action` order alias, read-only API GETs, and loopback/`--allow-remote`
-bind containment with Host/Origin checks. Residuals: no API authentication,
-hot-WAL `-shm` sidecar creation on read, legacy duplicate ledgers require
-operator repair. APEX remains paper-only, not profitability-validated,
+`UNIQUE(order_id)` fills with fail-closed legacy-duplicate migration
+(refused open never modifies database/WAL bytes; no sidecars when no
+hot sidecar exists, but a hot-WAL/journal duplicate pre-check reads the
+WAL and may create `-shm` beside the resolved file, and may fail where
+that directory is unwritable), `action` order alias, read-only API
+GETs, and loopback/`--allow-remote` bind containment with Host/Origin
+checks. Residuals: no API authentication, hot-WAL `-shm` sidecar
+creation on read, legacy duplicate ledgers require operator repair. APEX remains paper-only, not profitability-validated,
 and not live-trading-ready.
 
 ## Original register (statuses updated in place)

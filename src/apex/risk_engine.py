@@ -441,32 +441,40 @@ def check_exposure_limits(
     allow_short: bool = False,
 ) -> LimitResult:
     allow_short = _strict_bool(allow_short, "allow_short")
-    arr = np.asarray(weights, dtype="float64").reshape(-1)
-    if arr.size == 0 or not np.all(np.isfinite(arr)):
-        raise RiskError("weights must be a finite, non-empty one-dimensional vector")
-    if max_weight <= 0:
+    # Same weight/cap numeric policy as enforce_exposure_limits (N4):
+    # bool/string weights in any container and bool/string/non-finite
+    # caps raise RiskError instead of being coerced via
+    # np.asarray(dtype=float) (["0.5", "0.5"] and [True, True] used to
+    # report ok). Decimal/Fraction/NumPy numbers convert to float.
+    # Gross overflow (e.g. [1e308, 1e308]) still reports gross=inf with
+    # ok=False — fail-closed, not a silent pass.
+    arr = _weights_to_array(weights)
+    cap = _real_to_float(max_weight, "max_weight")
+    if cap <= 0:
         raise RiskError("max_weight must be positive")
+    gross_cap = None if max_gross is None else _real_to_float(max_gross, "max_gross")
+    net_cap = None if max_net is None else _real_to_float(max_net, "max_net")
     gross = float(np.sum(np.abs(arr)))
     net = float(np.sum(arr))
     violations: list[dict[str, Any]] = []
-    if np.any(arr > max_weight + 1e-12):
+    if np.any(arr > cap + 1e-12):
         violations.append(
-            {"constraint": "max_weight", "limit": max_weight, "value": float(np.max(arr))}
+            {"constraint": "max_weight", "limit": cap, "value": float(np.max(arr))}
         )
     if not allow_short and np.any(arr < -1e-12):
         violations.append(
             {"constraint": "allow_short", "limit": False, "value": float(np.min(arr))}
         )
-    if max_gross is not None and gross > max_gross + 1e-12:
-        violations.append({"constraint": "max_gross", "limit": float(max_gross), "value": gross})
-    if max_net is not None and abs(net) > max_net + 1e-12:
-        violations.append({"constraint": "max_net", "limit": float(max_net), "value": net})
+    if gross_cap is not None and gross > gross_cap + 1e-12:
+        violations.append({"constraint": "max_gross", "limit": gross_cap, "value": gross})
+    if net_cap is not None and abs(net) > net_cap + 1e-12:
+        violations.append({"constraint": "max_net", "limit": net_cap, "value": net})
     return LimitResult(
         ok=not violations,
         weights=arr.copy(),
         gross=gross,
         net=net,
-        max_weight=float(max_weight),
+        max_weight=cap,
         violations=tuple(violations),
     )
 

@@ -20,11 +20,21 @@ this branch and GitHub Actions has not run on it.
 - **A5/A7/A8 (APEX-008)**: exposure limits are caps-only water-filling
   (magnitude-safe; caps that cannot absorb the target leave a cash remainder;
   invalid inputs fail closed). Fills carry `UNIQUE(order_id)`; legacy
-  duplicate-fill ledgers refuse to open before any writes (operator repair
-  required, duplicates never silently deleted). `action` order alias fixed;
+  duplicate-fill ledgers refuse to open before any schema/index migration
+  writes and a refused open never modifies database/WAL bytes — in the
+  common no-hot-sidecar case the pre-check is `immutable=1` and creates no
+  sidecars, while in hot-WAL/journal state it reads the WAL (`mode=ro`)
+  and SQLite may create a `-shm` sidecar beside the resolved file (and
+  may fail where that directory is unwritable); operator repair required,
+  duplicates never silently deleted. `action` order alias fixed;
   malformed orders fail closed without mutation; partial fills unsupported
   and rejected; `PaperLedger.reconcile()` detects cash/position/fill
-  inconsistencies and non-finite state.
+  inconsistencies and non-finite state. Broker `allow_short` must be
+  exactly a `bool` and broker cash/fee/slippage/price inputs follow the
+  same numeric policy as order fields (bool/string rejected,
+  Decimal/Fraction/NumPy numbers accepted); `check_exposure_limits`
+  parses weights/caps under the same policy as `enforce_exposure_limits`;
+  writes through a read-only registry raise `RegistryError`.
 
 ## Unreleased — Wave 0 hardening (local, pending publication)
 

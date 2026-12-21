@@ -26,9 +26,10 @@ import pandas as pd
 import pytest
 
 from apex.paper.broker import PaperBroker, Rejection
+from apex.paper.engine import PaperEngine, run_paper_backtest
 from apex.paper.ledger import PaperLedger
 from apex.paper.models import Fill, Order, PaperOrderError, order_from_any
-from apex.risk_engine import RiskError, enforce_exposure_limits
+from apex.risk_engine import RiskError, check_exposure_limits, enforce_exposure_limits
 
 EPS = 1e-12
 
@@ -829,3 +830,273 @@ def test_l2_record_order_locked_db_raises_paper_order_error(tmp_path):
         external.rollback()
         external.close()
         ledger.close()
+
+
+# N1 (re-review): PaperBroker.allow_short must be exactly a bool — the H2
+# fail-open pattern ("false" enabling shorting) must not survive in the
+# broker. PaperEngine/run_paper_backtest inherit via pass-through.
+@pytest.mark.parametrize(
+    "allow_short", ["false", "true", 1, 0, None, np.bool_(True), [], 1.0]
+)
+def test_n1_broker_allow_short_must_be_exactly_bool(allow_short, tmp_path):
+    ledger_path = tmp_path / "never-created.db"
+    with pytest.raises(PaperOrderError, match="allow_short must be a bool"):
+        PaperBroker(
+            100_000.0,
+            prices={"BTC": 100.0},
+            allow_short=allow_short,
+            ledger_path=ledger_path,
+        )
+    # Rejected before any ledger is opened or created.
+    assert not ledger_path.exists()
+    with pytest.raises(PaperOrderError, match="allow_short must be a bool"):
+        PaperEngine(allow_short=allow_short)
+    with pytest.raises(PaperOrderError, match="allow_short must be a bool"):
+        run_paper_backtest(
+            pd.DataFrame({"BTC": [100.0]}),
+            lambda prices, context: None,
+            allow_short=allow_short,
+        )
+
+
+def test_n1_broker_allow_short_true_and_false_semantics():
+    shorting = PaperBroker(
+        100_000.0, prices={"BTC": 100.0}, fee_bps=0.0, slippage_bps=0.0,
+        allow_short=True,
+    )
+    fill = shorting.submit_order(Order("BTC", "sell", 1, order_id="s1"))
+    assert isinstance(fill, Fill)
+    assert shorting.get_position("BTC").quantity == pytest.approx(-1.0)
+
+    long_only = PaperBroker(
+        100_000.0, prices={"BTC": 100.0}, fee_bps=0.0, slippage_bps=0.0,
+        allow_short=False,
+    )
+    result = long_only.submit_order(Order("BTC", "sell", 1, order_id="s1"))
+    assert isinstance(result, Rejection)
+    assert long_only.get_position("BTC").quantity == 0.0
+    assert long_only.get_cash() == pytest.approx(100_000.0)
+
+
+# N3 (re-review): broker numeric inputs follow the models policy — bool
+# (incl. np.bool_) and string values are rejected, never coerced via
+# float() (no silent fill at price 1.0); Decimal/Fraction/NumPy numbers
+# are accepted by conversion with a finiteness check.
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"initial_cash": True},
+        {"initial_cash": "1000"},
+        {"initial_cash": np.bool_(True)},
+        {"initial_cash": None},
+        {"initial_cash": float("nan")},
+        {"initial_cash": float("inf")},
+        {"fee_bps": "5"},
+        {"fee_bps": True},
+        {"slippage_bps": "2"},
+        {"slippage_bps": np.bool_(False)},
+        {"commission": "1"},
+        {"commission": False},
+    ],
+)
+def test_n3_broker_constructor_numerics_reject_bool_and_string(kwargs):
+    with pytest.raises(PaperOrderError):
+        PaperBroker(**{"initial_cash": 1_000.0, **kwargs})
+
+
+def test_n3_broker_constructor_numerics_accept_decimal_fraction_numpy():
+    broker = PaperBroker(
+        Decimal("1000"),
+        fee_bps=Fraction(5, 1),
+        slippage_bps=np.float64(2.0),
+        commission=np.int64(1),
+    )
+    assert broker.initial_cash == pytest.approx(1000.0)
+    assert broker.fee_bps == pytest.approx(5.0)
+    assert broker.slippage_bps == pytest.approx(2.0)
+    assert broker.commission == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("price", [True, np.bool_(True), "100", Decimal("NaN")])
+def test_n3_explicit_price_bool_or_string_rejected_not_filled_at_one(price):
+    broker = PaperBroker(1_000.0, fee_bps=0.0, slippage_bps=0.0)
+    result = broker.submit_order(Order("BTC", "buy", 1, order_id="p1"), price=price)
+    assert isinstance(result, Rejection)
+    assert broker.get_fills() == []
+    assert broker.get_position("BTC").quantity == 0.0
+    assert broker.get_cash() == pytest.approx(1_000.0)
+
+
+@pytest.mark.parametrize(
+    "prices",
+    [
+        {"BTC": True},
+        {"BTC": "100"},
+        {"BTC": np.bool_(True)},
+        lambda symbol: True,
+        lambda symbol: "100",
+        pd.DataFrame({"BTC": [True]}),
+        pd.Series([True], index=["BTC"]),
+        pd.DataFrame({"BTC": ["100"]}),
+    ],
+)
+def test_n3_price_sources_reject_bool_and_string(prices):
+    broker = PaperBroker(1_000.0, prices=prices, fee_bps=0.0, slippage_bps=0.0)
+    result = broker.submit_order(Order("BTC", "buy", 1, order_id="p1"))
+    assert isinstance(result, Rejection)
+    assert broker.get_fills() == []
+    assert broker.get_cash() == pytest.approx(1_000.0)
+
+
+@pytest.mark.parametrize(
+    "price", [Decimal("100"), Fraction(200, 2), np.float64(100.0), np.int64(100)]
+)
+def test_n3_price_sources_accept_decimal_fraction_numpy(price):
+    broker = PaperBroker(
+        1_000.0, prices={"BTC": price}, fee_bps=0.0, slippage_bps=0.0
+    )
+    fill = broker.submit_order(Order("BTC", "buy", 1, order_id="p1"))
+    assert isinstance(fill, Fill)
+    assert fill.price == pytest.approx(100.0)
+    # Equity mark prices follow the same policy.
+    assert broker.get_equity({"BTC": Decimal("110")}) == pytest.approx(1_010.0)
+    with pytest.raises(PaperOrderError):
+        broker.get_equity({"BTC": True})
+    with pytest.raises(PaperOrderError):
+        broker.get_equity({"BTC": "110"})
+
+
+# N2 (re-review): duplicate-ledger refusal never modifies database/WAL
+# bytes. Clean state (no hot sidecar): immutable=1 pre-check creates no
+# sidecars at all (also pinned by test_m2_..._zero_writes above).
+# Crash-copy hot-WAL state: the pre-check must read the WAL (mode=ro);
+# the only file that may appear is a -shm beside the resolved file.
+def _legacy_duplicate_ledger(path, *, wal: bool):
+    conn = sqlite3.connect(path)
+    if wal:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA wal_autocheckpoint = 0")
+    conn.executescript(
+        """
+        CREATE TABLE orders (
+            order_id TEXT PRIMARY KEY, symbol TEXT, side TEXT, quantity REAL,
+            order_type TEXT, limit_price REAL, reduce_only INTEGER,
+            timestamp TEXT, strategy TEXT, metadata TEXT, created_at TEXT
+        );
+        CREATE TABLE fills (
+            fill_id INTEGER PRIMARY KEY AUTOINCREMENT, order_id TEXT,
+            symbol TEXT, side TEXT, quantity REAL, price REAL, fees REAL,
+            slippage REAL, timestamp TEXT, status TEXT
+        );
+        INSERT INTO orders VALUES (
+            'o1', 'A', 'buy', 1.0, 'market', NULL, 0, NULL, NULL, NULL,
+            '2026-01-01T00:00:00Z'
+        );
+        """
+    )
+    conn.commit()
+    if wal:
+        # Checkpoint the schema so only the duplicate fills live in the
+        # WAL that the crash copy will carry.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.executescript(
+        """
+        INSERT INTO fills (order_id, symbol, side, quantity, price, fees,
+                           slippage, timestamp, status)
+        VALUES ('o1', 'A', 'buy', 1.0, 100.0, 0.0, 0.0, NULL, 'filled'),
+               ('o1', 'A', 'buy', 1.0, 100.0, 0.0, 0.0, NULL, 'filled');
+        """
+    )
+    conn.commit()
+    return conn
+
+
+def test_n2_clean_duplicate_ledger_creates_no_sidecars(tmp_path):
+    path = tmp_path / "legacy-dup-clean.db"
+    _legacy_duplicate_ledger(path, wal=False).close()
+    before = path.read_bytes()
+    with pytest.raises(PaperOrderError, match="duplicate fills.*o1"):
+        PaperLedger(path)
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == [path.name]
+
+
+def test_n2_crash_copy_hot_wal_duplicate_refused_bytes_identical(tmp_path):
+    source = tmp_path / "source.db"
+    conn = _legacy_duplicate_ledger(source, wal=True)
+    try:
+        wal_bytes = (tmp_path / "source.db-wal").read_bytes()
+        assert wal_bytes  # duplicates are uncheckpointed in the WAL
+        crash_dir = tmp_path / "crash"
+        crash_dir.mkdir()
+        copied = crash_dir / "ledger.db"
+        copied.write_bytes(source.read_bytes())
+        (crash_dir / "ledger.db-wal").write_bytes(wal_bytes)
+    finally:
+        conn.close()
+    db_before = copied.read_bytes()
+    wal_before = (crash_dir / "ledger.db-wal").read_bytes()
+    # Refused: the duplicate check read the hot WAL (immutable=1 would
+    # have missed the duplicates entirely).
+    with pytest.raises(PaperOrderError, match="duplicate fills.*o1"):
+        PaperLedger(copied)
+    # Database and WAL bytes are identical; the only permitted new file
+    # is the documented -shm sidecar beside the resolved file.
+    assert copied.read_bytes() == db_before
+    assert (crash_dir / "ledger.db-wal").read_bytes() == wal_before
+    assert {p.name for p in crash_dir.iterdir()} <= {
+        "ledger.db",
+        "ledger.db-wal",
+        "ledger.db-shm",
+    }
+
+
+# N4 (re-review): check_exposure_limits parses weights/caps under the
+# same policy as enforce_exposure_limits.
+@pytest.mark.parametrize(
+    "weights",
+    [
+        ["0.5", "0.5"],
+        [True, True],
+        [np.bool_(True), 0.5],
+        np.array([True, False]),
+        pd.Series([True, False]),
+        pd.Series(["0.5", "0.5"]),
+        pd.DataFrame({"w": [True, False]}),
+        [None, 0.5],
+    ],
+)
+def test_n4_check_exposure_limits_rejects_bool_and_string_weights(weights):
+    with pytest.raises(RiskError):
+        check_exposure_limits(weights)
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"max_weight": "0.5"},
+        {"max_weight": True},
+        {"max_weight": np.bool_(True)},
+        {"max_gross": "1.0"},
+        {"max_net": False},
+        {"max_weight": float("nan")},
+    ],
+)
+def test_n4_check_exposure_limits_rejects_bool_and_string_caps(kwargs):
+    with pytest.raises(RiskError):
+        check_exposure_limits([0.5, 0.5], **kwargs)
+
+
+def test_n4_check_exposure_limits_accepts_decimal_fraction_and_fails_closed():
+    result = check_exposure_limits(
+        [Decimal("0.5"), Fraction(1, 2)],
+        max_weight=Decimal("0.6"),
+        max_gross=Fraction(1, 1),
+    )
+    assert result.ok
+    assert result.gross == pytest.approx(1.0)
+    # Gross overflow remains fail-closed: inf gross, ok=False.
+    with np.errstate(over="ignore"):
+        overflow = check_exposure_limits([1e308, 1e308], max_gross=1.0)
+    assert math.isinf(overflow.gross)
+    assert not overflow.ok
