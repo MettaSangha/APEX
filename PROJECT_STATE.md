@@ -88,3 +88,5 @@ in this environment; the segmented runs above are the verification record.
    rejection, weekly-grid anchoring, embargo boundaries).
 4. Obtain a single 100% full-suite record without deselections (parallelize
    or mark heavy tests `slow`) and update this file with final counts.
+
+- T7/T8 independent re-review (2026-12-21): `docs/T7_T8_REVIEW.md`; T8 15/15 re-verified on the current tree; T7/T9 14/14 green post-T9 with no tournament code changed since; no open defects found.
