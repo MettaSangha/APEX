@@ -70,3 +70,9 @@ active.
   untracked work. Escalate any action outside this scope.
 - Evidence before completion; small reversible changes; stop on failed
   preconditions or scope ambiguity.
+
+## Next phase — degradation monitoring
+
+- Implemented: `check_degradation` (Sharpe relative drop, DSR absolute drop, PBO increase, drawdown breach) with `ok`/`degraded`/`insufficient_data`; 15 tests, mutation-checked.
+- Next: wire the detector into cycle completion/reporting (read-only), add alerting/retention, and a live-network opt-in data check.
+- Acceptance: flags known breaches, stays ok within tolerance, never promotes or orders.
