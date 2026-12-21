@@ -615,3 +615,52 @@ def test_failed_cash_update_rolls_back_fill_and_order(tmp_path):
     assert broker.get_positions() == {}
     assert broker.get_cash() == pytest.approx(1_000.0)
     broker.ledger.close()
+
+
+def test_fills_unique_index_and_duplicate_precheck(tmp_path) -> None:
+    """A7: one fill per order at the DB level; duplicates fail closed on open."""
+    import sqlite3
+
+    import pytest
+
+    from apex.paper.ledger import PaperLedger
+    from apex.paper.models import PaperOrderError
+
+    path = tmp_path / "ledger.sqlite3"
+    ledger = PaperLedger(str(path))
+    conn = ledger._conn
+    conn.execute(
+        "INSERT INTO orders(order_id, symbol, side, quantity, order_type, created_at) "
+        "VALUES ('O1','AAA/USD','buy',1.0,'market','2026-01-01T00:00:00Z')"
+    )
+    entries = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_fills_order_id'"
+    ).fetchone()
+    assert entries is not None, "unique index on fills(order_id) missing"
+
+    fill_cols = "order_id, symbol, side, quantity, price, fees, slippage, status"
+    conn.execute(
+        f"INSERT INTO fills({fill_cols}) "
+        "VALUES ('O1','AAA/USD','buy',1.0,100.0,0.0,0.0,'filled')"
+    )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            f"INSERT INTO fills({fill_cols}) "
+            "VALUES ('O1','AAA/USD','buy',1.0,100.0,0.0,0.0,'filled')"
+        )
+    conn.commit()
+    assert conn.execute("SELECT COUNT(*) FROM fills WHERE order_id='O1'").fetchone()[0] == 1
+    ledger.close()
+
+    # Simulate a pre-existing double-count: reopening must fail closed.
+    ledger2 = PaperLedger(str(path))
+    conn2 = ledger2._conn
+    conn2.execute("DROP INDEX idx_fills_order_id")
+    conn2.execute(
+        f"INSERT INTO fills({fill_cols}) "
+        "VALUES ('O1','AAA/USD','buy',1.0,100.0,0.0,0.0,'filled')"
+    )
+    conn2.commit()
+    ledger2.close()
+    with pytest.raises(PaperOrderError, match="duplicate"):
+        PaperLedger(str(path))

@@ -329,3 +329,29 @@ def test_get_backtest_is_405(api) -> None:
     base, _ = api
     status, _ = _get(base, "/api/backtest")
     assert status == 405
+
+
+def test_api_bind_guard_refuses_non_loopback(monkeypatch, tmp_path) -> None:
+    """A11: run_api refuses non-loopback binds before constructing a server."""
+    import apex.api as api
+
+    class Boom:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("API server constructed despite bind guard")
+
+    monkeypatch.setattr(api, "APIServer", Boom)
+    with pytest.raises(ValueError, match="non-loopback"):
+        api.run_api("0.0.0.0", port=0, registry_path=str(tmp_path / "r.sqlite3"))
+
+
+def test_api_bind_opt_in_and_loopback_detection() -> None:
+    """A11: loopback is allowed by default; opt-in permits non-loopback."""
+    from apex.api import _ensure_allowed_bind, _is_loopback
+
+    assert _is_loopback("127.0.0.1")
+    assert _is_loopback("localhost")
+    assert _is_loopback("::1")
+    assert not _is_loopback("0.0.0.0")
+    assert not _is_loopback("192.168.1.10")
+    _ensure_allowed_bind("127.0.0.1", False)  # must not raise
+    _ensure_allowed_bind("0.0.0.0", True)     # explicit opt-in
