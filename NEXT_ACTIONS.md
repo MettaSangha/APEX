@@ -40,14 +40,14 @@ active.
      reconciliation. Do not modify during review; file findings, then fix in a
      bounded package and re-run.
 
-3. **Data-window validation and integration coverage (medium).**
-   - Strengthen `assess_quality`/`load_range` gap/partial-frame rejection tests
-     with boundary cases: single missing bar, leading/trailing gaps, duplicate
-     timestamps, weekly-grid Monday anchoring, embargo edges.
-   - Add integration coverage for `load_range` fail-closed behavior and for
-     1w grid alignment; keep network integration tests opt-in/skipped by default.
-   - Acceptance: new boundary tests pass; existing data tests unchanged in
-     intent; no silent partial frames.
+3. **Data-window integration coverage (remaining).**
+   - Boundary validation is DONE (`4fad9fd`): exact-grid completeness, duplicate
+     rejection, leading/trailing gaps, inverted range, missing weekly bar; 6 new
+     tests, mutation-checked.
+   - Remaining: integration coverage for `load_range` fail-closed behavior and
+     1w grid alignment against a stubbed/fixture exchange, keeping live-network
+     tests opt-in/skipped by default.
+   - Acceptance: new integration tests pass; no silent partial frames.
 
 4. **Full-suite runtime and a single 100% record (process).**
    - The heaviest tests are 132s (T6 6-fold), 106s, 96s (T8), 68s, 64s, 61s.

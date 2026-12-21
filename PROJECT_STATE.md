@@ -55,6 +55,7 @@ commercial/financial actions remains active; no such action was taken.
 | Final code, full suite (six heaviest deselected, `--timeout=300`) | exit 0, 100%, no F/E; the six deselected are covered by `test_tournament_pbo.py` 14/14 and `test_t8_completion.py` 15/15 |
 | Full suite, no deselection, `--timeout=300` (pre-A7/A11 tree) | 100%, exit 0, no F/E; 257 passed markers in the progress output. The log lacks pytest's summary line, so the exact pass/skip split isn't reliably extractable. |
 | A7/A11 focused suite | 47/47 (1 pre-existing skip) |
+| Data-window invariant + boundary tests | `4fad9fd` / merge `1804c87`; `tests/test_data.py` 26/26; data+end-to-end+backtest regressions 44/44; mutation-checked |
 
 The 180s global per-test timeout is too tight for this suite: the heaviest
 test is a 6-fold T6 cycle at ~132s (126s in isolation). Use `--timeout=300`
@@ -72,7 +73,7 @@ in this environment; the segmented runs above are the verification record.
   metric, but approver identity is self-asserted in a local file registry
   (no cryptographic authentication). Residual accepted/documented, not fixed.
 - T7/T8 independent re-review pending before those items are closed.
-- Data-window validation and integration coverage remain a next-phase item.
+- Data-window boundary validation is done (`ensure_complete` exact-grid, inverted-range guard, 6 tests, mutation-checked); network integration coverage remains opt-in/skipped by default.
 - Documentation may still drift in files not updated here (e.g. README,
   ARCHITECTURE); reconciliation is ongoing.
 
