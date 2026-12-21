@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Sequence
@@ -342,8 +343,18 @@ def declared_panel_source(normalized: pd.DataFrame) -> str | None:
     eligible declaration. Multiple distinct sources also yield
     ``"mixed"``, as before.
     """
-    if "source" not in normalized:
-        return None
+    # Duplicate or variant source headers (``source,source`` mangled
+    # to ``source.1`` by CSV readers, ``Source``/``SOURCE``/padded
+    # spellings) are ambiguous declarations: fail closed rather than
+    # ignoring the extra column and laundering its contents.
+    source_like = [
+        column
+        for column in normalized.columns
+        if isinstance(column, str)
+        and re.fullmatch(r"\s*source(\.\d+)?\s*", column, re.IGNORECASE)
+    ]
+    if source_like != ["source"]:
+        return "mixed" if source_like else None
     declared: set[str] = set()
     for value in normalized["source"]:
         if not isinstance(value, str):
