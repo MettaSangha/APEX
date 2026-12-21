@@ -44,10 +44,11 @@ active.
    - Boundary validation is DONE (`4fad9fd`): exact-grid completeness, duplicate
      rejection, leading/trailing gaps, inverted range, missing weekly bar; 6 new
      tests, mutation-checked.
-   - Remaining: integration coverage for `load_range` fail-closed behavior and
-     1w grid alignment against a stubbed/fixture exchange, keeping live-network
-     tests opt-in/skipped by default.
-   - Acceptance: new integration tests pass; no silent partial frames.
+   - Stubbed integration coverage is DONE (`539eb6f`/merge `c6c8adc`): partial
+     stub response fails closed (mutation-checked), Monday-opened 1w alignment,
+     and complete-store no-network short-circuit.
+   - Remaining only: live-network integration tests, kept opt-in/skipped by
+     default; and no silent partial frames.
 
 4. **Full-suite runtime and a single 100% record (process).**
    - The heaviest tests are 132s (T6 6-fold), 106s, 96s (T8), 68s, 64s, 61s.

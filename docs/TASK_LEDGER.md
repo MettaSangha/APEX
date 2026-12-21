@@ -34,7 +34,7 @@ Next phase: A6/A7/A11, data-window validation/integration coverage, T8/T7 re-rev
 | WP9 | Task ledger / dependency map | Lead | Complete | This file |
 | WP10 | A7/A11 resolution | Lead | Complete (`b251d79`, merged `bad83ac`) | Unique fills index + fail-closed duplicate reopen; loopback bind guard with opt-in. Focused suite 47/47; full deselected run exit 0/100%; T8 file 15/15. |
 | WP10b | A6 resolution | Lead | Not started | Governance decision; see NEXT_ACTIONS |
-| WP11 | Data-window validation and integration coverage | Lead | Boundary done (`4fad9fd`/`1804c87`); integration coverage remains | Exact-grid `ensure_complete`, inverted-range guard, 6 boundary tests, mutation-checked; network integration opt-in |
+| WP11 | Data-window validation and integration coverage | Lead | Boundary + stubbed integration done (`4fad9fd`/`1804c87`, `539eb6f`/`c6c8adc`); live-network opt-in | Exact-grid `ensure_complete`, inverted-range guard, 6 boundary + 3 stubbed integration tests, mutation-checked |
 | WP12 | Independent T8/T7 re-review | Lead | Not started | Next phase gate |
 
 ## Git reconciliation details
