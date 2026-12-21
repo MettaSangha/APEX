@@ -416,9 +416,11 @@ def test_a8_malformed_order_leaves_broker_state_unchanged():
 
 # ------------------------------------------------------------- reconciliation
 def test_reconcile_ok_after_mixed_buy_sell_and_rejection():
-    broker = PaperBroker(initial_cash=1_000.0, prices={"A": 100.0}, fee_bps=10.0)
+    market = {"A": 100.0}
+    broker = PaperBroker(initial_cash=1_000.0, prices=market, fee_bps=10.0)
     broker.submit_order(Order("A", "buy", 2.0, order_id="r1"))
-    broker.submit_order(Order("A", "sell", 1.0, order_id="r2"), price=120.0)
+    market["A"] = 120.0  # market data moves; caller cannot dictate fill price
+    broker.submit_order(Order("A", "sell", 1.0, order_id="r2"))
     rejected = broker.submit_order(Order("A", "sell", 5.0, order_id="r3"))
     assert isinstance(rejected, Rejection)
     report = broker.ledger.reconcile()
@@ -920,8 +922,10 @@ def test_n3_broker_constructor_numerics_accept_decimal_fraction_numpy():
 @pytest.mark.parametrize("price", [True, np.bool_(True), "100", Decimal("NaN")])
 def test_n3_explicit_price_bool_or_string_rejected_not_filled_at_one(price):
     broker = PaperBroker(1_000.0, fee_bps=0.0, slippage_bps=0.0)
-    result = broker.submit_order(Order("BTC", "buy", 1, order_id="p1"), price=price)
-    assert isinstance(result, Rejection)
+    # APEX-003 removed the reference-price parameter entirely: any explicit
+    # price (valid or not) is refused before execution, never filled.
+    with pytest.raises(TypeError):
+        broker.submit_order(Order("BTC", "buy", 1, order_id="p1"), price=price)
     assert broker.get_fills() == []
     assert broker.get_position("BTC").quantity == 0.0
     assert broker.get_cash() == pytest.approx(1_000.0)

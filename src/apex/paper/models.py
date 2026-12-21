@@ -371,7 +371,7 @@ def order_from_any(order: Any) -> Order:
         # APEX-003: fail closed on unknown keys. In particular a strategy
         # cannot smuggle an execution/reference ``price`` through a dict
         # order; fill prices are derived from bar/market data only.
-        unknown = sorted(set(data) - _ORDER_FIELDS)
+        unknown = sorted(set(data) - _ORDER_FIELDS, key=repr)
         if unknown:
             raise PaperOrderError(f"unknown order fields: {unknown}")
         return Order.from_dict(data)
