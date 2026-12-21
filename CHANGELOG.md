@@ -4,6 +4,28 @@ All notable changes to APEX are recorded here. Dates are commit dates;
 historical verification results are preserved in `VERIFICATION_REPORT.md`
 with dated labels.
 
+## Unreleased — Wave 2 API containment + accounting integrity (local, unpublished)
+
+APEX-007/008 on base `e1a6383`; Wave 1 (APEX-002/003) is not integrated in
+this branch and GitHub Actions has not run on it.
+
+- **A9/A11 (APEX-007)**: API GETs open the registry read-only (SQLite
+  `mode=ro`/`immutable=1` selection; missing registry serves empty/404 and
+  creates nothing; hot-WAL reads may create a `-shm` sidecar but never modify
+  DB/WAL bytes). Non-loopback `--host` refused unless `--allow-remote`;
+  strict-bool opt-ins; Host/Origin/Sec-Fetch-Site/Content-Type containment on
+  POST; dashboard output escaped. Residual: no authentication — loopback and
+  local processes are trusted; `--allow-remote` is for trusted networks and
+  Host checks still apply.
+- **A5/A7/A8 (APEX-008)**: exposure limits are caps-only water-filling
+  (magnitude-safe; caps that cannot absorb the target leave a cash remainder;
+  invalid inputs fail closed). Fills carry `UNIQUE(order_id)`; legacy
+  duplicate-fill ledgers refuse to open before any writes (operator repair
+  required, duplicates never silently deleted). `action` order alias fixed;
+  malformed orders fail closed without mutation; partial fills unsupported
+  and rejected; `PaperLedger.reconcile()` detects cash/position/fill
+  inconsistencies and non-finite state.
+
 ## Unreleased — Wave 0 hardening (local, pending publication)
 
 Research-integrity hardening, each item independently adversarially
@@ -27,9 +49,8 @@ reviewed before acceptance. Suite: 273 passed, 2 skipped.
   per-hypothesis and per-variant fold evidence tables. Inverted
   multiple-testing gate corrected.
 
-Still open: A5 (exposure limits), A7 (ledger schema uniqueness), A8
-(order contract), A9/A11 (API read-only behavior and exposure). See
-`KNOWN_ISSUES.md`.
+A5/A7/A8/A9/A11 were still open at Wave 0 closure; see the Wave 2 entry
+above and `KNOWN_ISSUES.md` for current status and residuals.
 
 ## 0.1.0
 

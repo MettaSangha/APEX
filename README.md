@@ -65,17 +65,19 @@ covered by regression tests, not a proof over every possible code path.
 - **Validation:** multiple-testing corrections, deflated Sharpe, probability of
   backtest overfitting, and stationary bootstrap confidence intervals.
 - **Risk:** drawdown/recovery analysis, historical VaR/expected shortfall,
-  exposure limits (known defect A5: renormalization can exceed `max_weight`;
-  see `KNOWN_ISSUES.md`), correlation stress, and regime stress.
+  caps-only exposure limits (renormalization never exceeds `max_weight`;
+  unabsorbable target remains cash), correlation stress, and regime stress.
 - **Portfolio:** equal-weight and risk-parity allocation, target rebalancing,
   turnover limits, cost-aware accounting, and portfolio constraints.
 - **Paper execution:** simulated order lifecycle, limit/market fills, fees and
   slippage, positions/cash, and reconciliation. No live path exists.
 - **API/dashboard:** REST surface and embedded dashboard served by `apex api`,
-  loopback by default. Known defects A9/A11: read endpoints can create
-  registry state on a missing registry, `--host` is unrestricted, and there is
-  no authentication or origin checking. **Do not expose the API beyond
-  loopback.** It is not yet read-only in effect.
+  loopback by default; read endpoints open the registry read-only and create
+  no state on a missing registry. Non-loopback binding requires explicit
+  `--allow-remote`; Host/Origin/Content-Type checks contain browser CSRF.
+  There is still **no authentication**: anyone who can reach the bound
+  interface can read registry summaries and run synthetic backtests, so
+  `--allow-remote` is for trusted networks only.
 
 ## Repository layout
 
@@ -93,7 +95,7 @@ src/apex/
   risk_engine.py tail, exposure, correlation, and regime risk
   portfolio.py allocation and constrained rebalancing
   paper/      simulated order lifecycle and ledger reconciliation
-  api.py      local API and dashboard (see A9/A11 caveats above)
+  api.py      local API and dashboard (read-only GETs; no authentication)
   cli.py      documented commands
 tests/        unit, regression, integration, and end-to-end tests
 ```
@@ -192,8 +194,10 @@ simplified and do not model queue position, exchange downtime, partial liquidity
 or real market impact. Research reports describe the configured sample and
 feature set; they are not investment advice. Statistical outputs assume the
 documented null models and should be read alongside the raw returns and fold
-diagnostics. Open defects A5/A7/A8/A9/A11 are tracked in `KNOWN_ISSUES.md`;
-APEX is not profitability-validated and not live-trading-ready.
+diagnostics. A5/A7/A8/A9/A11 are closed locally in Wave 2 (unpublished,
+CI pending, Wave 1 not integrated) with residuals tracked in
+`KNOWN_ISSUES.md`; APEX is not profitability-validated and not
+live-trading-ready.
 
 ## Historical evidence
 

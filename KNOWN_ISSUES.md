@@ -80,12 +80,17 @@ suspected but not demonstrated; **Process** = governance/operational gap.
 
 4. **Architecture/risk/API audit — COMPLETED.** Findings are in
    `AUDIT_FINDINGS.md`. A1/A2/A3/A4 fixed; Wave 0 closed A6 and A10.
-   **Still open: A5** (exposure limits can exceed `max_weight` after
-   renormalization), **A7** (fills table has no `UNIQUE(order_id)`; direct
-   SQL or a second ledger instance can double-count), **A8** (dead `action`
-   branch in order parsing), **A9** (read-only API GET creates registry
-   state), **A11** (API `--host` unrestricted, no auth/origin checks — do
-   not expose beyond loopback).
+   Wave 2 (local, unpublished; Wave 1 not integrated, CI pending) closed
+   **A5** (caps-only magnitude-safe water-filling; unabsorbable target leaves
+   cash; invalid inputs fail closed), **A7** (`UNIQUE(order_id)`; legacy
+   duplicate ledgers refuse to open before any writes — operator repair
+   required), **A8** (`action` alias fixed; malformed orders fail closed
+   without mutation; partial fills rejected), **A9** (GETs read-only;
+   missing registry creates nothing; hot-WAL reads may create `-shm` but
+   never modify DB/WAL bytes), **A11** (loopback default, `--allow-remote`
+   opt-in, Host/Origin/Content-Type containment). Residuals: no API
+   authentication (loopback/local processes trusted); `--allow-remote`
+   Host checks still apply, so bind a specific interface for remote use.
 
 5. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 fixed;
    Wave 0 closed T4/T5/T6/T7/T8/T9 (`AUDIT_FINDINGS.md`). The 2-fold/600-bar

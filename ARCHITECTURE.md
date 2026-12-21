@@ -78,9 +78,10 @@ and API stages, with operations and monitoring still maturing.
   identities; `best_run` never returns REJECTED/FAILED runs unless
   explicitly requested.
 - `src/apex/api.py` — local API and embedded dashboard; no order creation.
-  Known defects A9/A11: read endpoints can create registry state, `--host`
-  unrestricted, no auth/origin checks. Loopback only; not yet read-only in
-  effect.
+  GETs open the registry read-only (missing registry creates nothing);
+  loopback bind by default, `--allow-remote` opt-in for non-loopback, with
+  Host/Origin/Content-Type containment. No authentication: the bound
+  interface and local processes are trusted.
 - `src/apex/config.py`, `src/apex/safety.py` — strict fail-closed config
   validation at load and construction, credential scanning,
   Binance.US/paper assertions. Enforcement is against malformed files and
@@ -98,15 +99,17 @@ and API stages, with operations and monitoring still maturing.
    evidence, including tombstones for coverage-rejected hypotheses.
    Promotion is a separate explicit, evidence-linked action; no candidate
    advances automatically.
-6. Paper execution writes to the append-only ledger; the API serves local
-   state (A9/A11 caveats above).
+6. Paper execution writes to the append-only ledger (unique fill per order,
+   reconciliation via `PaperLedger.reconcile()`); the API serves local state
+   read-only.
 
 ## Current maturity
 
 The core research and paper-execution paths are implemented and covered by
 273 passing tests (2 skipped) at `fdf1819`. Wave 0 hardening (A10, A6, T5,
 T8, T4/T7/T9/T6) is closed with independent adversarial ACCEPT verdicts;
-A5, A7, A8, A9, A11 remain open (see `AUDIT_FINDINGS.md`). APEX is not
+Wave 2 closed A5, A7, A8, A9, A11 locally (unpublished, CI pending, Wave 1
+not integrated; residuals in `KNOWN_ISSUES.md`). APEX is not
 profitability-validated and not live-trading-ready. The full autonomous institution is not yet built: continuous
 scheduling, monitoring, performance attribution, dashboard exploration,
 independent risk approval workflows, and production recovery need work. The
