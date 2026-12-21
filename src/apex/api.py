@@ -2,10 +2,18 @@
 
 The API is deliberately small and safe by construction:
 
-* GET endpoints are genuinely read-only (APEX-007/A9): the registry is
-  opened through a SQLite ``mode=ro`` URI (``immutable=1`` when no hot
-  WAL/journal sidecar exists, so not even ``-shm``/``-wal`` sidecars are
-  created), and a missing registry is reported, never created;
+* GET endpoints never modify registry data (APEX-007/A9): the registry
+  is opened through a SQLite ``mode=ro`` URI (``immutable=1`` when no
+  hot WAL/journal sidecar exists beside the resolved target path, so
+  not even ``-shm``/``-wal`` sidecars are created), and a missing
+  registry is reported, never created. Residual (L1): when a hot
+  WAL/journal sidecar does exist, the WAL-aware ``mode=ro`` open may
+  create or recreate the ``-shm`` sidecar (and, beside a stray
+  ``-journal``, an empty ``-wal``) next to the resolved registry file
+  — never next to a symlink pointing at it. The database and WAL bytes
+  (and mtimes) are unchanged, but "read-only" is not filesystem-pure
+  in exactly the states a crashed writer leaves behind, and such a
+  read may fail where that directory is not writable;
 * its only mutation-free computation endpoint runs a synthetic backtest in
   memory and never creates orders, positions, or a paper ledger;
 * it binds to loopback only unless the operator explicitly opts in with
@@ -217,15 +225,26 @@ _T = TypeVar("_T")
 _HOSTNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
 
 
+def _strip_root_dot(name: str) -> str:
+    """Strip at most one trailing DNS root dot (``localhost.``).
+
+    A single trailing dot is the same host, consistently at bind time
+    and in Host/Origin checks. Two or more trailing dots are malformed
+    (empty label) and are left in place so every check rejects them.
+    """
+    return name[:-1] if name.endswith(".") else name
+
+
 def _is_loopback_host(host: str) -> bool:
     """True only for ``localhost`` and loopback IP literals.
 
     Hostnames are never resolved: a name that happens to resolve to
     loopback today could resolve elsewhere tomorrow (DNS rebinding /
     TOCTOU), so anything that is not literally loopback is treated as
-    remote and requires the explicit opt-in.
+    remote and requires the explicit opt-in. One trailing root dot is
+    accepted (``localhost.``/``127.0.0.1.``); more are malformed.
     """
-    name = host.strip().lower().rstrip(".")
+    name = _strip_root_dot(host.strip().lower())
     if name == "localhost":
         return True
     try:
@@ -234,12 +253,23 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
-def _validate_bind(host: Any, port: Any, allow_remote: bool) -> tuple[str, int]:
+def _validate_bind(host: Any, port: Any, allow_remote: Any) -> tuple[str, int]:
     """Validate bind configuration, failing closed on malformed values."""
+    if not isinstance(allow_remote, bool):
+        # A config/env string such as "false" must never read as consent
+        # to bind remotely (H2); only a real bool opts in.
+        raise ValueError(
+            f"allow_remote must be a bool, got {allow_remote!r}; "
+            "pass allow_remote=True explicitly to bind a non-loopback host"
+        )
     if not isinstance(host, str) or not host.strip():
         raise ValueError("host must be a non-empty string")
     host = host.strip()
     bare = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    # Normalize one trailing root dot so the socket binds the literal /
+    # canonical name (``127.0.0.1.`` -> ``127.0.0.1``), matching the
+    # Host/Origin checks; ``localhost..`` stays malformed below.
+    bare = _strip_root_dot(bare)
     try:
         ipaddress.ip_address(bare)
         is_ip = True
@@ -249,10 +279,15 @@ def _validate_bind(host: Any, port: Any, allow_remote: bool) -> tuple[str, int]:
         raise ValueError(f"malformed host: {host!r}")
     if isinstance(port, bool) or not isinstance(port, (int, str)):
         raise ValueError(f"malformed port: {port!r}")
-    try:
-        port_int = int(port, 10) if isinstance(port, str) else port
-    except ValueError:
-        raise ValueError(f"malformed port: {port!r}") from None
+    if isinstance(port, str):
+        # Digits only: int() would also accept "8_000", " 8000 ",
+        # "+8000", and non-ASCII digits, none of which are a port an
+        # operator should be able to smuggle past validation.
+        if not re.fullmatch(r"[0-9]+", port):
+            raise ValueError(f"malformed port: {port!r}")
+        port_int = int(port, 10)
+    else:
+        port_int = port
     if not 0 <= port_int <= 65535:
         raise ValueError(f"port out of range (0-65535): {port_int}")
     if not _is_loopback_host(bare) and not allow_remote:
@@ -264,11 +299,23 @@ def _validate_bind(host: Any, port: Any, allow_remote: bool) -> tuple[str, int]:
     return bare, port_int
 
 
+def _port_argument(value: str) -> int:
+    """argparse ``type=`` for ``--port``: ASCII digits only (see above)."""
+    if not re.fullmatch(r"[0-9]+", value):
+        raise argparse.ArgumentTypeError(
+            f"malformed port: {value!r} (expected decimal digits only)"
+        )
+    return int(value, 10)
+
+
 def _hostname_allowed(name: str, bound_host: str) -> bool:
     """Host/Origin hostname must be the bound host or a loopback name."""
-    name = name.strip().lower().rstrip(".")
-    if name == bound_host.strip().lower().rstrip("."):
+    if _strip_root_dot(name.strip().lower()) == _strip_root_dot(
+        bound_host.strip().lower()
+    ):
         return True
+    # Pass the raw name: _is_loopback_host strips its own single root
+    # dot, and stripping here first would let "localhost.." through.
     return _is_loopback_host(name)
 
 
@@ -309,18 +356,27 @@ def _registry_read(path: str, operation: Callable[[ExperimentRegistry], _T]) -> 
     If a writer raced an ``immutable=1`` read (file/sidecar fingerprint
     changed underneath it), the read is repeated once with a WAL-aware
     ``mode=ro`` open so the result is a consistent snapshot.
+
+    The path is resolved once up front (M1): the fingerprint, the
+    hot-sidecar check inside :class:`ExperimentRegistry`, and the open
+    itself must all look beside the resolved target, never beside a
+    symlink — otherwise a symlinked registry with a hot WAL would be
+    read ``immutable=1`` and silently serve stale data. Residual (L1):
+    the WAL-aware open may create/recreate ``-shm`` (and an empty
+    ``-wal`` beside a stray ``-journal``) next to the resolved file;
+    database/WAL bytes are never modified.
     """
-    registry_path = Path(path)
+    registry_path = Path(path).resolve()
     if not registry_path.exists():
         return False, None
     if not registry_path.is_file():
         raise RegistryError(f"registry path is not a file: {path}")
     before = _fingerprint(registry_path)
-    with ExperimentRegistry(path, read_only=True) as registry:
+    with ExperimentRegistry(registry_path, read_only=True) as registry:
         result = operation(registry)
         was_immutable = registry.opened_immutable
     if was_immutable and _fingerprint(registry_path) != before:
-        with ExperimentRegistry(path, read_only=True, immutable=False) as registry:
+        with ExperimentRegistry(registry_path, read_only=True, immutable=False) as registry:
             result = operation(registry)
     return True, result
 
@@ -338,7 +394,10 @@ class APIServer:
 
     Non-loopback binds are refused unless ``allow_remote=True`` is
     passed explicitly; malformed host/port values raise ``ValueError``
-    before any socket is opened (fail closed).
+    before any socket is opened (fail closed). ``allow_remote`` must
+    be a real ``bool``: a truthy non-bool such as the string
+    ``"false"`` (the classic config/env plumbing accident) raises
+    ``ValueError`` instead of reading as consent (H2).
     """
 
     def __init__(
@@ -350,8 +409,10 @@ class APIServer:
         allow_remote: bool = False,
     ):
         self.registry_path = str(registry_path)
-        self.allow_remote = bool(allow_remote)
-        self.host, self.port = _validate_bind(host, port, self.allow_remote)
+        # _validate_bind enforces the strict-bool opt-in (H2) before
+        # any socket exists; store the validated value, never bool(x).
+        self.host, self.port = _validate_bind(host, port, allow_remote)
+        self.allow_remote = allow_remote
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -431,7 +492,13 @@ class APIServer:
                 if len(origins) > 1:
                     self._error(400, "multiple Origin headers are not accepted")
                     return False
-                fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                fetch_sites = self.headers.get_all("Sec-Fetch-Site") or []
+                if len(fetch_sites) > 1:
+                    # Like duplicate Host/Origin: first-value-wins would
+                    # let "same-origin" shadow a later "cross-site".
+                    self._error(400, "multiple Sec-Fetch-Site headers are not accepted")
+                    return False
+                fetch_site = (fetch_sites[0] if fetch_sites else "").strip().lower()
                 if fetch_site and fetch_site not in {"same-origin", "none"}:
                     self._error(403, "cross-site requests are not accepted")
                     return False
@@ -488,6 +555,12 @@ class APIServer:
                     )
                     return
                 if path == "/api/health":
+                    # Existence only, deliberately: probing readability
+                    # would open the registry on every health check
+                    # (and could create -shm beside a hot WAL, L1).
+                    # A corrupt/directory registry therefore reports
+                    # registry_exists=true here while the runs
+                    # endpoints surface the real error as 500.
                     exists = Path(self.server.registry_path).exists()  # type: ignore[attr-defined]
                     self._json(200, {
                         "status": "ok",
@@ -719,7 +792,7 @@ def run_api(
 def _cli() -> int:
     parser = argparse.ArgumentParser(prog="apex api", description="Run the local APEX API and dashboard")
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--port", type=_port_argument, default=8000)
     parser.add_argument("--db", default=DEFAULT_REGISTRY)
     parser.add_argument(
         "--allow-remote",

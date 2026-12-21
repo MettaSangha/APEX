@@ -294,7 +294,32 @@ class ExperimentRegistry:
         sidecar exists, and falls back to WAL-aware ``mode=ro`` otherwise.
         Pass ``immutable=False`` to force the WAL-aware open (used to
         re-read consistently if a writer raced an immutable read).
+
+        Residual (L1), precisely: the ``immutable=1`` open creates
+        nothing. The WAL-aware ``mode=ro`` open never modifies database
+        or WAL bytes (or mtimes), but SQLite may create or recreate the
+        ``-shm`` sidecar beside the registry file — observed as a
+        persistent 32768-byte ``-shm`` when a hot WAL had none
+        (crash-copy state) — and beside a stray empty ``-journal`` it
+        may also create an empty ``-wal``. So a read in hot-sidecar
+        states is data-read-only, not filesystem-pure, and may fail
+        where the registry directory is not writable.
+
+        The path is resolved once before the sidecar check (M1): the
+        check, the open, and any sidecar SQLite creates all refer to
+        the resolved target, never to a symlink pointing at it —
+        checking beside the link would miss the target's hot WAL,
+        select ``immutable=1``, and silently serve stale data.
+
+        ``read_only`` and ``immutable`` must be real ``bool``\\ s (or
+        ``None`` for ``immutable``): a truthy string such as
+        ``"false"`` raises :class:`RegistryError` rather than being
+        coerced, in either direction.
         """
+        if not isinstance(read_only, bool):
+            raise RegistryError(f"read_only must be a bool, got {read_only!r}")
+        if immutable is not None and not isinstance(immutable, bool):
+            raise RegistryError(f"immutable must be a bool or None, got {immutable!r}")
         self.path = Path(path)
         self.read_only = read_only
         self.opened_immutable = False
@@ -305,15 +330,16 @@ class ExperimentRegistry:
                 raise RegistryError("read_only registry requires an existing file path")
             if not self.path.is_file():
                 raise RegistryError(f"registry does not exist: {self.path}")
+            resolved = self.path.resolve()
             if immutable is None:
-                wal = Path(f"{self.path}-wal")
-                journal = Path(f"{self.path}-journal")
+                wal = Path(f"{resolved}-wal")
+                journal = Path(f"{resolved}-journal")
                 hot_sidecar = (wal.is_file() and wal.stat().st_size > 0) or journal.exists()
                 immutable = not hot_sidecar
-            self.opened_immutable = bool(immutable)
+            self.opened_immutable = immutable
             from urllib.parse import quote
 
-            uri = f"file:{quote(str(self.path.resolve()))}?mode=ro"
+            uri = f"file:{quote(str(resolved))}?mode=ro"
             if self.opened_immutable:
                 uri += "&immutable=1"
             self._conn = sqlite3.connect(uri, uri=True)

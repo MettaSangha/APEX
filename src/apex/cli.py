@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from .agents import DEFAULT_REGISTRY_PATH, AgentError, ResearchAgent
-from .api import run_api
+from .api import _port_argument, run_api
 from .backtest.engine import run_backtest
 from .backtest.panel import build_panel, synthetic_bars
 from .backtest.signals import make_strategy
@@ -171,7 +171,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     api_parser = sub.add_parser("api", help="Run the local read-only paper API and dashboard")
     api_parser.add_argument("--host", default="127.0.0.1")
-    api_parser.add_argument("--port", type=int, default=8000)
+    # Digits only: int() would accept "8_000"/"+8000"/" 8000 ".
+    api_parser.add_argument("--port", type=_port_argument, default=8000)
     api_parser.add_argument("--db", default=None, help="Registry database path")
     api_parser.add_argument(
         "--allow-remote",
@@ -531,10 +532,16 @@ def cmd_agent_run(args: argparse.Namespace) -> int:
 def cmd_api(args: argparse.Namespace) -> int:
     # allow_remote is only forwarded when explicitly opted in, keeping
     # the default call shape (and its loopback-only refusal in run_api).
+    # argparse store_true always yields a bool; anything else (a config
+    # string such as "false" plumbed into a hand-built namespace) is
+    # refused, never read as consent (H2).
+    allow_remote = getattr(args, "allow_remote", False)
     kwargs: dict[str, Any] = {}
-    if getattr(args, "allow_remote", False):
-        kwargs["allow_remote"] = True
     try:
+        if not isinstance(allow_remote, bool):
+            raise ValueError(f"allow_remote must be a bool, got {allow_remote!r}")
+        if allow_remote:
+            kwargs["allow_remote"] = True
         return run_api(
             host=args.host,
             port=args.port,
@@ -547,6 +554,18 @@ def cmd_api(args: argparse.Namespace) -> int:
 
 
 def cmd_research(args: argparse.Namespace) -> int:
+    # argparse store_true always yields a bool; a truthy non-bool such
+    # as "false" in a hand-built namespace is refused rather than
+    # coerced, same strict-bool opt-in rule as allow_remote (H2 audit).
+    synthetic = getattr(args, "synthetic", False)
+    if not isinstance(synthetic, bool):
+        print(
+            json.dumps(
+                {"ok": False, "error": f"synthetic must be a bool, got {synthetic!r}"},
+                sort_keys=True,
+            )
+        )
+        return 2
     try:
         config_path = _resolve_config_path(args)
         config = load_config(config_path)
@@ -556,7 +575,7 @@ def cmd_research(args: argparse.Namespace) -> int:
         return 2
 
     try:
-        if args.synthetic:
+        if synthetic:
             bars = int(args.bars or 2000)
             if bars < 1000:
                 raise ValueError("--bars with --synthetic must be at least 1000")
@@ -584,14 +603,14 @@ def cmd_research(args: argparse.Namespace) -> int:
                 config_path=config_path,
             )
         report["dataset"] = _dataset_from_report(
-            report, source="synthetic" if args.synthetic else "exchange"
+            report, source="synthetic" if synthetic else "exchange"
         )
         write_research_report(report, args.out)
         print(
             json.dumps(
                 {
                     "ok": True,
-                    "synthetic": bool(args.synthetic),
+                    "synthetic": synthetic,
                     "out": str(Path(args.out)),
                     "run_id": report.get("run_id"),
                     "rows": report.get("data", {}).get("rows"),
