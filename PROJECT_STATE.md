@@ -53,6 +53,7 @@ commercial/financial actions remains active; no such action was taken.
 | Final code, 90% prefix (`-x`, no failures) | all files before `test_tournament_pbo.py` pass |
 | Final code, tournament file | 14/14 |
 | Final code, full suite (six heaviest deselected, `--timeout=300`) | exit 0, 100%, no F/E; the six deselected are covered by `test_tournament_pbo.py` 14/14 and `test_t8_completion.py` 15/15 |
+| Full suite, no deselection, `--timeout=300` (pre-A7/A11 tree) | 100%, exit 0, no F/E; 257 passed markers in the progress output. The log lacks pytest's summary line, so the exact pass/skip split isn't reliably extractable. |
 | A7/A11 focused suite | 47/47 (1 pre-existing skip) |
 
 The 180s global per-test timeout is too tight for this suite: the heaviest
