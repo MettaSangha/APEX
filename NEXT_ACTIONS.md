@@ -76,3 +76,4 @@ active.
 - Implemented: `check_degradation` (Sharpe relative drop, DSR absolute drop, PBO increase, drawdown breach) with `ok`/`degraded`/`insufficient_data`; 15 tests, mutation-checked.
 - Next: wire the detector into cycle completion/reporting (read-only), add alerting/retention, and a live-network opt-in data check.
 - Acceptance: flags known breaches, stays ok within tolerance, never promotes or orders.
+- Integrated: manifest-level checks (`check_manifest_files`) for any cycle output; the detector remains read-only and never changes status or promotion.
