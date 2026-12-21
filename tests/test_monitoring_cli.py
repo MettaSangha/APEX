@@ -134,3 +134,48 @@ def test_alert_log_write_failure_returns_error(tmp_path, capsys):
     code = main([str(manifest), str(baseline_path), "--alert-log", str(bad_log)])
     assert code == 2
     assert "could not write alert log" in capsys.readouterr().err
+
+
+def test_alert_log_rotates_when_limit_reached(tmp_path, capsys):
+    manifest, baseline_path = _write(
+        tmp_path, [_candidate(summary={"sharpe": 0.20, "max_drawdown": -0.15})], BASELINE
+    )
+    log = tmp_path / "alerts.jsonl"
+    log.write_text("x" * 100)
+    code = main(
+        [str(manifest), str(baseline_path), "--alert-log", str(log), "--max-log-bytes", "50"]
+    )
+    assert code == 1
+    backup = tmp_path / "alerts.jsonl.1"
+    assert backup.read_text() == "x" * 100
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(records) == 1
+    assert records[0]["status"] == "degraded"
+
+
+def test_no_rotation_by_default(tmp_path, capsys):
+    manifest, baseline_path = _write(
+        tmp_path, [_candidate(summary={"sharpe": 0.20, "max_drawdown": -0.15})], BASELINE
+    )
+    log = tmp_path / "alerts.jsonl"
+    log.write_text('{"a": 1}\n{"a": 2}\n')
+    code = main([str(manifest), str(baseline_path), "--alert-log", str(log)])
+    assert code == 1
+    assert len(log.read_text().splitlines()) == 3
+    assert not (tmp_path / "alerts.jsonl.1").exists()
+
+
+def test_negative_max_log_bytes_returns_error(tmp_path, capsys):
+    manifest, baseline_path = _write(tmp_path, [_candidate()], BASELINE)
+    code = main(
+        [
+            str(manifest),
+            str(baseline_path),
+            "--alert-log",
+            str(tmp_path / "alerts.jsonl"),
+            "--max-log-bytes",
+            "-1",
+        ]
+    )
+    assert code == 2
+    assert "must be >= 0" in capsys.readouterr().err
