@@ -67,7 +67,8 @@ not solved.
 
 Still open after Wave 0 were A5/A7/A8/A9/A11; Wave 2 (local branch
 `apex/wave2-007-008` on `e1a6383`, integrated locally with Wave 1,
-unpublished, CI pending) closed them: caps-only magnitude-safe exposure limits,
+unpublished, GitHub Actions pending; Gate 3 local suite / Gate 4
+conditional pass below) closed them: caps-only magnitude-safe exposure limits,
 `UNIQUE(order_id)` fills with fail-closed legacy-duplicate migration
 (refused open never modifies database/WAL bytes; no sidecars when no
 hot sidecar exists, but a hot-WAL/journal duplicate pre-check reads the
@@ -139,6 +140,51 @@ human attestation (APEX-011 scope).
 | A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Closed (`f6383fd`, `2120a48`) | Strict fail-closed validation at load and construction; review ACCEPT. Residual: not an in-process security boundary. |
 | A11 | Local API has no auth/origin check; `--host` is unrestricted | Low | Closed Wave 2 (local), residual | Loopback default + `--allow-remote` + Host/Origin checks; still no authentication |
 
+## Integration Gates 3–4 (2026-12-21, local, unpublished)
+
+Wave 1 and Wave 2 are integrated locally at `8ae38f3` (unpublished, not on
+origin; GitHub Actions has not run — all results below are local, not CI).
+
+- **Gate 3 complete suite:** **3,002 passed, 2 skipped** (3,004 items) on
+  both Python 3.12.3 (47m08s, exit 0) and Python 3.11.18 (47m20s, exit 0)
+  at `8ae38f3`. Counts are tallies of pytest progress markers; no evidence
+  log contains a pytest summary line. Evidence integrity: the Gate 1 and
+  Gate 3 logs carry full headers, exit codes, and durations supporting
+  their claims, whereas the Gate 2 targeted-run logs
+  (`targeted-py312-final.txt` / `targeted-py311-final2.txt`) are
+  byte-identical dots-only files that support only the 2,811-passed
+  targeted count — not per-Python exit codes or durations, which must not
+  be cited to them.
+- **Gate 4 independent adversarial review: CONDITIONAL PASS.** No
+  merge-introduced contract break or critical bypass was found.
+  Conditions before any publication gate: a CI timeout decision (below),
+  the post-Gate-3 documentation update, and fix-or-explicit-waive
+  decisions on pre-existing Medium findings. Gate 4's finding IDs are that
+  review's own labels, distinct from identically named IDs in the original
+  register above (e.g. Gate 4 "A1"/"A2" are not the original A1/A2).
+- **CI timeout risk (High, unresolved):** the workflow's 45-minute timeout
+  is a whole-job budget (checkout, setup, install, suite); the Gate 3
+  suite alone took 47m08s / 47m20s locally, and
+  `tests/test_lifecycle_binding.py` is 2,483 of 3,004 items (82.7%), so
+  file-level sharding alone would not suffice. CI hardware may differ, so
+  the remote outcome is unverified; remediation is pending a separate
+  decision and authorization, and tests are never weakened to fit a
+  timeout.
+- **Gate 4 Medium code findings fixed in the Gate-4 remediation, pending
+  verification** by the final complete suites on both Pythons at the final
+  HEAD (see `CHANGELOG.md`; no post-remediation/final test count is
+  claimed here until verified): a Series price source ignoring the
+  requested symbol
+  (wrong-asset fills, including when the requested price was NaN), and
+  `PaperEngine` safety flags silently ignored when a broker is supplied.
+- **Gate 4 Medium findings open, not fixed and not waived**, pending a
+  fix-or-waive decision before publication (detail in `KNOWN_ISSUES.md`):
+  interaction-seam test-coverage gaps; blank-source handling in
+  `load_panel`; shape-only resume-bundle verification.
+- Gate 3/Gate 4 results are research-integrity evidence only — not
+  evidence of profitability or a tradable edge. APEX remains paper-only,
+  not profitability-validated, and not live-trading-ready.
+
 ## Verified good
 
 - No live-order, credential, or network path in the inspected files; safety
@@ -161,4 +207,12 @@ were T5 end-to-end rejection, the real `_cycle_id` resume branch, or T9 DSR
 sensitivity. Wave 0 subsequently verified direct `Config` construction
 (A10), T5, resume (T8), and DSR (T9) with regression tests and independent
 adversarial review. HTTP behavior (A9/A11) and concurrent registry inserts
-(A7) remain open.
+(A7) were still open at that point; they are **not** still open now: Wave 2
+closed A7, A9, and A11 locally (integrated with Wave 1 at `8ae38f3`,
+unpublished, GitHub Actions pending), consistent with the Closed-Wave-2
+register above — A7 via `UNIQUE(order_id)` fills with fail-closed
+legacy-duplicate migration, A9 via read-only API GETs, A11 via loopback
+default plus `--allow-remote` and Host/Origin/Content-Type containment.
+Their documented residuals remain: no API authentication (loopback/local
+processes trusted), a possible hot-WAL `-shm` sidecar on read, and legacy
+duplicate-fill ledgers requiring operator repair.

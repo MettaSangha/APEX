@@ -4,6 +4,62 @@ All notable changes to APEX are recorded here. Dates are commit dates;
 historical verification results are preserved in `VERIFICATION_REPORT.md`
 with dated labels.
 
+## Unreleased — Gate 3 / Gate 4 integration verification and remediation (local, unpublished)
+
+Wave 1 (APEX-002/003) and Wave 2 (APEX-007/008) are integrated locally on
+`apex/integration-wave1-wave2` at `8ae38f3`. This branch is **unpublished,
+not on origin, and GitHub Actions has not run**; every result below is a
+local result, not a CI result.
+
+- **Gate 3 complete suite (2026-12-21, at `8ae38f3`):** **3,002 passed,
+  2 skipped** (3,004 items; skips are the opt-in network tests) on both
+  Python 3.12.3 (47m08s, exit 0) and Python 3.11.18 (47m20s, exit 0),
+  run sequentially locally. Counts are tallies of pytest progress markers;
+  the evidence logs contain no pytest summary line. The Gate 1 and Gate 3
+  logs carry full headers, exit codes, and durations supporting these
+  claims. By contrast, the Gate 2 targeted-run logs
+  (`targeted-py312-final.txt` / `targeted-py311-final2.txt`) are
+  byte-identical dots-only files: they support only the 2,811-passed
+  targeted count, not per-Python exit codes or durations, and no such
+  per-Python claim should be cited to them.
+- **Gate 4 independent adversarial review (2026-12-21, at `8ae38f3`):
+  CONDITIONAL PASS.** No merge-introduced contract break or critical
+  bypass was found. Conditions before any publication gate: a CI timeout
+  decision, this post-Gate-3 documentation update, and fix-or-explicit-
+  waive decisions on pre-existing Medium findings. (Gate 4 finding IDs
+  such as "A1"/"A2" are that review's own labels and are distinct from the
+  identically named findings in the original audit register in
+  `AUDIT_FINDINGS.md`.)
+- **CI timeout risk (measured, unresolved):** the workflow's 45-minute
+  timeout is a whole-job budget (checkout, setup, install, and suite),
+  while the Gate 3 suite alone took 47m08s / 47m20s locally, before any
+  setup steps. `tests/test_lifecycle_binding.py` is 2,483 of 3,004 items
+  (82.7%), so file-level sharding alone would not suffice. CI hardware may
+  differ, so the remote outcome is unverified; on the only measurement
+  available the margin is negative. Remediation is pending a separate
+  decision and authorization. Tests are never weakened, skipped, or
+  removed to fit a timeout.
+- **Gate 4 Medium code fixes (in this remediation, pending verification):**
+  the Series price source ignoring the requested symbol (a buy could fill
+  at another symbol's price, including when the requested symbol's price
+  was NaN) and `PaperEngine` safety flags being silently ignored when a
+  broker is supplied are fixed in the Gate-4 remediation, pending
+  verification by the final complete suites on both Pythons at the final
+  HEAD. No post-remediation/final test count is claimed in this entry;
+  counts will be recorded only once those final suites are verified.
+- **Gate 4 Medium findings documented open, not fixed and not waived:**
+  interaction-seam test-coverage gaps, blank-source handling in
+  `load_panel`, and shape-only resume-bundle verification remain open at
+  Medium severity, pending a fix-or-waive decision before publication.
+  See `KNOWN_ISSUES.md`.
+- **Documentation corrections:** stale post-Gate-3 statements (combined
+  suite / CI runtime "pending", an outdated test count in
+  `ARCHITECTURE.md`, and an `AUDIT_FINDINGS.md` note contradicting its own
+  Closed-Wave-2 register for A7/A9/A11) are corrected in this remediation.
+- Nothing in Gate 3 or Gate 4 is evidence of profitability or a tradable
+  edge; APEX remains paper-only, not profitability-validated, and not
+  live-trading-ready.
+
 ## Unreleased — APEX-003 information isolation (local, pending publication)
 
 - **APEX-003**: `PanelView` carries copied history-only bars with no
@@ -76,8 +132,11 @@ with dated labels.
 APEX-007/008 developed on base `e1a6383` (branch HEAD `ae6fd75`, full suite
 511 passed/2 skipped on local Python 3.12 and, in the Gate 1 run at that
 commit, Python 3.11.18), integrated locally with
-Wave 1 (APEX-002/003) on the integration branch. Unpublished; GitHub
-Actions has not run; combined-tree full suite is a pending gate.
+Wave 1 (APEX-002/003) on the integration branch at `8ae38f3`. Unpublished;
+GitHub Actions has not run. The combined-tree full suite has since run
+locally as Gate 3 (3,002 passed, 2 skipped on both Python 3.12.3 and
+3.11.18; see the Gate 3 / Gate 4 entry above, including the measured
+45-minute CI whole-job timeout risk).
 
 - **A9/A11 (APEX-007)**: API GETs open the registry read-only (SQLite
   `mode=ro`/`immutable=1` selection; missing registry serves empty/404 and

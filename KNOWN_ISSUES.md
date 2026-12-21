@@ -95,6 +95,83 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   `["syn", "thetic"]`) are not decoded — caller obfuscation
   equivalent to omission, under APEX-010/011 provenance binding.
 
+## Integration status — Gates 3–4 (2026-12-21, local, unpublished)
+
+Wave 1 (APEX-002/003) and Wave 2 (APEX-007/008) are integrated locally at
+`8ae38f3` (**unpublished, not on origin; GitHub Actions has not run**).
+Gate 3 ran the complete combined suite locally at that commit:
+**3,002 passed, 2 skipped** (3,004 items) on both Python 3.12.3 (47m08s,
+exit 0) and Python 3.11.18 (47m20s, exit 0). These are local results, not
+CI results, and are not evidence of profitability or a tradable edge.
+Gate 4, an independent adversarial review of the merged tree, returned
+**CONDITIONAL PASS** (no merge-introduced contract break or critical
+bypass), conditional on a CI timeout decision, the post-Gate-3
+documentation update, and fix-or-waive decisions on the pre-existing
+Medium findings below. Gate 4 finding IDs (D1–D5, C-F1, C-F3, and its
+"A1"/"A2") are that review's own labels, distinct from identically named
+IDs in the original audit register.
+
+- **CI whole-job timeout risk (Gate 4 D1, High, open).** The GitHub
+  Actions workflow sets `timeout-minutes: 45` for the whole job
+  (checkout, Python setup, install, and suite). The Gate 3 suite alone
+  took 47m08s / 47m20s locally — over budget before setup steps — and
+  `tests/test_lifecycle_binding.py` accounts for 2,483 of 3,004 items
+  (82.7%), so file-level sharding alone would not be sufficient. CI
+  hardware may differ from this machine, so the remote outcome is
+  unverified; on the only measurement available the margin is negative.
+  Remediation (timeout increase, parallelism, intra-file sharding, matrix
+  split, and/or duration profiling/optimization) is pending a separate
+  decision and authorization. Tests must never be weakened, skipped, or
+  removed to fit a timeout.
+- **Evidence-integrity note (Gate 4 D4).** All cited pass counts are
+  tallies of pytest progress markers; no evidence log contains a pytest
+  summary line. The Gate 1 and Gate 3 logs carry full headers, exit
+  codes, and durations and support the per-Python claims made from them.
+  The Gate 2 targeted-run logs (`targeted-py312-final.txt` and
+  `targeted-py311-final2.txt`) are byte-identical, dots-only files: they
+  support only the 2,811-passed targeted count, **not** per-Python exit
+  codes or durations, and must not be cited for those.
+- **Gate 4 Medium code fixes (pending verification, not yet "Verified").**
+  A Series price source ignoring the requested symbol (wrong-asset fills,
+  including when the requested symbol's price was NaN) and `PaperEngine`
+  safety flags silently ignored when a broker is supplied are fixed in the
+  Gate-4 remediation, pending verification by the final complete suites on
+  both Pythons at the final HEAD — see `CHANGELOG.md`. No
+  post-remediation/final test count is claimed here until verified.
+
+### Open Medium findings — not fixed, not waived (fix-or-waive before publication)
+
+Each item below is **open**, severity **Medium**, and explicitly **not
+fixed and not waived** by this documentation remediation. Disposition of
+each is pending Joe's fix-or-waive decision before publication; documenting
+an item here is not a waiver.
+
+- **Interaction-seam test-coverage gaps (Gate 4 D5; Medium; open, not
+  waived).** The in-repo suite has no test for several cross-wave
+  interaction seams: combined action+price smuggling; APEX-003 engine
+  behavior combined with Wave 2 ledger/restart/reconcile; APEX-002
+  provenance combined with the read-only API; and A5 exposure caps
+  combined with the paper engine. Gate 2/Gate 4 external probes covered
+  some of these seams, but those probes are not in the repository and do
+  not run in CI, so a regression at a seam could pass the suite
+  undetected. Pending Joe fix-or-waive before publication.
+- **Blank-source laundering in `load_panel` (Gate 4 C-F1; Medium; open,
+  not waived).** Research panel loading drops blank entries in the source
+  column, so a panel that is part declared-source (e.g. Binance.US) and
+  part blank-source can be treated as an eligible `local_file` panel. An
+  ambiguous/mixed source component should instead make the panel
+  ineligible under the provenance rules; as-is, blank provenance can be
+  laundered into an eligible declaration. Pending Joe fix-or-waive before
+  publication.
+- **Resume-bundle verification is shape-only (Gate 4 C-F3; Medium; open,
+  not waived).** Tournament resume verification checks the shape of the
+  evidence bundle rather than its substance: dummy evidence rows can
+  resume successfully, contrary to the documented contract, and
+  non-string lifecycle values are not treated as lifecycle claims. This
+  cannot replay a bundle into `PAPER_TRADING` and rests on local trust,
+  but resume success must not be read as evidence authenticity. Pending
+  Joe fix-or-waive before publication.
+
 ## Leads and open risks
 
 1. **`assess_quality` window-blindness (Lead, medium).** The audit reports that
@@ -121,7 +198,9 @@ suspected but not demonstrated; **Process** = governance/operational gap.
 
 4. **Architecture/risk/API audit — COMPLETED.** Findings are in
    `AUDIT_FINDINGS.md`. A1/A2/A3/A4 fixed; Wave 0 closed A6 and A10.
-   Wave 2 (integrated locally with Wave 1, unpublished, CI pending) closed
+   Wave 2 (integrated locally with Wave 1 at `8ae38f3`, unpublished,
+   GitHub Actions pending; Gate 3 local suite and Gate 4 conditional pass
+   recorded above) closed
    **A5** (caps-only magnitude-safe water-filling; unabsorbable target leaves
    cash; invalid inputs fail closed), **A7** (`UNIQUE(order_id)`; legacy
    duplicate ledgers refuse to open before any migration writes, never
@@ -153,14 +232,22 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    concern, move raw artifacts out of tracked history or use an evidence
    store.
 
-8. **Untracked `.idea/` (Process, low).** Only the IDE workspace remains
-   untracked; harness and 600-bar evidence are committed (`793dd00`,
-   `c0056d1`). Preserve user files; do not mix diagnostics into source
-   commits.
+8. **Untracked `.idea/` (Process, low; historical note, not re-verified
+   2026-12-21).** At the time of the original note, only the IDE workspace
+   remained untracked; harness and 600-bar evidence are committed
+   (`793dd00`, `c0056d1`). Whether `.idea/` is still present/untracked in
+   the current integration worktree was not re-verified in the Gate 4
+   documentation remediation, so this item must not be read as a current
+   worktree-state claim; check before publication. Preserve user files;
+   do not mix diagnostics into source commits.
 
-9. **CRLF warnings (Process, low).** Some test/source files show CRLF/LF
+9. **CRLF warnings (Process, low; historical note, not re-verified
+   2026-12-21).** Some test/source files previously showed CRLF/LF
    conversion warnings; `b420636` touched `store.py` and `test_data.py`.
-   Normalize in a dedicated line-ending commit if the project policy is LF.
+   Whether those warnings still occur on the current integration tree was
+   not re-verified in the Gate 4 documentation remediation. If they recur
+   and the project policy is LF, normalize in a dedicated line-ending
+   commit, separate from any functional change.
 
 ## Known scope gaps
 

@@ -114,13 +114,36 @@ and API stages, with operations and monitoring still maturing.
 
 ## Current maturity
 
-The core research and paper-execution paths are implemented and covered by
-273 passing tests (2 skipped) at `fdf1819`. Wave 0 hardening (A10, A6, T5,
-T8, T4/T7/T9/T6) is closed with independent adversarial ACCEPT verdicts;
-Wave 1 (APEX-002 lifecycle binding, APEX-003 information isolation) and
-Wave 2 (A5, A7, A8, A9, A11 closed) are integrated locally (unpublished,
-CI pending, combined full suite pending; residuals in `KNOWN_ISSUES.md`). APEX is not
-profitability-validated and not live-trading-ready. The full autonomous institution is not yet built: continuous
+The core research and paper-execution paths are implemented. (Historical:
+273 passing tests, 2 skipped, at the Wave 0 commit `fdf1819`.) Wave 0
+hardening (A10, A6, T5, T8, T4/T7/T9/T6) is closed with independent
+adversarial ACCEPT verdicts; Wave 1 (APEX-002 lifecycle binding, APEX-003
+information isolation) and Wave 2 (A5, A7, A8, A9, A11 closed locally with
+residuals in `KNOWN_ISSUES.md`) are integrated locally at `8ae38f3`
+(**unpublished, not on origin; GitHub Actions has not run**). Gate 3
+(2026-12-21) ran the complete combined suite locally at that commit:
+**3,002 passed, 2 skipped** on both Python 3.12.3 (47m08s) and Python
+3.11.18 (47m20s) — local results, not CI results; counts are pytest
+progress-marker tallies, as the evidence logs contain no pytest summary
+line. Gate 4 (2026-12-21), an independent adversarial review of the merged
+tree, returned **CONDITIONAL PASS** (no merge-introduced contract break or
+critical bypass), conditional on a CI timeout decision, this
+documentation update, and fix-or-waive decisions on pre-existing Medium
+findings. Two Gate 4 Medium code findings (Series price source ignoring
+the requested symbol; `PaperEngine` flags silently ignored with a supplied
+broker) are fixed in the Gate-4 remediation, pending verification by the
+final complete suites on both Pythons at the final HEAD (see
+`CHANGELOG.md`; no final count claimed until verified); three others
+(interaction-seam coverage gaps,
+blank-source `load_panel` handling, shape-only resume-bundle verification)
+remain open and not waived in `KNOWN_ISSUES.md`. The CI workflow's
+45-minute timeout is a whole-job budget that the locally measured suite
+alone (47m08s / 47m20s) already exceeds, with
+`tests/test_lifecycle_binding.py` at 2,483 of 3,004 items (82.7%); CI
+hardware may differ, remediation is pending a separate decision and
+authorization, and tests are never weakened to fit a timeout. APEX is not
+profitability-validated and not live-trading-ready, and Gate 3/Gate 4
+results are not evidence of a tradable edge. The full autonomous institution is not yet built: continuous
 scheduling, monitoring, performance attribution, dashboard exploration,
 independent risk approval workflows, and production recovery need work. The
 documentation set (`PROJECT_STATE.md`, `IMPLEMENTATION_PLAN.md`,

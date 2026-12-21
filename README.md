@@ -239,9 +239,46 @@ network integration tests). Wave 1 combined-tree check (historical, pre-integrat
 **2,764 passed, 2 skipped** on local Python 3.12. Wave 2 branch at `ae6fd75`:
 **511 passed, 2 skipped** on local Python 3.12, and the same counts on
 local Python 3.11.18 in the Gate 1 full-suite run at that commit. Wave 1 and
-Wave 2 are now integrated locally (unpublished, not on origin);
-the combined-tree full suite and GitHub Actions verification are
-pending gates, and CI runtime is not yet measured.
+Wave 2 are integrated locally on `apex/integration-wave1-wave2` at
+`8ae38f3` (**unpublished, not on origin; GitHub Actions has not run**).
+
+Gate 3 (2026-12-21) ran the complete combined suite locally at `8ae38f3`:
+**3,002 passed, 2 skipped** (3,004 items; the skips are the opt-in network
+tests) on **both** Python 3.12.3 (47m08s) and Python 3.11.18 (47m20s),
+exit 0 in each run. These are local results, not CI results. Counts are
+tallies of pytest progress markers in the evidence logs; the logs contain
+no pytest summary line. The Gate 1 and Gate 3 logs carry full headers,
+exit codes, and durations supporting the claims above; the earlier Gate 2
+targeted-run logs are byte-identical dots-only files that support only the
+2,811-passed targeted count, not per-Python exit codes or durations (see
+`KNOWN_ISSUES.md`, evidence-integrity note).
+
+Gate 4 (2026-12-21), an independent adversarial review of the merged tree
+at `8ae38f3`, returned **CONDITIONAL PASS**: no merge-introduced contract
+break or critical bypass was found, with conditions before any publication
+gate. In summary: the CI timeout risk below needs a decision; these docs
+needed the post-Gate-3 update; and several pre-existing Medium findings
+need fix-or-explicit-waive decisions. Two Medium code findings from Gate 4
+(a Series price source ignoring the requested symbol, and `PaperEngine`
+flags silently ignored when a broker is supplied) are fixed in the Gate-4
+remediation, pending verification by the final complete suites on both
+Pythons at the final HEAD — see `CHANGELOG.md`; no post-remediation/final
+test count is claimed here until those suites are verified. Three other Medium findings (interaction-seam
+test-coverage gaps, blank-source handling in `load_panel`, and shape-only
+resume-bundle verification) remain **open and not waived**, pending a
+fix-or-waive decision before publication; see `KNOWN_ISSUES.md`.
+
+**CI timeout risk (measured, unresolved).** The GitHub Actions workflow
+sets a 45-minute whole-job timeout (`timeout-minutes: 45`, covering
+checkout, Python setup, install, and the suite). The Gate 3 suite alone
+took 47m08s / 47m20s locally — already over that budget before any setup
+steps — and `tests/test_lifecycle_binding.py` accounts for 2,483 of 3,004
+items (82.7%), so file-level sharding alone would not be sufficient. CI
+hardware may differ from this machine, so the remote outcome is unverified;
+on the only measurement available the margin is negative. Remediation
+(timeout, parallelism, sharding, or profiling/optimization) is pending a
+separate decision and authorization. Tests are never weakened, skipped, or
+removed to fit a timeout.
 
 ## Statistical limitations
 
@@ -277,9 +314,14 @@ or real market impact. Research reports describe the configured sample and
 feature set; they are not investment advice. Statistical outputs assume the
 documented null models and should be read alongside the raw returns and fold
 diagnostics. A5/A7/A8/A9/A11 are closed locally in Wave 2 (unpublished,
-CI pending, integrated locally with Wave 1) with residuals tracked in
-`KNOWN_ISSUES.md`; APEX is not profitability-validated and not
-live-trading-ready.
+GitHub Actions pending, integrated locally with Wave 1) with residuals
+tracked in `KNOWN_ISSUES.md`, which also records the open Gate 4 Medium
+findings (interaction-seam coverage gaps, blank-source `load_panel`
+handling, shape-only resume-bundle verification) as not fixed and not
+waived pending a fix-or-waive decision before publication, and the
+measured 45-minute CI whole-job timeout risk described under Testing.
+APEX is not profitability-validated and not live-trading-ready; nothing in
+the Gate 3/Gate 4 results is evidence of a tradable edge.
 
 ## Historical evidence
 
