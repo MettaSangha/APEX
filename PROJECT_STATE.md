@@ -99,3 +99,4 @@ in this environment; the segmented runs above are the verification record.
 - Cycle-level monitoring (2026-12-21): optional `degradation_baseline` adds a read-only manifest section before the digest; status/lifecycle untouched; 1 end-to-end cycle test + 9 integration tests.
 - Live data integration (2026-12-21): tests/integration/test_data_network.py now covers ensure_bars for 1h and Monday-opened 1w against Binance.US; 4/4 pass with APEX_ALLOW_NETWORK=1, skipped by default.
 - CLI alerting (2026-12-21): `--alert-log` appends JSONL records on non-ok (or `--always-alert`); write failure exits 2 with stderr; 4 new tests.
+- Alert-log rotation (2026-12-21): `--max-log-bytes N` rotates to PATH.1 before appending; 0 disables, negative exits 2; 3 new tests (13 CLI total).

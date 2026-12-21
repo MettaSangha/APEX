@@ -81,3 +81,4 @@ active.
 - Integrated: optional `degradation_baseline` config surfaces monitoring in the manifest/result without changing status; missing baselines are insufficient_data, not cycle failures.
 - Live integration extended: ensure_bars 1h/1w against Binance.US passes under APEX_ALLOW_NETWORK=1 (4/4); default runs skip these opt-in tests.
 - Alerting integrated: `python -m apex.monitoring ... --alert-log PATH` retains JSONL records; non-ok alerts by default, `--always-alert` for ok.
+- Retention integrated: `--max-log-bytes N` caps alert-log growth via PATH.1 rotation; default remains unlimited.
