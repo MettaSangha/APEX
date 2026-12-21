@@ -129,6 +129,27 @@ def test_enforce_exposure_limits_clips_gross_and_reserves_cash() -> None:
         enforce_exposure_limits([1.0], max_weight=0.0)
 
 
+def test_enforce_exposure_limits_does_not_renormalize_past_max_weight() -> None:
+    bounded = enforce_exposure_limits([0.9, 0.1], max_weight=0.4)
+
+    assert np.allclose(bounded, [0.4, 0.1])
+    assert bounded.sum() == pytest.approx(0.5)
+    assert bounded.max() <= 0.4 + 1e-12
+
+
+def test_enforce_exposure_limits_short_side_cap() -> None:
+    bounded = enforce_exposure_limits([1.0, -1.0], max_weight=0.4, allow_short=True)
+
+    assert np.all(np.abs(bounded) <= 0.4 + 1e-12)
+
+
+def test_enforce_exposure_limits_max_gross_exceeds_cap_capacity() -> None:
+    bounded = enforce_exposure_limits([0.9, 0.1], max_weight=0.4, max_gross=0.8)
+
+    assert np.all(np.abs(bounded) <= 0.4 + 1e-12)
+    assert bounded.sum() == pytest.approx(0.8)
+
+
 def test_correlation_matrix_and_stress_scenarios() -> None:
     returns = np.array(
         [
