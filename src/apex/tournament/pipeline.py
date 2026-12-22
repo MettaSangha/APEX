@@ -979,6 +979,389 @@ def _statistical_audit(
 # APEX-002 normalization contract; pipeline does not reinterpret claims.
 _claims_paper_trading = _manifest_claims_paper_trading
 
+#: Final candidate lifecycles a genuine completed cycle can record
+#: (``_lifecycle_decision`` caps below PAPER_TRADING; coverage and
+#: validation failures are REJECTED). Anything else — including
+#: non-string claims — is not a bundle a cycle produced (C-F3).
+_FINAL_LIFECYCLES = frozenset(
+    {"REJECTED", "CONDITIONALLY_ACCEPTED", "APPROVED_FOR_REVIEW"}
+)
+
+_CANDIDATE_REQUIRED_KEYS = frozenset(
+    {
+        "candidate_id", "hypothesis_id", "title", "family", "statement",
+        "math", "rationale", "falsification", "selected_variants",
+        "selection_frequency", "fold_sharpes", "oos_returns", "summary",
+        "bootstrap", "dsr", "pbo", "stress", "regime", "risk",
+        "adversarial", "statistical", "parameter_sensitivity",
+        "multiple_testing", "lifecycle", "source_type",
+        "paper_trading_eligible", "promotion_requirements",
+        "lifecycle_cap_reason", "rejection_stage", "rejection_reason",
+        "rank", "limitations", "registry_run_id",
+    }
+)
+
+
+def _finite_number(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+    )
+
+
+def _contains_nonfinite(value: Any) -> bool:
+    stack = [value]
+    seen: set[int] = set()
+    while stack:
+        current = stack.pop()
+        if isinstance(current, float) and not math.isfinite(current):
+            return True
+        if isinstance(current, Mapping):
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            stack.extend(current.values())
+        elif isinstance(current, (list, tuple)):
+            if id(current) in seen:
+                continue
+            seen.add(id(current))
+            stack.extend(current)
+    return False
+
+
+def _bound_equal(left: Any, right: Any) -> bool:
+    try:
+        return _jsonable(left) == _jsonable(right)
+    except ValueError:
+        return False
+
+
+def _verify_resume_substance(
+    existing: Mapping[str, Any],
+    candidates_payload: Mapping[str, Any],
+    coverage: Mapping[str, Any],
+    rows: Mapping[str, list[Mapping[str, Any]]],
+    cycle_id: str,
+    config: Mapping[str, Any],
+) -> str | None:
+    """Substantive (not shape-only) resume verification (C-F3).
+
+    Cross-binds every evidence file to the manifest's embedded copy,
+    checks candidate/fold/variant identity and counts against the
+    deterministic hypothesis/variant family, recomputes aggregates
+    (hypothesis_lifecycle, ranking, coverage, multiple-testing
+    family), enforces the final-lifecycle schema and provenance cap,
+    and requires finite metrics. A fully self-consistent fabricated
+    bundle can still pass: this verifies internal substance and
+    consistency, not authenticity (attestation != authentication).
+    """
+    candidates = candidates_payload.get("candidates")
+    if not isinstance(candidates, list) or not candidates:
+        return "candidates.json candidate list is empty"
+    hypotheses = build_hypotheses()
+    variants = build_variants(hypotheses)
+    expected_candidates = {h.id: h.candidate_id for h in hypotheses}
+    variant_hypothesis = {v.id: v.hypothesis_id for v in variants}
+    if len(candidates) != len(expected_candidates):
+        return "candidate count does not match the hypothesis family"
+    by_hypothesis: dict[str, Mapping[str, Any]] = {}
+    registry_ids: set[str] = set()
+    for candidate in candidates:
+        if not _CANDIDATE_REQUIRED_KEYS.issubset(candidate):
+            return "candidate record is missing required evidence fields"
+        hypothesis_id = candidate.get("hypothesis_id")
+        if (
+            not isinstance(hypothesis_id, str)
+            or expected_candidates.get(hypothesis_id)
+            != candidate.get("candidate_id")
+            or hypothesis_id in by_hypothesis
+        ):
+            return "candidate identity does not match the hypothesis family"
+        by_hypothesis[hypothesis_id] = candidate
+        if candidate.get("lifecycle") not in _FINAL_LIFECYCLES:
+            return "candidate lifecycle is not a final cycle lifecycle"
+        if candidate.get("paper_trading_eligible") is not False:
+            return "candidate claims paper-trading eligibility"
+        run_id = candidate.get("registry_run_id")
+        if not isinstance(run_id, str) or not run_id.strip() or run_id in registry_ids:
+            return "candidate has no unique registry run binding"
+        registry_ids.add(run_id)
+        for field in ("title", "family", "statement"):
+            if not isinstance(candidate.get(field), str) or not candidate[field].strip():
+                return f"candidate {field} is not substantive text"
+        for field in (
+            "bootstrap", "dsr", "pbo", "stress", "regime", "risk",
+            "adversarial", "statistical", "parameter_sensitivity",
+            "multiple_testing", "selection_frequency",
+        ):
+            if not isinstance(candidate.get(field), Mapping):
+                return f"candidate {field} evidence is not a mapping"
+        if not isinstance(candidate.get("selected_variants"), list) or not all(
+            isinstance(v, str) and variant_hypothesis.get(v) == hypothesis_id
+            for v in candidate["selected_variants"]
+        ):
+            return "candidate selected_variants do not bind to its hypothesis"
+        for field in ("fold_sharpes", "oos_returns"):
+            values = candidate.get(field)
+            if not isinstance(values, list) or not all(
+                _finite_number(v) for v in values
+            ):
+                return f"candidate {field} contains non-finite values"
+        coverage_rejected = candidate.get("rejection_stage") == "coverage"
+        if coverage_rejected:
+            if candidate["lifecycle"] != "REJECTED" or candidate.get("summary") is not None:
+                return "coverage tombstone is not a rejected null-summary record"
+        else:
+            summary = candidate.get("summary")
+            if not isinstance(summary, Mapping) or not all(
+                _finite_number(summary.get(f))
+                for f in ("sharpe", "total_return", "max_drawdown")
+            ):
+                return "candidate summary metrics are missing or non-finite"
+            if not candidate["oos_returns"]:
+                return "evaluated candidate has no out-of-sample returns"
+    if set(by_hypothesis) != set(expected_candidates):
+        return "candidate family is incomplete"
+
+    folds = existing.get("folds")
+    if not isinstance(folds, list) or not folds or not all(
+        isinstance(f, Mapping) for f in folds
+    ):
+        return "manifest has no substantive fold definitions"
+    fold_ids = [f.get("fold_id") for f in folds]
+    if (
+        not all(isinstance(f, int) and not isinstance(f, bool) for f in fold_ids)
+        or len(set(fold_ids)) != len(fold_ids)
+        or len(folds) != config.get("folds")
+    ):
+        return "manifest folds do not bind to the requested config"
+    fold_id_set = set(fold_ids)
+
+    # Evidence files must exactly cross-bind to the manifest copies.
+    for name, manifest_key in (
+        ("evidence/fold_results.jsonl", "fold_results"),
+        ("evidence/candidate_fold_results.jsonl", "candidate_fold_results"),
+        ("evidence/variant_fold_results.jsonl", "variant_fold_results"),
+        ("evidence/candidate_metrics.jsonl", "candidates"),
+    ):
+        if not _bound_equal(rows[name], existing.get(manifest_key)):
+            return f"{name} contradicts the manifest {manifest_key}"
+    if not _bound_equal(coverage, existing.get("coverage_rejections")):
+        return "coverage_rejections contradicts the manifest"
+    for key in ("ranking", "multiple_testing"):
+        if not _bound_equal(candidates_payload.get(key), existing.get(key)):
+            return f"candidates.json {key} contradicts the manifest"
+    agent_activity = existing.get("agent_activity")
+    if not isinstance(agent_activity, list) or not agent_activity or not all(
+        isinstance(e, Mapping) for e in agent_activity
+    ):
+        return "manifest has no substantive agent_activity record"
+    expected_events = [
+        {"event": "agent_activity", **dict(event)} for event in agent_activity
+    ]
+    events = rows["evidence/events.jsonl"]
+    if not (
+        _bound_equal(events, expected_events)
+        or _bound_equal(
+            events,
+            expected_events + [{"event": "cycle_completed", "cycle_id": cycle_id}],
+        )
+    ):
+        return "events.jsonl contradicts the manifest agent_activity"
+
+    fold_rows = rows["evidence/fold_results.jsonl"]
+    if len(fold_rows) != len(folds) or {
+        r.get("fold_id") for r in fold_rows
+    } != fold_id_set:
+        return "fold_results do not cover exactly the manifest folds"
+    for row in fold_rows:
+        selection = row.get("selection")
+        if selection is None:
+            if not isinstance(row.get("reason"), str) or not row["reason"].strip():
+                return "fold_result without selection has no reason"
+        elif selection not in variant_hypothesis or not all(
+            _finite_number(row.get(f))
+            for f in ("train_sharpe", "test_sharpe", "test_total_return")
+        ) or not (
+            isinstance(row.get("test_trades"), int)
+            and not isinstance(row.get("test_trades"), bool)
+            and row["test_trades"] >= 0
+        ):
+            return "fold_result selection/metrics are not substantive"
+
+    variant_rows = rows["evidence/variant_fold_results.jsonl"]
+    if len(variant_rows) != len(variants) * len(folds):
+        return "variant_fold_results do not cover every variant x fold"
+    seen_variant_folds: set[tuple[Any, Any]] = set()
+    for row in variant_rows:
+        key = (row.get("variant_id"), row.get("fold_id"))
+        if (
+            key in seen_variant_folds
+            or variant_hypothesis.get(row.get("variant_id"))
+            != row.get("hypothesis_id")
+            or expected_candidates.get(row.get("hypothesis_id"))
+            != row.get("candidate_id")
+            or row.get("fold_id") not in fold_id_set
+            or not isinstance(row.get("valid"), bool)
+            or not isinstance(row.get("selected"), bool)
+            or not isinstance(row.get("global_selected"), bool)
+        ):
+            return "variant_fold_result identity does not bind to the family"
+        seen_variant_folds.add(key)
+        if row["valid"]:
+            if row.get("error") is not None or not all(
+                _finite_number(row.get(f))
+                for f in ("train_sharpe", "test_sharpe", "test_total_return",
+                          "test_max_drawdown")
+            ):
+                return "valid variant_fold_result metrics are not substantive"
+        elif not isinstance(row.get("error"), str) or not row["error"].strip() or row["selected"]:
+            return "invalid variant_fold_result has no recorded error"
+    candidate_rows = rows["evidence/candidate_fold_results.jsonl"]
+    selected_rows = [r for r in variant_rows if r.get("selected")]
+    if not _bound_equal(
+        sorted(candidate_rows, key=lambda r: json.dumps(_jsonable(r), sort_keys=True)),
+        sorted(selected_rows, key=lambda r: json.dumps(_jsonable(r), sort_keys=True)),
+    ):
+        return "candidate_fold_results are not exactly the selected variant rows"
+    for hypothesis_id, candidate in by_hypothesis.items():
+        own_selected = sorted(
+            (r for r in selected_rows if r["hypothesis_id"] == hypothesis_id),
+            key=lambda r: r["fold_id"],
+        )
+        if candidate.get("rejection_stage") == "coverage":
+            if hypothesis_id not in coverage:
+                return "coverage tombstone has no coverage rejection record"
+            continue
+        if (
+            [r["fold_id"] for r in own_selected] != sorted(fold_id_set)
+            or [r["variant_id"] for r in own_selected]
+            != candidate["selected_variants"]
+            or len(candidate["fold_sharpes"]) != len(folds)
+            or not _bound_equal(
+                candidate["fold_sharpes"],
+                [r["test_sharpe"] for r in own_selected],
+            )
+        ):
+            return "candidate fold evidence does not bind to selected variants"
+    if set(coverage) != {
+        h for h, c in by_hypothesis.items()
+        if c.get("rejection_stage") == "coverage"
+    } or not all(
+        isinstance(v, str) and v.strip() for v in coverage.values()
+    ):
+        return "coverage_rejections do not bind to coverage tombstones"
+
+    lifecycle_counts: dict[str, int] = {}
+    for candidate in candidates:
+        lifecycle_counts[candidate["lifecycle"]] = (
+            lifecycle_counts.get(candidate["lifecycle"], 0) + 1
+        )
+    expected_hypothesis_lifecycle = {
+        "attempted": len(candidates),
+        "complete_coverage": sum(
+            1 for c in candidates if c.get("rejection_stage") != "coverage"
+        ),
+        "coverage_rejected": sum(
+            1 for c in candidates if c.get("rejection_stage") == "coverage"
+        ),
+        "by_lifecycle": dict(sorted(lifecycle_counts.items())),
+    }
+    if not _bound_equal(
+        existing.get("hypothesis_lifecycle"), expected_hypothesis_lifecycle
+    ):
+        return "hypothesis_lifecycle contradicts the candidates"
+
+    ranking = existing.get("ranking")
+    eligible = [c for c in candidates if c["lifecycle"] != "REJECTED"]
+    if not isinstance(ranking, list) or len(ranking) != len(eligible):
+        return "ranking does not cover exactly the non-rejected candidates"
+    ranked_ids = []
+    for index, entry in enumerate(ranking, start=1):
+        if not isinstance(entry, Mapping):
+            return "ranking entry is not a mapping"
+        candidate = by_hypothesis.get(entry.get("hypothesis_id"))
+        if (
+            candidate is None
+            or entry.get("rank") != index
+            or candidate.get("rank") != index
+            or entry.get("candidate_id") != candidate["candidate_id"]
+            or entry.get("lifecycle") != candidate["lifecycle"]
+            or not _bound_equal(entry.get("dsr"), candidate["dsr"].get("dsr"))
+            or not _bound_equal(
+                entry.get("sharpe"), _safe_float(candidate["summary"].get("sharpe"))
+            )
+        ):
+            return "ranking entry contradicts its candidate"
+        ranked_ids.append(entry["hypothesis_id"])
+    if set(ranked_ids) != {c["hypothesis_id"] for c in eligible} or any(
+        c.get("rank") is not None
+        for c in candidates
+        if c["lifecycle"] == "REJECTED"
+    ):
+        return "candidate ranks contradict their lifecycles"
+
+    mt = existing.get("multiple_testing")
+    if not isinstance(mt, Mapping):
+        return "manifest has no multiple-testing record"
+    family = set(expected_candidates)
+    for field in ("p_values", "holm_p", "bh_q"):
+        values = mt.get(field)
+        if not isinstance(values, Mapping) or set(values) != family or not all(
+            _finite_number(v) and 0.0 <= float(v) <= 1.0
+            for v in values.values()
+        ):
+            return f"multiple_testing {field} does not bind to the family"
+    if mt.get("n_tests") != len(family) or not all(
+        isinstance(mt.get(f), list)
+        and set(mt[f]).issubset(family)
+        for f in ("rejected_holm_bh", "not_evaluated")
+    ):
+        return "multiple_testing family accounting is inconsistent"
+    for candidate in candidates:
+        if not _bound_equal(candidate["multiple_testing"], mt):
+            return "candidate multiple_testing contradicts the cycle record"
+
+    data = existing.get("data")
+    if not isinstance(data, Mapping):
+        return "manifest has no data provenance record"
+    manifest_source_type = data.get("source_type")
+    normalized_source_type = (
+        _normalized_value(manifest_source_type)
+        if isinstance(manifest_source_type, str)
+        else None
+    )
+    for candidate in candidates:
+        candidate_source_type = candidate.get("source_type")
+        normalized_candidate = (
+            _normalized_value(candidate_source_type)
+            if isinstance(candidate_source_type, str)
+            else None
+        )
+        if normalized_candidate != (normalized_source_type or None):
+            return "candidate source_type contradicts manifest provenance"
+        if candidate["lifecycle"] == "APPROVED_FOR_REVIEW":
+            decision = _provenance_decision(
+                {
+                    "source_type": manifest_source_type,
+                    "source": data.get("source"),
+                    "fingerprint": data.get("fingerprint"),
+                }
+            )
+            if (
+                not decision.eligible
+                or normalized_source_type not in _REVIEW_ELIGIBLE_SOURCE_TYPES
+                or config.get("approve_for_review") is not True
+                or not str(config.get("approved_by") or "").strip()
+                or not str(config.get("approval_ref") or "").strip()
+            ):
+                return "APPROVED_FOR_REVIEW exceeds the provenance/approval cap"
+    if _contains_nonfinite(existing) or _contains_nonfinite(candidates_payload) or _contains_nonfinite(coverage) or _contains_nonfinite(rows):
+        return "bundle contains non-finite numeric values"
+    return None
+
+
 
 def _verify_resume_bundle(
     output_root: Path,
@@ -1078,6 +1461,7 @@ def _verify_resume_bundle(
         return "evidence/coverage_rejections.json does not parse"
     if not isinstance(coverage, Mapping):
         return "evidence/coverage_rejections.json is not a mapping"
+    parsed_rows: dict[str, list[Mapping[str, Any]]] = {}
     for name in (
         "evidence/fold_results.jsonl",
         "evidence/candidate_metrics.jsonl",
@@ -1106,8 +1490,10 @@ def _verify_resume_bundle(
                 entry.get("selected_variants")
                 for entry in candidates_payload["candidates"]
             ):
+                parsed_rows[name] = []
                 continue
             return f"{name} is empty; a genuine completed cycle cannot produce it"
+        parsed_rows[name] = []
         for line in lines:
             try:
                 row = json.loads(line)
@@ -1115,7 +1501,13 @@ def _verify_resume_bundle(
                 return f"{name} contains unparseable rows"
             if not isinstance(row, Mapping):
                 return f"{name} contains non-mapping rows"
-    return None
+            parsed_rows[name].append(row)
+    # Shape is not substance (C-F3): cross-bind evidence to the
+    # manifest, family identity, aggregates, lifecycle schema, and
+    # provenance cap before any resume replay.
+    return _verify_resume_substance(
+        existing, candidates_payload, coverage, parsed_rows, cycle_id, config
+    )
 
 
 def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:

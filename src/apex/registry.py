@@ -1631,10 +1631,13 @@ def _manifest_claims_paper_trading(
             ):
                 return True
             # Lifecycle-claim fields must match the known schema.
-            if normalized_key in _LIFECYCLE_CLAIM_KEYS and isinstance(
-                value, str
-            ):
-                if _normalized_value(value) not in _KNOWN_LIFECYCLE_VALUES:
+            # A non-string value (bool/int/list/dict/None) is still a
+            # lifecycle claim (C-F3): it cannot match the schema, so
+            # it refuses resume rather than being ignored.
+            if normalized_key in _LIFECYCLE_CLAIM_KEYS:
+                if not isinstance(value, str) or (
+                    _normalized_value(value) not in _KNOWN_LIFECYCLE_VALUES
+                ):
                     return True
             # Status/stage/promotion values containing the
             # paper+trading pair (paper_trading_pending...) claim it.
