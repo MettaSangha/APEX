@@ -192,3 +192,38 @@ def test_fold_equivalent_source_header_ineligible(tmp_path, header):
     panel = load_panel({"data_path": str(path)})
     assert panel.provenance["source"] == "mixed"
     assert _provenance_decision(panel.provenance).eligible is False
+
+
+@pytest.mark.parametrize("header", [
+    "sou\u0433ce", "sou\u0413ce", "\u057dource", "\u0282ource",
+    "s\u0254urce", "s\u0275urce", "s\u0585urce", "s\u019furce",
+    "so\u03bcrce", "so\u0289rce", "sour\u0188e",
+    "sourc\u025b", "sourc\u0565", "sourc\u0454", "sourc\u03f6",
+    "s\ufe0fource", "s\u034fource",
+])
+def test_registry_fold_equivalent_header_ineligible(tmp_path, header):
+    path = tmp_path / "bars.csv"
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["timestamp", "symbol", "timeframe", "open", "high",
+                         "low", "close", "volume", header])
+        for i in range(4):
+            writer.writerow([1704067200000 + i * 3600000, "AAA/USD", "1h",
+                             100, 101, 99, 100.5, 10, "synthetic"])
+    panel = load_panel({"data_path": str(path)})
+    assert panel.provenance["source"] == "mixed"
+    assert _provenance_decision(panel.provenance).eligible is False
+
+
+def test_exact_source_plus_fold_variant_synthetic_ineligible(tmp_path):
+    path = tmp_path / "bars.csv"
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["timestamp", "symbol", "timeframe", "open", "high",
+                         "low", "close", "volume", "source", "sou\u0433ce"])
+        for i in range(4):
+            writer.writerow([1704067200000 + i * 3600000, "AAA/USD", "1h",
+                             100, 101, 99, 100.5, 10, "binanceus", "synthetic"])
+    panel = load_panel({"data_path": str(path)})
+    assert panel.provenance["source"] == "mixed"
+    assert _provenance_decision(panel.provenance).eligible is False
