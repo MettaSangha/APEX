@@ -1003,11 +1003,12 @@ _CANDIDATE_REQUIRED_KEYS = frozenset(
 
 
 def _finite_number(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(float(value))
-    )
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
 
 
 def _contains_nonfinite(value: Any) -> bool:
@@ -1447,7 +1448,7 @@ def _verify_resume_bundle(
         candidates_payload = json.loads(
             (output_root / "candidates.json").read_text(encoding="utf-8")
         )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return "COMPLETED manifest but candidates.json does not parse"
     if not isinstance(candidates_payload, Mapping):
         return "candidates.json is not a mapping"
@@ -1477,7 +1478,7 @@ def _verify_resume_bundle(
                 encoding="utf-8"
             )
         )
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
         return "evidence/coverage_rejections.json does not parse"
     if not isinstance(coverage, Mapping):
         return "evidence/coverage_rejections.json is not a mapping"
@@ -1517,7 +1518,7 @@ def _verify_resume_bundle(
         for line in lines:
             try:
                 row = json.loads(line)
-            except (json.JSONDecodeError, RecursionError):
+            except (ValueError, RecursionError):
                 return f"{name} contains unparseable rows"
             if not isinstance(row, Mapping):
                 return f"{name} contains non-mapping rows"
@@ -1525,9 +1526,14 @@ def _verify_resume_bundle(
     # Shape is not substance (C-F3): cross-bind evidence to the
     # manifest, family identity, aggregates, lifecycle schema, and
     # provenance cap before any resume replay.
-    return _verify_resume_substance(
-        existing, candidates_payload, coverage, parsed_rows, cycle_id, config
-    )
+    try:
+        return _verify_resume_substance(
+            existing, candidates_payload, coverage, parsed_rows, cycle_id, config
+        )
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        # Totality: malformed bundle values refuse resume (fresh
+        # attempt), never crash the cycle.
+        return "evidence bundle is structurally unverifiable"
 
 
 def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:

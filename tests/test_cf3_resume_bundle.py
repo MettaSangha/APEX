@@ -269,3 +269,17 @@ def test_unhashable_bundle_values_reject_not_crash(bundle, site):
         _save(bundle, manifest); _sync_candidates(bundle, manifest)
     # Must return a rejection reason, never raise TypeError.
     assert _verify(bundle) is not None, site
+
+
+def test_huge_integer_metric_rejects_not_crashes(bundle):
+    manifest = _load(bundle)
+    manifest["candidates"][0]["summary"]["sharpe"] = 10**400
+    _save(bundle, manifest)
+    _sync_candidates(bundle, manifest)
+    assert _verify(bundle) is not None
+
+
+def test_oversized_integer_literal_rejects_not_crashes(bundle):
+    path = bundle / "evidence/variant_fold_results.jsonl"
+    path.write_text('{"test_sharpe": ' + "9" * 5000 + "}\n", encoding="utf-8")
+    assert _verify(bundle) is not None
