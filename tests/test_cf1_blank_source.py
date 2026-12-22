@@ -171,3 +171,24 @@ def test_duplicate_source_columns_frame_ineligible():
     dup = pd.concat([_frame(["binanceus"] * 4),
                      _frame([""] * 4)[["source"]]], axis=1)
     assert declared_panel_source(dup) == "mixed"
+
+
+@pytest.mark.parametrize("header", [
+    "\u200bsource", "source\u200b", "s\u200bource", "\ufeffsource",
+    "\uff53\uff4f\uff55\uff52\uff43\uff45",  # fullwidth source
+    "s\u00f3urce",                               # accented
+    "\u0455ource",                               # Cyrillic dze homoglyph
+    "s\u043eurce",                               # Cyrillic o homoglyph
+])
+def test_fold_equivalent_source_header_ineligible(tmp_path, header):
+    path = tmp_path / "bars.csv"
+    with open(path, "w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["timestamp", "symbol", "timeframe", "open", "high",
+                         "low", "close", "volume", header])
+        for i in range(4):
+            writer.writerow([1704067200000 + i * 3600000, "AAA/USD", "1h",
+                             100, 101, 99, 100.5, 10, "synthetic"])
+    panel = load_panel({"data_path": str(path)})
+    assert panel.provenance["source"] == "mixed"
+    assert _provenance_decision(panel.provenance).eligible is False

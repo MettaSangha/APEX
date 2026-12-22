@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Sequence
@@ -331,6 +332,30 @@ def _infer_step(timestamps: np.ndarray, timeframe: str | None) -> int | None:
 _ZERO_WIDTH_CHARS = "\u200b\u200c\u200d\u2060\ufeff\u00ad"
 
 
+# Confusable lookalikes for the letters in "source" (Cyrillic/Greek),
+# mirroring the registry canonical fold: a declaration header cannot
+# hide behind encoding, spelling, or homoglyph form (review R1).
+_HEADER_CONFUSABLES = str.maketrans({
+    "\u0455": "s", "\u03c3": "s", "\u03c2": "s",  # dze, sigma, final sigma
+    "\u043e": "o", "\u03bf": "o",                  # Cyrillic/Greek o
+    "\u0443": "u", "\u03c5": "u",                  # Cyrillic u, upsilon
+    "\u0441": "c",                                  # Cyrillic es
+    "\u0435": "e", "\u03b5": "e",                  # Cyrillic ie, epsilon
+})
+
+
+def _fold_header(column: str) -> str:
+    """Canonical fold for source-header detection: NFKD accent strip,
+    zero-width removal, confusable skeleton, casefold, whitespace strip."""
+    decomposed = unicodedata.normalize("NFKD", column)
+    folded = "".join(
+        char for char in decomposed if not unicodedata.combining(char)
+    )
+    folded = folded.translate(
+        dict.fromkeys(map(ord, _ZERO_WIDTH_CHARS), None)
+    )
+    return folded.casefold().translate(_HEADER_CONFUSABLES).strip()
+
 def declared_panel_source(normalized: pd.DataFrame) -> str | None:
     """Declared bar source for provenance, fail-closed (Gate 4 C-F1).
 
@@ -351,7 +376,7 @@ def declared_panel_source(normalized: pd.DataFrame) -> str | None:
         column
         for column in normalized.columns
         if isinstance(column, str)
-        and re.fullmatch(r"\s*source(\.\d+)?\s*", column, re.IGNORECASE)
+        and re.fullmatch(r"source(\.\d+)?", _fold_header(column))
     ]
     if source_like != ["source"]:
         return "mixed" if source_like else None
