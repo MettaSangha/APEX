@@ -274,20 +274,27 @@ verification establishes internal consistency, not authenticity.
 Interaction-seam test coverage (D5) is fixed on the unpublished
 `apex/d5-seam-coverage` branch (`tests/test_d5_interaction_seams.py`),
 including a fail-closed fix for price fields buried in order metadata
-and `limit_price` on market orders; the CI timeout risk (D1) remains
-open. See `KNOWN_ISSUES.md`.
+and `limit_price` on market orders; the CI timeout risk (D1) has a staged remediation implemented
+locally on the unpublished `apex/d1-ci-timeout` branch, with remote CI
+unverified until Gate 5. See `KNOWN_ISSUES.md`.
 
-**CI timeout risk (measured, unresolved).** The GitHub Actions workflow
-sets a 45-minute whole-job timeout (`timeout-minutes: 45`, covering
-checkout, Python setup, install, and the suite). The Gate 3 suite alone
-took 47m08s / 47m20s locally — already over that budget before any setup
-steps — and `tests/test_lifecycle_binding.py` accounts for 2,483 of 3,004
-items (82.7%), so file-level sharding alone would not be sufficient. CI
-hardware may differ from this machine, so the remote outcome is unverified;
-on the only measurement available the margin is negative. Remediation
-(timeout, parallelism, sharding, or profiling/optimization) is pending a
-separate decision and authorization. Tests are never weakened, skipped, or
-removed to fit a timeout.
+**CI timeout risk (measured; staged remediation implemented locally,
+remote unverified).** The GitHub Actions workflow previously set a
+45-minute whole-job timeout (`timeout-minutes: 45`, covering checkout,
+Python setup, install, and the suite). The Gate 3 suite alone took
+47m08s / 47m20s locally — already over that budget before any setup
+steps — and `tests/test_lifecycle_binding.py` accounts for 2,483 of
+3,191 items (77.8%), so file-level sharding alone would not be
+sufficient. On the unpublished `apex/d1-ci-timeout` branch the staged
+remediation is implemented: a 90-minute interim whole-job ceiling, a
+fixed 4 pytest-xdist workers with `--dist worksteal`, and non-gating
+`--durations=50` reporting. CI hardware may differ from this machine,
+so the remote outcome is unverified until Gate 5 (push/PR/CI run) is
+separately authorized and executed; D1 is not closed. Re-tighten the
+timeout to measured whole-job duration plus ~50% headroom after at
+least 3 consecutive green CI runs per Python leg with whole-job
+duration <= ~70% of the timeout. Tests are never weakened, skipped,
+or removed to fit a timeout.
 
 ## Statistical limitations
 
@@ -329,7 +336,8 @@ tracked in `KNOWN_ISSUES.md`; blank-source `load_panel` handling
 interaction-seam test coverage (D5) are fixed on the unpublished
 `apex/cf1-blank-source`, `apex/cf3-resume-bundle`, and
 `apex/d5-seam-coverage` branches respectively, and the measured
-45-minute CI whole-job timeout risk (D1, still open) is described
+CI whole-job timeout risk (D1; staged remediation implemented locally
+on `apex/d1-ci-timeout`, remote CI unverified until Gate 5) is described
 under Testing.
 APEX is not profitability-validated and not live-trading-ready; nothing in
 the Gate 3/Gate 4 results is evidence of a tradable edge.

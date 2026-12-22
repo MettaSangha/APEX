@@ -162,14 +162,19 @@ origin; GitHub Actions has not run — all results below are local, not CI).
   decisions on pre-existing Medium findings. Gate 4's finding IDs are that
   review's own labels, distinct from identically named IDs in the original
   register above (e.g. Gate 4 "A1"/"A2" are not the original A1/A2).
-- **CI timeout risk (High, unresolved):** the workflow's 45-minute timeout
-  is a whole-job budget (checkout, setup, install, suite); the Gate 3
-  suite alone took 47m08s / 47m20s locally, and
-  `tests/test_lifecycle_binding.py` is 2,483 of 3,004 items (82.7%), so
-  file-level sharding alone would not suffice. CI hardware may differ, so
-  the remote outcome is unverified; remediation is pending a separate
-  decision and authorization, and tests are never weakened to fit a
-  timeout.
+- **CI timeout risk (High; staged remediation implemented locally,
+  remote unverified):** the workflow's previous 45-minute timeout was a
+  whole-job budget (checkout, setup, install, suite); the Gate 3 suite
+  alone took 47m08s / 47m20s locally, and
+  `tests/test_lifecycle_binding.py` is 2,483 of 3,191 items (77.8%), so
+  file-level sharding alone would not suffice. On the unpublished
+  `apex/d1-ci-timeout` branch: 90-minute interim ceiling, fixed 4
+  pytest-xdist workers (`--dist worksteal`), non-gating
+  `--durations=50`. CI hardware may differ, so the remote outcome is
+  unverified until Gate 5 is separately authorized and executed; D1 is
+  not closed. Re-tighten after at least 3 consecutive green CI runs
+  per Python leg with whole-job duration <= ~70% of the timeout.
+  Tests are never weakened to fit a timeout.
 - **Gate 4 Medium code findings fixed in the Gate-4 remediation, pending
   verification** by the final complete suites on both Pythons at the final
   HEAD (see `CHANGELOG.md`; no post-remediation/final test count is
@@ -184,8 +189,9 @@ origin; GitHub Actions has not run — all results below are local, not CI).
   (Blank-source handling in `load_panel`, C-F1, is fixed on the
   unpublished `apex/cf1-blank-source` branch; substantive resume-bundle
   verification, C-F3, on the unpublished `apex/cf3-resume-bundle`
-  branch, with the self-consistent-forgery residual documented. D1, the
-  CI timeout risk above, remains open.)
+  branch, with the self-consistent-forgery residual documented. D1
+  remediation is implemented locally on `apex/d1-ci-timeout`; remote
+  CI remains unverified, as above.)
 - Gate 3/Gate 4 results are research-integrity evidence only — not
   evidence of profitability or a tradable edge. APEX remains paper-only,
   not profitability-validated, and not live-trading-ready.

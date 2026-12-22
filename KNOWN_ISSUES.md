@@ -111,18 +111,22 @@ Medium findings below. Gate 4 finding IDs (D1–D5, C-F1, C-F3, and its
 "A1"/"A2") are that review's own labels, distinct from identically named
 IDs in the original audit register.
 
-- **CI whole-job timeout risk (Gate 4 D1, High, open).** The GitHub
-  Actions workflow sets `timeout-minutes: 45` for the whole job
-  (checkout, Python setup, install, and suite). The Gate 3 suite alone
-  took 47m08s / 47m20s locally — over budget before setup steps — and
-  `tests/test_lifecycle_binding.py` accounts for 2,483 of 3,004 items
-  (82.7%), so file-level sharding alone would not be sufficient. CI
-  hardware may differ from this machine, so the remote outcome is
-  unverified; on the only measurement available the margin is negative.
-  Remediation (timeout increase, parallelism, intra-file sharding, matrix
-  split, and/or duration profiling/optimization) is pending a separate
-  decision and authorization. Tests must never be weakened, skipped, or
-  removed to fit a timeout.
+- **CI whole-job timeout risk (Gate 4 D1, High, remediation implemented
+  locally, remote unverified).** The GitHub Actions workflow previously
+  set `timeout-minutes: 45` for the whole job (checkout, Python setup,
+  install, and suite). The Gate 3 suite alone took 47m08s / 47m20s
+  locally — over budget before setup steps — and
+  `tests/test_lifecycle_binding.py` accounts for 2,483 of 3,191 items
+  (77.8%), so file-level sharding alone would not be sufficient. The
+  staged remediation is implemented locally on the unpublished
+  `apex/d1-ci-timeout` branch (90-minute interim whole-job ceiling,
+  fixed 4 pytest-xdist workers with `--dist worksteal`, and non-gating
+  `--durations=50` reporting); remote CI is unverified until Gate 5
+  (push/PR/CI run) is separately authorized and executed, so D1 is
+  not closed. Re-tighten the timeout to measured whole-job duration
+  plus ~50% headroom after at least 3 consecutive green CI runs per
+  Python leg with whole-job duration <= ~70% of the timeout.
+  Tests must never be weakened, skipped, or removed to fit a timeout.
 - **Evidence-integrity note (Gate 4 D4).** All cited pass counts are
   tallies of pytest progress markers; no evidence log contains a pytest
   summary line. The Gate 1 and Gate 3 logs carry full headers, exit
@@ -166,7 +170,8 @@ an item here is not a waiver.
   path rechecks exposure at the next-bar fill price), the API run-list
   summary does not carry dataset provenance (the run detail does), and
   reconcile detects ledger tampering but does not halt trading on it.
-  D1 (CI timeout) remains open.
+  D1 (CI timeout) remediation is implemented locally on
+  `apex/d1-ci-timeout`; remote CI remains unverified (see above).
 - **Blank-source laundering in `load_panel` (Gate 4 C-F1; Medium;
   fixed on `apex/cf1-blank-source`, unpublished).** A present source
   column with any blank, missing, whitespace-only, or malformed entry

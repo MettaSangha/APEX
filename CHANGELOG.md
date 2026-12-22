@@ -30,14 +30,19 @@ local result, not a CI result.
   such as "A1"/"A2" are that review's own labels and are distinct from the
   identically named findings in the original audit register in
   `AUDIT_FINDINGS.md`.)
-- **CI timeout risk (measured, unresolved):** the workflow's 45-minute
-  timeout is a whole-job budget (checkout, setup, install, and suite),
-  while the Gate 3 suite alone took 47m08s / 47m20s locally, before any
-  setup steps. `tests/test_lifecycle_binding.py` is 2,483 of 3,004 items
-  (82.7%), so file-level sharding alone would not suffice. CI hardware may
-  differ, so the remote outcome is unverified; on the only measurement
-  available the margin is negative. Remediation is pending a separate
-  decision and authorization. Tests are never weakened, skipped, or
+- **CI timeout risk (Gate 4 D1; staged remediation implemented locally,
+  remote unverified):** the workflow's previous 45-minute timeout was a
+  whole-job budget (checkout, setup, install, and suite), while the
+  Gate 3 suite alone took 47m08s / 47m20s locally, before any setup
+  steps. `tests/test_lifecycle_binding.py` is 2,483 of 3,191 items
+  (77.8%), so file-level sharding alone would not suffice. On the
+  unpublished `apex/d1-ci-timeout` branch: 90-minute interim whole-job
+  ceiling, fixed 4 pytest-xdist workers (`--dist worksteal`), and
+  non-gating `--durations=50` reporting. CI hardware may differ, so the
+  remote outcome is unverified until Gate 5 is separately authorized
+  and executed; D1 is not closed. Re-tighten after at least 3
+  consecutive green CI runs per Python leg with whole-job duration
+  <= ~70% of the timeout. Tests are never weakened, skipped, or
   removed to fit a timeout.
 - **Gate 4 Medium code fixes (in this remediation, pending verification):**
   the Series price source ignoring the requested symbol (a buy could fill
@@ -64,8 +69,9 @@ local result, not a CI result.
   provenance×read-only API, and caps×paper-engine seams in-suite. The
   tests exposed price fields buried in order `metadata` and
   `limit_price` on market orders being accepted and silently ignored;
-  both now fail closed at order construction. D1 (CI timeout) remains
-  open. See `KNOWN_ISSUES.md`.
+  both now fail closed at order construction. D1 (CI timeout)
+  remediation is implemented locally on `apex/d1-ci-timeout`; remote
+  CI remains unverified. See `KNOWN_ISSUES.md`.
 - **Documentation corrections:** stale post-Gate-3 statements (combined
   suite / CI runtime "pending", an outdated test count in
   `ARCHITECTURE.md`, and an `AUDIT_FINDINGS.md` note contradicting its own

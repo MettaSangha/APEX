@@ -139,12 +139,18 @@ interaction-seam coverage (D5) is fixed on the unpublished
 (C-F1) on the unpublished `apex/cf1-blank-source` branch, and
 substantive resume-bundle verification (C-F3) on the unpublished
 `apex/cf3-resume-bundle` branch (internal consistency, not
-authenticity); D1 (CI timeout) remains open (see `KNOWN_ISSUES.md`). The CI workflow's
-45-minute timeout is a whole-job budget that the locally measured suite
-alone (47m08s / 47m20s) already exceeds, with
-`tests/test_lifecycle_binding.py` at 2,483 of 3,004 items (82.7%); CI
-hardware may differ, remediation is pending a separate decision and
-authorization, and tests are never weakened to fit a timeout. APEX is not
+authenticity); D1 (CI timeout) staged remediation is implemented
+locally on the unpublished `apex/d1-ci-timeout` branch (see
+`KNOWN_ISSUES.md`). The CI workflow's previous 45-minute timeout was a
+whole-job budget that the locally measured suite alone (47m08s /
+47m20s) already exceeds, with `tests/test_lifecycle_binding.py` at
+2,483 of 3,191 items (77.8%); the branch raises the interim ceiling to
+90 minutes, runs a fixed 4 pytest-xdist workers (`--dist worksteal`),
+and reports `--durations=50` non-gating. CI hardware may differ, so
+remote CI is unverified until Gate 5 is separately authorized and
+executed and D1 is not closed; re-tighten after at least 3 consecutive
+green CI runs per Python leg with whole-job duration <= ~70% of the
+timeout. Tests are never weakened to fit a timeout. APEX is not
 profitability-validated and not live-trading-ready, and Gate 3/Gate 4
 results are not evidence of a tradable edge. The full autonomous institution is not yet built: continuous
 scheduling, monitoring, performance attribution, dashboard exploration,
