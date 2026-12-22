@@ -10,6 +10,15 @@ exactly a ``bool``, and ``metadata`` is a mapping or ``None`` (normalized
 to ``{}``). Malformed orders raise :class:`PaperOrderError` at
 parse/construction time, before any ledger or portfolio mutation.
 
+Price dictation (APEX-003, seam D5): ``metadata`` may not carry a price
+field at any nesting depth (``price``/``reference_price``/
+``execution_price``/``fill_price``/``limit_price`` and casing/separator
+variants), and a market order may not carry a ``limit_price``. Such
+fields were previously accepted, persisted, and silently ignored while
+the order filled at the market/next-bar price; they now fail closed.
+Execution prices are derived from bar/market data only, and the one
+legitimate caller-supplied price is a limit order's ``limit_price``.
+
 Numeric policy: ``Decimal``/``Fraction`` (and other ``numbers.Real``
 values) are accepted for quantity/price/fees/slippage by conversion to
 ``float`` with a finiteness check — the same policy as exposure weights
@@ -20,6 +29,7 @@ from __future__ import annotations
 
 import json
 import math
+import unicodedata
 from decimal import Decimal
 from numbers import Real
 import uuid
@@ -65,6 +75,50 @@ def _numeric_to_float(value: Any, name: str, *, allow_nonfinite: bool = False) -
     return converted
 
 
+def _reject_metadata_price_fields(metadata: Mapping[str, Any]) -> None:
+    """Fail closed on price fields buried in order ``metadata`` (D5).
+
+    APEX-003 forbids a strategy dictating its execution/reference price.
+    A top-level dict ``price`` already fails as an unknown field, but a
+    price key inside ``metadata`` (any casing/separator variant, at any
+    nesting depth, including inside lists) was accepted and persisted.
+    Nothing reads it today; refusing it keeps the boundary structural
+    rather than incidental. Keys are normalized by lowercasing and
+    dropping non-alphanumerics, and any key that is or ends with
+    ``price`` (``price``, ``referenceprice``, ``limitprice``, ...) is
+    refused. Values are not inspected: a note mentioning prices is fine.
+    The walk is iterative with a seen-set so cyclic metadata reaches the
+    JSON-serializability check instead of recursing forever here.
+    """
+    stack: list[Any] = [metadata]
+    seen: set[int] = set()
+    while stack:
+        node = stack.pop()
+        if isinstance(node, Mapping):
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            for key, value in node.items():
+                if isinstance(key, str):
+                    normalized = "".join(
+                        char
+                        for char in unicodedata.normalize("NFKC", key).lower()
+                        if char.isalnum()
+                    )
+                    if normalized == "price" or normalized.endswith("price"):
+                        raise PaperOrderError(
+                            f"metadata must not carry a price field ({key!r}); "
+                            "execution prices are derived from bar/market "
+                            "data only"
+                        )
+                stack.append(value)
+        elif isinstance(node, (list, tuple, set, frozenset)):
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            stack.extend(node)
+
+
 @dataclass(frozen=True)
 class Order:
     symbol: str
@@ -99,6 +153,7 @@ class Order:
             # and fail here (not inside the ledger transaction) if the
             # content cannot be persisted as JSON.
             metadata = dict(self.metadata)
+            _reject_metadata_price_fields(metadata)
             try:
                 json.dumps(metadata, default=str)
             except (TypeError, ValueError) as exc:
@@ -124,6 +179,15 @@ class Order:
             raise PaperOrderError("order_type must be 'market' or 'limit'")
         if self.order_type == "limit" and self.limit_price is None:
             raise PaperOrderError("limit orders require limit_price")
+        if self.order_type == "market" and self.limit_price is not None:
+            # D5: a limit_price on a market order was persisted and
+            # silently ignored while the order filled at market. Refuse
+            # the ambiguous price claim instead of guessing intent;
+            # callers wanting a limit must say order_type="limit".
+            raise PaperOrderError(
+                "market orders must not carry limit_price; "
+                "use order_type='limit' for a limit order"
+            )
         if self.limit_price is not None:
             limit_price = _numeric_to_float(self.limit_price, "limit_price")
             if limit_price <= 0:

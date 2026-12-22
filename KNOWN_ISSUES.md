@@ -146,15 +146,27 @@ fixed and not waived** by this documentation remediation. Disposition of
 each is pending Joe's fix-or-waive decision before publication; documenting
 an item here is not a waiver.
 
-- **Interaction-seam test-coverage gaps (Gate 4 D5; Medium; open, not
-  waived).** The in-repo suite has no test for several cross-wave
-  interaction seams: combined action+price smuggling; APEX-003 engine
-  behavior combined with Wave 2 ledger/restart/reconcile; APEX-002
-  provenance combined with the read-only API; and A5 exposure caps
-  combined with the paper engine. Gate 2/Gate 4 external probes covered
-  some of these seams, but those probes are not in the repository and do
-  not run in CI, so a regression at a seam could pass the suite
-  undetected. Pending Joe fix-or-waive before publication.
+- **Interaction-seam test-coverage gaps (Gate 4 D5; Medium; fixed on
+  `apex/d5-seam-coverage`, unpublished).** `tests/test_d5_interaction_seams.py`
+  now covers the four cross-wave seams in-suite: combined action+price
+  smuggling (top-level, casing variants, nested, and metadata-buried
+  price fields fail closed with zero ledger mutation); APEX-003 engine
+  next-bar fills combined with Wave 2 ledger persistence, restart,
+  reconcile tamper detection, duplicate-fill refusal, and terminal-order
+  non-resurrection; APEX-002 provenance (synthetic/unknown/blank/mixed)
+  combined with the read-only API (verbatim representation, GET/POST
+  containment, no on-disk mutation, API-vs-registry decision identity);
+  and A5 water-filling caps combined with the paper engine (positions/
+  gross within caps, explicit cash remainder, invalid weights failing
+  before any order). The seam tests exposed one defect, fixed on the
+  same branch: price fields buried in order `metadata` and a
+  `limit_price` on a market order were accepted, persisted, and
+  silently ignored; both now fail closed at order construction.
+  Residuals: caps bind at decision time (no integrated weights-to-orders
+  path rechecks exposure at the next-bar fill price), the API run-list
+  summary does not carry dataset provenance (the run detail does), and
+  reconcile detects ledger tampering but does not halt trading on it.
+  D1 (CI timeout) remains open.
 - **Blank-source laundering in `load_panel` (Gate 4 C-F1; Medium;
   fixed on `apex/cf1-blank-source`, unpublished).** A present source
   column with any blank, missing, whitespace-only, or malformed entry

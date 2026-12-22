@@ -58,10 +58,14 @@ local result, not a CI result.
   claims refuse resume), and the provenance cap; dummy evidence no
   longer resumes. Residual: a fully self-consistent fabricated
   bundle can still pass (consistency, not authenticity).
-- **Gate 4 Medium finding documented open, not fixed and not waived:**
-  interaction-seam test-coverage gaps remain open at Medium severity,
-  pending a fix-or-waive decision before publication. See
-  `KNOWN_ISSUES.md`.
+- **Gate 4 D5 interaction-seam coverage fixed** on the unpublished
+  `apex/d5-seam-coverage` branch: `tests/test_d5_interaction_seams.py`
+  covers action+price smuggling, engine×ledger restart/reconcile,
+  provenance×read-only API, and caps×paper-engine seams in-suite. The
+  tests exposed price fields buried in order `metadata` and
+  `limit_price` on market orders being accepted and silently ignored;
+  both now fail closed at order construction. D1 (CI timeout) remains
+  open. See `KNOWN_ISSUES.md`.
 - **Documentation corrections:** stale post-Gate-3 statements (combined
   suite / CI runtime "pending", an outdated test count in
   `ARCHITECTURE.md`, and an `AUDIT_FINDINGS.md` note contradicting its own

@@ -271,9 +271,11 @@ manifest, family identity/counts, aggregates, lifecycle schema, and
 provenance cap) on the unpublished `apex/cf3-resume-bundle` branch;
 a fully self-consistent fabricated bundle can still pass, since
 verification establishes internal consistency, not authenticity.
-Interaction-seam test-coverage gaps remain **open and not waived**,
-pending a fix-or-waive decision before publication; see
-`KNOWN_ISSUES.md`.
+Interaction-seam test coverage (D5) is fixed on the unpublished
+`apex/d5-seam-coverage` branch (`tests/test_d5_interaction_seams.py`),
+including a fail-closed fix for price fields buried in order metadata
+and `limit_price` on market orders; the CI timeout risk (D1) remains
+open. See `KNOWN_ISSUES.md`.
 
 **CI timeout risk (measured, unresolved).** The GitHub Actions workflow
 sets a 45-minute whole-job timeout (`timeout-minutes: 45`, covering
@@ -322,13 +324,13 @@ feature set; they are not investment advice. Statistical outputs assume the
 documented null models and should be read alongside the raw returns and fold
 diagnostics. A5/A7/A8/A9/A11 are closed locally in Wave 2 (unpublished,
 GitHub Actions pending, integrated locally with Wave 1) with residuals
-tracked in `KNOWN_ISSUES.md`, which also records the open Gate 4 Medium
-findings (interaction-seam coverage gaps) as not fixed and not waived;
-blank-source `load_panel` handling (C-F1) and substantive
-resume-bundle verification (C-F3) are fixed on the unpublished
-`apex/cf1-blank-source` and `apex/cf3-resume-bundle` branches
-respectively, and the measured 45-minute CI whole-job timeout risk
-described under Testing.
+tracked in `KNOWN_ISSUES.md`; blank-source `load_panel` handling
+(C-F1), substantive resume-bundle verification (C-F3), and
+interaction-seam test coverage (D5) are fixed on the unpublished
+`apex/cf1-blank-source`, `apex/cf3-resume-bundle`, and
+`apex/d5-seam-coverage` branches respectively, and the measured
+45-minute CI whole-job timeout risk (D1, still open) is described
+under Testing.
 APEX is not profitability-validated and not live-trading-ready; nothing in
 the Gate 3/Gate 4 results is evidence of a tradable edge.
 

@@ -177,13 +177,15 @@ origin; GitHub Actions has not run — all results below are local, not CI).
   requested symbol
   (wrong-asset fills, including when the requested price was NaN), and
   `PaperEngine` safety flags silently ignored when a broker is supplied.
-- **Gate 4 Medium finding open, not fixed and not waived**, pending a
-  fix-or-waive decision before publication (detail in `KNOWN_ISSUES.md`):
-  interaction-seam test-coverage gaps. (Blank-source handling in
-  `load_panel`, C-F1, is fixed on the unpublished
-  `apex/cf1-blank-source` branch; substantive resume-bundle
+- **Gate 4 D5 interaction-seam coverage fixed** on the unpublished
+  `apex/d5-seam-coverage` branch (`tests/test_d5_interaction_seams.py`;
+  detail in `KNOWN_ISSUES.md`), including a fail-closed fix for price
+  fields buried in order metadata and `limit_price` on market orders.
+  (Blank-source handling in `load_panel`, C-F1, is fixed on the
+  unpublished `apex/cf1-blank-source` branch; substantive resume-bundle
   verification, C-F3, on the unpublished `apex/cf3-resume-bundle`
-  branch, with the self-consistent-forgery residual documented.)
+  branch, with the self-consistent-forgery residual documented. D1, the
+  CI timeout risk above, remains open.)
 - Gate 3/Gate 4 results are research-integrity evidence only — not
   evidence of profitability or a tradable edge. APEX remains paper-only,
   not profitability-validated, and not live-trading-ready.
