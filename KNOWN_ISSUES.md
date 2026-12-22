@@ -161,14 +161,19 @@ an item here is not a waiver.
   now declares `mixed` (promotion-ineligible) in both `load_panel` and
   `build_panel`; blanks are never dropped to launder the remainder.
   A wholly absent source column keeps the prior file-path default.
-- **Resume-bundle verification is shape-only (Gate 4 C-F3; Medium; open,
-  not waived).** Tournament resume verification checks the shape of the
-  evidence bundle rather than its substance: dummy evidence rows can
-  resume successfully, contrary to the documented contract, and
-  non-string lifecycle values are not treated as lifecycle claims. This
-  cannot replay a bundle into `PAPER_TRADING` and rests on local trust,
-  but resume success must not be read as evidence authenticity. Pending
-  Joe fix-or-waive before publication.
+- **Resume-bundle verification (Gate 4 C-F3; Medium; fixed on
+  `apex/cf3-resume-bundle`, unpublished).** Resume now cross-binds
+  every evidence file to the manifest's embedded copy, checks
+  hypothesis/variant family identity and counts, recomputes
+  aggregates (hypothesis lifecycle, ranking, coverage,
+  multiple-testing family), enforces the final-lifecycle schema
+  (non-string lifecycle values are claims and refuse resume), finite
+  metrics, unique registry-run bindings, and the provenance cap on
+  `APPROVED_FOR_REVIEW`. Dummy evidence no longer resumes. Residual:
+  a fully self-consistent fabricated bundle can still pass —
+  verification establishes internal consistency, not authenticity
+  (attestation is not authentication); signing or a registry
+  cross-check would be required to close that.
 
 ## Leads and open risks
 

@@ -51,10 +51,17 @@ local result, not a CI result.
   `apex/cf1-blank-source` branch: a present source column with any
   blank/missing/whitespace-only/malformed entry declares `mixed`
   (promotion-ineligible) in `load_panel` and `build_panel`.
-- **Gate 4 Medium findings documented open, not fixed and not waived:**
-  interaction-seam test-coverage gaps and shape-only resume-bundle
-  verification remain open at Medium severity, pending a fix-or-waive
-  decision before publication. See `KNOWN_ISSUES.md`.
+- **Gate 4 C-F3 resume-bundle verification fixed** on the unpublished
+  `apex/cf3-resume-bundle` branch: resume cross-binds evidence files
+  to the manifest, hypothesis/variant family identity and counts,
+  recomputed aggregates, final-lifecycle schema (non-string lifecycle
+  claims refuse resume), and the provenance cap; dummy evidence no
+  longer resumes. Residual: a fully self-consistent fabricated
+  bundle can still pass (consistency, not authenticity).
+- **Gate 4 Medium finding documented open, not fixed and not waived:**
+  interaction-seam test-coverage gaps remain open at Medium severity,
+  pending a fix-or-waive decision before publication. See
+  `KNOWN_ISSUES.md`.
 - **Documentation corrections:** stale post-Gate-3 statements (combined
   suite / CI runtime "pending", an outdated test count in
   `ARCHITECTURE.md`, and an `AUDIT_FINDINGS.md` note contradicting its own

@@ -177,11 +177,13 @@ origin; GitHub Actions has not run — all results below are local, not CI).
   requested symbol
   (wrong-asset fills, including when the requested price was NaN), and
   `PaperEngine` safety flags silently ignored when a broker is supplied.
-- **Gate 4 Medium findings open, not fixed and not waived**, pending a
+- **Gate 4 Medium finding open, not fixed and not waived**, pending a
   fix-or-waive decision before publication (detail in `KNOWN_ISSUES.md`):
-  interaction-seam test-coverage gaps; shape-only resume-bundle
-  verification. (Blank-source handling in `load_panel`, C-F1, is fixed
-  on the unpublished `apex/cf1-blank-source` branch.)
+  interaction-seam test-coverage gaps. (Blank-source handling in
+  `load_panel`, C-F1, is fixed on the unpublished
+  `apex/cf1-blank-source` branch; substantive resume-bundle
+  verification, C-F3, on the unpublished `apex/cf3-resume-bundle`
+  branch, with the self-consistent-forgery residual documented.)
 - Gate 3/Gate 4 results are research-integrity evidence only — not
   evidence of profitability or a tradable edge. APEX remains paper-only,
   not profitability-validated, and not live-trading-ready.

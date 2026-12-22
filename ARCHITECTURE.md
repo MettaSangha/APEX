@@ -133,11 +133,12 @@ findings. Two Gate 4 Medium code findings (Series price source ignoring
 the requested symbol; `PaperEngine` flags silently ignored with a supplied
 broker) are fixed in the Gate-4 remediation, pending verification by the
 final complete suites on both Pythons at the final HEAD (see
-`CHANGELOG.md`; no final count claimed until verified); two others
-(interaction-seam coverage gaps,
-shape-only resume-bundle verification) remain open and not waived in
+`CHANGELOG.md`; no final count claimed until verified); interaction-seam coverage gaps remain open and not waived in
 `KNOWN_ISSUES.md`; blank-source `load_panel` handling (C-F1) is fixed
-on the unpublished `apex/cf1-blank-source` branch. The CI workflow's
+on the unpublished `apex/cf1-blank-source` branch and substantive
+resume-bundle verification (C-F3) on the unpublished
+`apex/cf3-resume-bundle` branch (internal consistency, not
+authenticity). The CI workflow's
 45-minute timeout is a whole-job budget that the locally measured suite
 alone (47m08s / 47m20s) already exceeds, with
 `tests/test_lifecycle_binding.py` at 2,483 of 3,004 items (82.7%); CI
