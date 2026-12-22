@@ -54,7 +54,7 @@ local result, not a CI result.
 - **Gate 4 C-F3 resume-bundle verification fixed** on the unpublished
   `apex/cf3-resume-bundle` branch: resume cross-binds evidence files
   to the manifest, hypothesis/variant family identity and counts,
-  recomputed aggregates, final-lifecycle schema (non-string lifecycle
+  bound aggregates, final-lifecycle schema (non-string lifecycle
   claims refuse resume), and the provenance cap; dummy evidence no
   longer resumes. Residual: a fully self-consistent fabricated
   bundle can still pass (consistency, not authenticity).

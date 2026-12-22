@@ -164,16 +164,17 @@ an item here is not a waiver.
 - **Resume-bundle verification (Gate 4 C-F3; Medium; fixed on
   `apex/cf3-resume-bundle`, unpublished).** Resume now cross-binds
   every evidence file to the manifest's embedded copy, checks
-  hypothesis/variant family identity and counts, recomputes
-  aggregates (hypothesis lifecycle, ranking, coverage,
-  multiple-testing family), enforces the final-lifecycle schema
+  hypothesis/variant family identity and counts, recomputes hypothesis-lifecycle
+  counts and binds ranking, coverage, and the multiple-testing
+  family to the candidates, enforces the final-lifecycle schema
   (non-string lifecycle values are claims and refuse resume), finite
   metrics, unique registry-run bindings, and the provenance cap on
   `APPROVED_FOR_REVIEW`. Dummy evidence no longer resumes. Residual:
   a fully self-consistent fabricated bundle can still pass —
   verification establishes internal consistency, not authenticity
   (attestation is not authentication); signing or a registry
-  cross-check would be required to close that.
+  cross-check would be required to close that; resume-time approval
+  fields are likewise not identity-bound to the recorded config.
 
 ## Leads and open risks
 

@@ -233,3 +233,39 @@ def test_failed_and_running_manifests_not_resumed(bundle):
         manifest = _load(bundle)
         manifest["status"] = status
         assert _verify(bundle, manifest) is not None
+
+
+@pytest.mark.parametrize(
+    "site",
+    ["ranking_hypothesis", "variant_id", "variant_fold_id", "fold_result_id",
+     "mt_rejected", "fold_selection", "bool_rank"],
+)
+def test_unhashable_bundle_values_reject_not_crash(bundle, site):
+    manifest = _load(bundle)
+    if site == "ranking_hypothesis":
+        manifest["ranking"] = [{"rank": 1, "hypothesis_id": ["H-ALPHA-001"]}]
+        _save(bundle, manifest); _sync_candidates(bundle, manifest)
+    elif site in ("variant_id", "variant_fold_id"):
+        path = bundle / "evidence/variant_fold_results.jsonl"
+        rows = [json.loads(l) for l in path.read_text().splitlines()]
+        rows[0]["variant_id" if site == "variant_id" else "fold_id"] = ["x"]
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        manifest["variant_fold_results"] = rows
+        _save(bundle, manifest)
+    elif site in ("fold_result_id", "fold_selection"):
+        path = bundle / "evidence/fold_results.jsonl"
+        rows = [json.loads(l) for l in path.read_text().splitlines()]
+        rows[0]["fold_id" if site == "fold_result_id" else "selection"] = {"x": 1}
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        manifest["fold_results"] = rows
+        _save(bundle, manifest)
+    elif site == "mt_rejected":
+        manifest["multiple_testing"]["rejected_holm_bh"] = [["H-ALPHA-001"]]
+        for c in manifest["candidates"]:
+            c["multiple_testing"] = manifest["multiple_testing"]
+        _save(bundle, manifest); _sync_candidates(bundle, manifest)
+    elif site == "bool_rank":
+        manifest["candidates"][0]["rank"] = True
+        _save(bundle, manifest); _sync_candidates(bundle, manifest)
+    # Must return a rejection reason, never raise TypeError.
+    assert _verify(bundle) is not None, site

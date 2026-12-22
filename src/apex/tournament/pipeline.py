@@ -1079,8 +1079,13 @@ def _verify_resume_substance(
         ):
             return "candidate identity does not match the hypothesis family"
         by_hypothesis[hypothesis_id] = candidate
-        if candidate.get("lifecycle") not in _FINAL_LIFECYCLES:
+        if not isinstance(candidate.get("lifecycle"), str) or candidate["lifecycle"] not in _FINAL_LIFECYCLES:
             return "candidate lifecycle is not a final cycle lifecycle"
+        rank = candidate.get("rank")
+        if rank is not None and (
+            not isinstance(rank, int) or isinstance(rank, bool) or rank < 1
+        ):
+            return "candidate rank is not a positive integer or null"
         if candidate.get("paper_trading_eligible") is not False:
             return "candidate claims paper-trading eligibility"
         run_id = candidate.get("registry_run_id")
@@ -1171,16 +1176,18 @@ def _verify_resume_substance(
         return "events.jsonl contradicts the manifest agent_activity"
 
     fold_rows = rows["evidence/fold_results.jsonl"]
-    if len(fold_rows) != len(folds) or {
-        r.get("fold_id") for r in fold_rows
-    } != fold_id_set:
+    if len(fold_rows) != len(folds) or not all(
+        isinstance(r.get("fold_id"), int)
+        and not isinstance(r.get("fold_id"), bool)
+        for r in fold_rows
+    ) or {r["fold_id"] for r in fold_rows} != fold_id_set:
         return "fold_results do not cover exactly the manifest folds"
     for row in fold_rows:
         selection = row.get("selection")
         if selection is None:
             if not isinstance(row.get("reason"), str) or not row["reason"].strip():
                 return "fold_result without selection has no reason"
-        elif selection not in variant_hypothesis or not all(
+        elif not isinstance(selection, str) or selection not in variant_hypothesis or not all(
             _finite_number(row.get(f))
             for f in ("train_sharpe", "test_sharpe", "test_total_return")
         ) or not (
@@ -1195,7 +1202,13 @@ def _verify_resume_substance(
         return "variant_fold_results do not cover every variant x fold"
     seen_variant_folds: set[tuple[Any, Any]] = set()
     for row in variant_rows:
-        key = (row.get("variant_id"), row.get("fold_id"))
+        if not isinstance(row.get("variant_id"), str) or not isinstance(
+            row.get("hypothesis_id"), str
+        ) or not isinstance(row.get("fold_id"), int) or isinstance(
+            row.get("fold_id"), bool
+        ):
+            return "variant_fold_result identity does not bind to the family"
+        key = (row["variant_id"], row["fold_id"])
         if (
             key in seen_variant_folds
             or variant_hypothesis.get(row.get("variant_id"))
@@ -1281,7 +1294,11 @@ def _verify_resume_substance(
     for index, entry in enumerate(ranking, start=1):
         if not isinstance(entry, Mapping):
             return "ranking entry is not a mapping"
-        candidate = by_hypothesis.get(entry.get("hypothesis_id"))
+        if not isinstance(entry.get("hypothesis_id"), str) or not isinstance(
+            entry.get("rank"), int
+        ) or isinstance(entry.get("rank"), bool):
+            return "ranking entry contradicts its candidate"
+        candidate = by_hypothesis.get(entry["hypothesis_id"])
         if (
             candidate is None
             or entry.get("rank") != index
@@ -1313,8 +1330,11 @@ def _verify_resume_substance(
             for v in values.values()
         ):
             return f"multiple_testing {field} does not bind to the family"
-    if mt.get("n_tests") != len(family) or not all(
+    if mt.get("n_tests") != len(family) or isinstance(
+        mt.get("n_tests"), bool
+    ) or not all(
         isinstance(mt.get(f), list)
+        and all(isinstance(item, str) for item in mt[f])
         and set(mt[f]).issubset(family)
         for f in ("rejected_holm_bh", "not_evaluated")
     ):
