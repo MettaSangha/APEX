@@ -46,9 +46,12 @@ and added the `1w` `bar_floor` floor-division fix with a regression test.
   (2026-12-21 / 2026-12-04); this file and `docs/CURRENT_PR5.md` (marked
   superseded) are the current records.
 
-## Open PRs
+## Open / closed PRs
 
-- #6 `apex/d1-ci-timeout` — separate hardening chain; left open, not merged.
+- #6 `apex/d1-ci-timeout` — closed 2026-12-23 as superseded; predates PR #13,
+  lacks the gateway files, would reintroduce the leaky in-process safety view
+  removed in bdc4ee0, and drops the ruff/300s CI gates. Unique commits remain
+  on the branch.
 - #4 `docs/trading-roadmap` — documentation proposal; left open.
 - #3 `docs/ledger-reconciliation` — documentation proposal; left open.
 
