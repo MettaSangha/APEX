@@ -330,7 +330,7 @@ class PublicMarketDataClient:
 
         while True:
             rows = _with_retry(
-                lambda: self._fetch_page(symbol, timeframe, since, limit),
+                lambda since=since: self._fetch_page(symbol, timeframe, since, limit),
                 max_attempts=self._max_attempts,
                 base_delay=self._base_delay,
                 max_delay=self._max_delay,
