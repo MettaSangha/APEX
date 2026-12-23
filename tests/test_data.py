@@ -361,6 +361,15 @@ def test_count_for_range_uses_monday_1w_grid() -> None:
     assert _count_for_range(START, START + 7 * 24 * HOUR, 604_800_000, 1000) == 1
 
 
+def test_bar_floor_handles_later_weeks() -> None:
+    from apex.data.timeframes import bar_floor, is_aligned
+
+    week = 604_800_000
+    assert bar_floor(START + 7 * 24 * HOUR, week) == START + 7 * 24 * HOUR
+    assert bar_floor(START + 8 * 24 * HOUR, week) == START + 7 * 24 * HOUR
+    assert is_aligned(START + 7 * 24 * HOUR, week) is True
+
+
 def test_file_store_persists_bars_across_reopen(tmp_path) -> None:
     path = tmp_path / "data.sqlite"
     frame = pd.DataFrame(

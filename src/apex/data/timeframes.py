@@ -77,7 +77,9 @@ def grid_bar_count(start: int, end: int, timeframe_ms: int) -> int:
 def bar_floor(timestamp: int, timeframe_ms: int) -> int:
     """Return the grid bar start at or before ``timestamp``."""
     if timeframe_ms == _WEEK_MS:
-        return _MONDAY_2024_01_01 + ((timestamp - _MONDAY_2024_01_01) % _WEEK_MS)
+        # Floor division, not modulo: a timestamp exactly on a later week must
+        # return that week's Monday, not the anchor week's Monday.
+        return _MONDAY_2024_01_01 + ((timestamp - _MONDAY_2024_01_01) // _WEEK_MS) * _WEEK_MS
     return timestamp - (timestamp % timeframe_ms)
 
 
