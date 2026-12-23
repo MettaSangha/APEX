@@ -15,7 +15,9 @@ import apex.tournament.pipeline as pipeline_module
 from apex.tournament.pipeline import (
     ResumeIntegrityError,
     _compute_evidence_digest,
+    _default_config,
     _manifest_payload_digest,
+    _research_id,
     run_cycle,
 )
 
@@ -72,6 +74,33 @@ def _write_completed_manifest(output_root, status: str = "COMPLETED") -> dict:
         "pbo_eligible": False,
         "pbo_status": {},
     }
+    fixture_config = {
+        "cycle_id": output_root.name,
+        "cycle": 9202,
+        "experiment_name": f"APEX-RESUME-TEST-{output_root.name}",
+        "registry_path": str(output_root.parents[1] / "registry.sqlite3"),
+        "output_dir": str(output_root.parents[0]),
+        "bars": 400,
+        "symbols": ["AAA/USD"],
+        "timeframe": "1h",
+        "seed": 1,
+        "folds": 2,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 10,
+        "bootstrap_block": 10,
+        "min_folds": 3,
+    }
+    effective = _default_config(fixture_config)
+    manifest["research_id"] = _research_id(
+        effective,
+        output_root.name,
+        effective["experiment_name"],
+        effective["registry_path"],
+        pipeline_module.CostModel(),
+        pipeline_module.RiskConfig(),
+        effective.get("data_path"),
+    )
     digest, files = _compute_evidence_digest(output_root)
     manifest["evidence_digest"] = digest
     manifest["evidence_files"] = files
