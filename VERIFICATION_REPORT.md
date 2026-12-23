@@ -285,4 +285,4 @@ python3 run_repro_1996.py
 
 - PR #9 merged `4cfab28`; main CI `51259172558` green (ruff 33s, pytest 8m40s); PR CI `51257824564` green (ruff 43s, pytest 7m52s). Independent review APPROVE; admin merge used only because GitHub blocks self-review of the PR author.
 - PR #5 review BLOCK (order_from_any broken, allowlist bypass, CI-gate downgrade, merge conflicts); not merged.
-- PR #6 merge requires 14-file conflict resolution; not merged.
+- PR #6 merge requires 14-file conflict resolution (no test files; 71 main-only / 67 branch-only commits); not merged.
