@@ -20,6 +20,7 @@ dev = [
   "pytest>=8",
   "pytest-cov>=5",
   "pytest-timeout>=2",
+  "ruff>=0.17.8",
 ]
 
 [project.scripts]
@@ -31,6 +32,7 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+timeout = 300
 markers = [
   "integration: real network/market-data test, skipped by default",
   "slow: long-running test",
