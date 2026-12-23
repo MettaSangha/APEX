@@ -1,8 +1,9 @@
 # Current Status — APEX — 2026-12-23
 
-**Main:** `d648a4e` — “Merge pull request #16”
+**Main:** `74cbde8` — “Merge pull request #4”
 **Repository:** `C:/Users/metta/Desktop/APEX`
 **Scope:** Paper/research only. No live execution, credentials, capital deployment, or authorization bypasses.
+**Strategic reference:** `docs/ROADMAP.md` (ten-year/six-month; ambitions, not current capabilities).
 
 ## Merged
 
@@ -16,10 +17,11 @@
 | #14 | `docs/status-20261223b` | Current status doc (2026-12-23). Merged. |
 | #15 | `docs/status-medium-20261223` | Medium verification status. Merged. |
 | #16 | `docs/status-pr6-closed` | Records PR #6 closure; merged. |
+| #4 | `docs/trading-roadmap` | Ten-year/six-month roadmap; CI green; merged `74cbde8`. |
 
 PR #5 (`security/process-isolated-exchange`) was closed as superseded by #13.
 PR #3 (`docs/ledger-reconciliation`) was closed as stale/superseded (it conflicts
-with current main and predates #1/#11–#16). PR #13 merged main `37a1f04` into
+with current main and predates the merges of #1/#11–#16). PR #13 merged main `37a1f04` into
 the PR #5 lineage, resolved nine conflicts, and added the `1w` `bar_floor`
 floor-division fix with a regression test.
 
@@ -55,13 +57,17 @@ floor-division fix with a regression test.
 
 ## Open / closed PRs
 
-- #6 `apex/d1-ci-timeout` — closed 2026-12-23 as superseded; predates PR #13,
-  lacks the gateway files, would reintroduce the leaky in-process safety view
-  removed in bdc4ee0, and drops the ruff/300s CI gates. Unique commits remain
-  on the branch.
+- #6 `apex/d1-ci-timeout` — closed 2026-12-23 as a non-merge (17 conflicts;
+  would drop the ruff/300s CI gates if taken whole); assessment HOLD for
+  extraction. Unique C-F1/C-F3/D5/D1/APEX-008 work remains on
+  `apex/d1-ci-timeout` (`efd9303`, 67 commits not in main); branch preserved
+  for stacked PRs.
 - #3 `docs/ledger-reconciliation` — closed 2026-12-23 as stale/superseded;
-  conflicts with current main and predates #1/#11–#16. Branch preserved.
-- #4 `docs/trading-roadmap` — open; rebased at `3dc5f33`, CI/review pending.
+  conflicts with current main and predates the merges of #1/#11–#16. Branch
+  preserved.
+- #4 `docs/trading-roadmap` — merged 2026-12-23 at `74cbde8`; roadmap added,
+  CI green. Historical one-off task-spec sections remain in the document as a
+  known nit.
 
 ## Governance
 
@@ -69,6 +75,8 @@ The §182 HARD HOLD for SoloEmpire commercial/financial actions remains active;
 no such action was taken. No force push, history rewrite, or overwrite of user
 work occurred during this remediation.
 
-Process note: PR #15 was merged with zero reviews (`reviewDecision:
-REVIEW_REQUIRED`); an independent post-merge review approved its docs-only
-content and the 32/32 rerun. Future main merges require review before merge.
+Process note: PR #15 was merged with zero GitHub reviews (`reviewDecision:
+REVIEW_REQUIRED`). A delegated post-merge verification pass on PR head
+`0338f30` reran the 32/32 focused suite (99.76s) and approved the docs-only
+content; the record is in the PR #15 verification comment. Future main merges
+require review before merge.

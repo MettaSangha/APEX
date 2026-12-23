@@ -34,12 +34,12 @@ Address finding 2 with a narrow test and a design review before implementation; 
 
 ---
 
-## Current status (2026-12-23)
+## Status snapshot (2026-12-23)
 
-PR #13 is merged to main (`d648a4e`): process-isolated gateway BLOCK/HIGH
+PR #13 is merged to main (`74cbde8`): process-isolated gateway BLOCK/HIGH
 remediation plus the `1w` `bar_floor` floor-division fix. CI is green (ruff
 44s, full suite 7m59s, 3.11 6m53s, 3.12 7m57s). PR #5 is closed/superseded
-by PR #13. The PR #5 section below is historical. Current status:
+by PR #13. The PR #5 section below is historical. This snapshot points to
 `docs/CURRENT_STATUS_20261223.md`, which records the MEDIUM verification
 status. This ledger is a historical snapshot and does not supersede that
 record.
