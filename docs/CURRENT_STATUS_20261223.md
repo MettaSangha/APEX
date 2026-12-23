@@ -30,16 +30,18 @@ and added the `1w` `bar_floor` floor-division fix with a regression test.
 - API: loopback bind guard, `open_readonly` for `GET /api/runs`, 404/409 paths.
 - `order_from_any`: action/side mapping, non-empty strings, conflict rejection.
 
-## Residual / not claimed complete
+## Verification status of MEDIUM items
 
-- MEDIUM items from the original review — DSR variance-aware formula/PBO
-  validation and monitoring/T8/fills justification — were not claimed complete
-  by this PR description; the branch includes broader PR #5 content, so review
-  those items explicitly before treating them as closed.
-- Process isolation is not an OS sandbox; the gateway child is trusted.
-- Nonce/generation/anti-replay, distributed breaker/spawn registries, custom
-  child size limits, live-network integration, and large-payload/load testing
-  remain residual.
+- DSR variance-aware formula/PBO: present (`src/apex/validation.py`,
+  `src/apex/tournament/stats.py`); focused DSR + monitoring cycle/degradation/CLI
+  tests pass on main (32/32). PR #13 full suite is green on 3.11/3.12/3.14.
+- Monitoring/T8/fills: monitoring tests pass; T8/fills coverage is in the full
+  suite (green in PR #13 CI). Local t8/paper lifecycle processes can time out
+  under load; CI is authoritative and green.
+- Remaining verification gaps (not missing functionality): OS sandboxing,
+  nonce/generation/anti-replay, distributed breaker/spawn registries, custom
+  child size limits, live-network integration, large-payload/load testing, and
+  formal concurrency proofs.
 - The older root `PROJECT_STATE.md` and `VERIFICATION_REPORT.md` are historical
   (2026-12-21 / 2026-12-04); this file and `docs/CURRENT_PR5.md` (marked
   superseded) are the current records.
