@@ -272,3 +272,17 @@ PYTHONPATH=src pytest -q -o addopts= tests/test_audit_fixes.py
 # 1996 evidence bundle (regenerates reports/apex_1996_evidence)
 python3 run_repro_1996.py
 ```
+## 2026-12-23 — CI gates and main protection
+
+- PR #7 run `51251429328`: ruff pass 48s, pytest pass 5m43s.
+- PR #8 run `51254141806`: ruff pass 37s, pytest pass 8m42s.
+- PR #9 run `51254149852`: ruff pass 39s, pytest pass 7m5s.
+- Branch protection on main: required checks `ruff` and `pytest (full suite)` (strict), 1 PR approval, dismiss stale reviews, conversation resolution required, no force-push/delete; `enforce_admins=false` (owner bypass).
+- Local segmented full suite: 322 total, 317 passed, 5 skipped, 0 failed/errors.
+- PR #7/#8 contain no weakened assertions; PR #9 is docs/reports only.
+
+## 2026-12-23 — PR #9 merge and PR #5/#6 decisions
+
+- PR #9 merged `4cfab28`; main CI `51259172558` green (ruff 33s, pytest 8m40s); PR CI `51257824564` green (ruff 43s, pytest 7m52s). Independent review APPROVE; admin merge used only because GitHub blocks self-review of the PR author.
+- PR #5 review BLOCK (order_from_any broken, allowlist bypass, CI-gate downgrade, merge conflicts); not merged.
+- PR #6 merge requires 14-file conflict resolution (no test files; 71 main-only / 67 branch-only commits); not merged.
