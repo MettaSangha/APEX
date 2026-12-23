@@ -21,9 +21,11 @@
 
 PR #5 (`security/process-isolated-exchange`) was closed as superseded by #13.
 PR #3 (`docs/ledger-reconciliation`) was closed as stale/superseded (it conflicts
-with current main and predates the merges of #1/#11–#16). PR #13 merged main `37a1f04` into
-the PR #5 lineage, resolved nine conflicts, and added the `1w` `bar_floor`
-floor-division fix with a regression test.
+with current main and predates the merges of #1/#11–#16). PR #13 (`0f9e74b`)
+merged main `37a1f04` into the PR #13 branch, resolved nine conflicts, and
+added the `1w` `bar_floor` floor-division fix with a regression test.
+(PR #12's `58d1283` had earlier been merged into the PR #5 fix lineage by
+`744a79a`.)
 
 ## PR #13 verification
 
