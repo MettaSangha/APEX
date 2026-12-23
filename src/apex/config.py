@@ -136,7 +136,7 @@ def _integer(mapping: dict[str, Any], key: str, section: str) -> int:
     return value
 
 
-def _bool(mapping: dict[str, Any], key: str, section: str) -> bool:
+def _boolean(mapping: dict[str, Any], key: str, section: str) -> bool:
     value = _require(mapping, key, section)
     if not isinstance(value, bool):
         raise ConfigError(f"[{section}].{key} must be a boolean")
@@ -169,8 +169,8 @@ def load_config(path: str | Path = "config.example.toml") -> Config:
         exchange=ExchangeConfig(
             id=str(_require(exchange, "id", "exchange")),
             market_type=str(_require(exchange, "market_type", "exchange")).lower(),
-            public_only=_bool(exchange, "public_only", "exchange"),
-            enable_rate_limit=_bool(exchange, "enable_rate_limit", "exchange"),
+            public_only=_boolean(exchange, "public_only", "exchange"),
+            enable_rate_limit=_boolean(exchange, "enable_rate_limit", "exchange"),
         ),
         data=DataConfig(
             default_symbol=str(_require(data, "default_symbol", "data")),
@@ -202,7 +202,7 @@ def load_config(path: str | Path = "config.example.toml") -> Config:
         ),
         paper=PaperConfig(
             mode=str(_require(paper, "mode", "paper")).lower(),
-            live_enabled=_bool(paper, "live_enabled", "paper"),
+            live_enabled=_boolean(paper, "live_enabled", "paper"),
             ledger_path=str(_require(paper, "ledger_path", "paper")),
             log_path=str(_require(paper, "log_path", "paper")),
         ),
