@@ -21,6 +21,7 @@ from ..config import Config, assert_safety
 from ..data.adapter import PublicMarketDataClient
 from ..data.pipeline import ensure_bars
 from ..data.store import LocalDataStore
+from .backtest import evaluate_long_only
 from .dataset import (
     ChronologicalSplit,
     Dataset,
@@ -203,6 +204,11 @@ def run_research(
     horizon = int(config.research.horizon_bars)
     embargo = int(config.research.embargo_bars)
     purge = horizon + embargo
+    threshold = 0.5
+    cost_bps_per_side = sum(
+        float(getattr(config.backtest, name, 0.0))
+        for name in ("fee_bps", "spread_bps", "slippage_bps")
+    )
 
     start_ms = _timestamp_ms(config.research.start)
     end_ms = _timestamp_ms(config.research.end)
@@ -342,6 +348,13 @@ def run_research(
                 "test_return_stats": _return_stats(
                     scored.test.forward_returns, scored.test_probability
                 ),
+                "strategy": evaluate_long_only(
+                    scored.test.forward_returns,
+                    scored.test_probability,
+                    cost_bps_per_side=cost_bps_per_side,
+                    threshold=threshold,
+                    seed=random_state + fold.fold,
+                ),
             }
         )
         prediction_rows.extend(
@@ -360,6 +373,13 @@ def run_research(
     pooled: dict[str, Any] = classification_metrics(pooled_y_array, pooled_probability_array)
     pooled["rows"] = int(len(pooled_y_array))
     pooled["return_stats"] = _return_stats(pooled_returns_array, pooled_probability_array)
+    pooled["strategy"] = evaluate_long_only(
+        pooled_returns_array,
+        pooled_probability_array,
+        cost_bps_per_side=cost_bps_per_side,
+        threshold=threshold,
+        seed=random_state,
+    )
     fold_metric_lists = [row["test_metrics"] for row in fold_rows]
     aggregate = _aggregate_fold_metrics(fold_metric_lists)
 
@@ -402,6 +422,14 @@ def run_research(
             "random_state": random_state,
             "warmup_bars": warmup,
             "feature_names": list(FEATURE_NAMES),
+        },
+        "costs": {
+            "fee_bps": float(getattr(config.backtest, "fee_bps", 0.0)),
+            "spread_bps": float(getattr(config.backtest, "spread_bps", 0.0)),
+            "slippage_bps": float(getattr(config.backtest, "slippage_bps", 0.0)),
+            "cost_bps_per_side": cost_bps_per_side,
+            "round_trip_bps": 2.0 * cost_bps_per_side,
+            "threshold": threshold,
         },
         "splits": {
             "single": {
