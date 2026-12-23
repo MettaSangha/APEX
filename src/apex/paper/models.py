@@ -226,8 +226,26 @@ def order_from_any(order: Any) -> Order:
         return order
     if isinstance(order, Mapping):
         data = dict(order)
-        if "side" in data and "action" in data and "side" not in data:
-            data["side"] = data.pop("action")
+        if "action" in data:
+            action = data.pop("action")
+            if not isinstance(action, str) or not action:
+                raise PaperOrderError("action must be a non-empty string")
+            if "side" in data:
+                side = data["side"]
+                if not isinstance(side, str) or not side:
+                    raise PaperOrderError("side must be a non-empty string")
+                if side.lower() != action.lower():
+                    raise PaperOrderError(
+                        "conflicting 'side' and 'action' values"
+                    )
+            else:
+                data["side"] = action
+        elif "side" in data:
+            side = data["side"]
+            if not isinstance(side, str) or not side:
+                raise PaperOrderError("side must be a non-empty string")
+        if "side" not in data:
+            raise PaperOrderError("order mapping must contain 'side' or 'action'")
         return Order.from_dict(data)
     if isinstance(order, str):
         parts = order.split()

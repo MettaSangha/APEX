@@ -13,11 +13,13 @@ import os
 import re
 import sys
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from .timeframes import SUPPORTED_TIMEFRAMES
 
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
+_ALLOWED_PUBLIC_HOST = "api.binance.us"
 _CREDENTIAL_KEY_RE = re.compile(
     r"(api[_-]?key|secret|password|passwd|private[_-]?key|token)", re.IGNORECASE
 )
@@ -370,12 +372,39 @@ def _validate_public_urls(urls: Any) -> None:
     candidates = _public_url_candidates(urls)
     if not candidates:
         raise RuntimeError("gateway exchange does not expose a public API URL")
-    foreign = [url for url in candidates if "api.binance.us" not in url]
+    foreign = [url for url in candidates if not _is_allowed_public_url(url)]
     if foreign:
         raise RuntimeError(
-            "gateway exchange public/private URLs must all be api.binance.us; "
+            "gateway exchange public/private URLs must all be https://api.binance.us "
+            f"(exact host, no userinfo, port, or suffix confusion); "
             f"found foreign/mixed URL(s): {foreign!r}"
         )
+
+
+def _is_allowed_public_url(url: str) -> bool:
+    """Exact-match the public Binance.US API host.
+
+    The check is on ``urllib.parse`` netloc/host, not a substring: a query
+    string, path, userinfo, port, or suffix cannot satisfy it.  Anything
+    ambiguous (unparsable, non-https, credentials, explicit port) fails closed.
+    """
+    try:
+        parts = urlsplit(url)
+        port = parts.port  # raises ValueError for malformed ports
+    except ValueError:
+        return False
+    if parts.scheme.lower() != "https":
+        return False
+    if "\\" in url:
+        # Parsing differentials: some clients treat '\' as a path separator.
+        return False
+    if parts.username is not None or parts.password is not None:
+        return False
+    if port is not None:
+        return False
+    # Exact authority match. netloc includes any userinfo or port, so those
+    # cannot satisfy it; query/fragment are not part of the authority.
+    return parts.netloc.lower() == _ALLOWED_PUBLIC_HOST
 
 
 def build_exchange(enable_rate_limit: bool = True, options: Mapping[str, Any] | None = None) -> Any:

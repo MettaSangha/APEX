@@ -127,6 +127,7 @@ class PaperLedger:
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
         self._migrate_orders()
+        self._migrate_fills_unique_order_id()
         with self._lock:
             row = self._conn.execute("SELECT amount FROM cash WHERE id = 1").fetchone()
             if row is None:
@@ -202,6 +203,35 @@ class PaperLedger:
                     )
                 self._conn.execute(
                     "INSERT OR IGNORE INTO meta (key, value) VALUES ('schema_version', '2')"
+                )
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def _migrate_fills_unique_order_id(self) -> None:
+        """Enforce one fill per order at the database level.
+
+        A duplicate fill is a data-integrity fault that can double-count cash
+        and positions. Existing duplicates are reported and the ledger refuses
+        to open rather than silently keeping a double-counting path; new
+        databases get the unique index immediately.
+        """
+        with self._lock:
+            try:
+                duplicate = self._conn.execute(
+                    "SELECT order_id, COUNT(*) AS n FROM fills "
+                    "GROUP BY order_id HAVING n > 1 LIMIT 1"
+                ).fetchone()
+                if duplicate is not None:
+                    raise PaperOrderError(
+                        "fills table contains duplicate rows for order "
+                        f"{duplicate['order_id']!r} ({duplicate['n']} fills); "
+                        "resolve the ledger manually before opening"
+                    )
+                self._conn.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_fills_order_id "
+                    "ON fills(order_id)"
                 )
                 self._conn.commit()
             except Exception:

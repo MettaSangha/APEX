@@ -12,7 +12,7 @@ import pytest
 from apex.data import DataValidationError, PublicMarketDataClient
 from apex.data.adapter import COLUMNS, SUPPORTED_TIMEFRAMES
 from apex.data.gateway_client import GatewayConnection, GatewayPermanentError
-from apex.data.pipeline import DataFetchError, load_range
+from apex.data.pipeline import DataFetchError, ensure_bars, load_range
 from apex.data.store import LocalDataStore, ensure_complete
 from apex.safety import SafetyViolation
 
@@ -384,3 +384,141 @@ def test_file_store_persists_bars_across_reopen(tmp_path) -> None:
     with LocalDataStore(path) as reopened:
         assert reopened.count("BTC/USD", "1h") == 2
         assert len(reopened.fetch("BTC/USD", "1h")) == 2
+
+
+def _full_rows(timestamps, timeframe: str = "1h") -> pd.DataFrame:
+    """Build full bar rows for the local store / completeness checks."""
+    return pd.DataFrame(
+        [
+            {
+                "timestamp": ts,
+                "symbol": "BTC/USD",
+                "timeframe": timeframe,
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.5,
+                "volume": 10.0,
+                "source": "binanceus.public",
+                "fetched_at": "2024-01-01T00:00:00+00:00",
+            }
+            for ts in timestamps
+        ]
+    )
+
+
+def test_ensure_complete_rejects_duplicate_interior_bar() -> None:
+    """A duplicated interior bar with a missing neighbour must not look complete."""
+    duplicated = _full_rows([START, START, START + 2 * HOUR])
+    assert ensure_complete(duplicated, "BTC/USD", "1h", START, START + 3 * HOUR) is False
+
+
+def test_ensure_complete_rejects_non_contiguous_weekly_grid() -> None:
+    duplicated_week = _full_rows(
+        [START, START, START + 2 * 7 * 24 * HOUR], "1w"
+    )
+    assert (
+        ensure_complete(
+            duplicated_week,
+            "BTC/USD",
+            "1w",
+            START,
+            START + 3 * 7 * 24 * HOUR,
+        )
+        is False
+    )
+
+
+def test_load_range_rejects_leading_gap() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        rows = _full_rows([START + HOUR + i * HOUR for i in range(9)])
+        assert store.upsert(rows, "BTC/USD", "1h") == 9
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1h", START, START + 10 * HOUR)
+    finally:
+        store.close()
+
+
+def test_load_range_rejects_trailing_gap() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        rows = _full_rows([START + i * HOUR for i in range(9)])
+        assert store.upsert(rows, "BTC/USD", "1h") == 9
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1h", START, START + 10 * HOUR)
+    finally:
+        store.close()
+
+
+def test_load_range_rejects_inverted_range() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1h", START, START)
+    finally:
+        store.close()
+
+
+def test_load_range_rejects_missing_week_1w() -> None:
+    store = LocalDataStore(":memory:")
+    try:
+        rows = _full_rows([START, START + 2 * 7 * 24 * HOUR], "1w")
+        assert store.upsert(rows, "BTC/USD", "1w") == 2
+        with pytest.raises(DataFetchError):
+            load_range(store, "BTC/USD", "1w", START, START + 3 * 7 * 24 * HOUR)
+    finally:
+        store.close()
+
+
+def test_ensure_bars_fails_closed_on_partial_stub_response(make_client) -> None:
+    """Integration: a stub one bar short must raise, never return a partial range."""
+    client, calls = make_client({"ohlcv": {"rows": _rows(9)}})  # 9 hours for 10
+    store = LocalDataStore(":memory:")
+    try:
+        # The adapter fails closed on the partial range with a typed
+        # DataValidationError before ensure_bars can wrap it; either typed
+        # error is acceptable, but a partial frame must never be returned.
+        with pytest.raises((DataFetchError, DataValidationError)):
+            ensure_bars(client, store, "BTC/USD", "1h", START, START + 10 * HOUR)
+        # The failed fetch must not leave a partial or complete range behind;
+        # load_range on the resulting store fails closed (empty/incomplete).
+        stored = store.fetch("BTC/USD", "1h", START, START + 10 * HOUR)
+        assert not ensure_complete(
+            stored, "BTC/USD", "1h", START, START + 10 * HOUR
+        )
+        assert _call_count(calls) > 0
+    finally:
+        store.close()
+
+
+def test_ensure_bars_accepts_complete_monday_opened_weekly_grid(make_client) -> None:
+    """Integration: a complete Monday-opened 1w fixture is accepted and aligned."""
+    week = 7 * 24 * HOUR
+    # The gateway fake expects raw [ts, o, h, l, c, v] rows.
+    rows = [
+        [START + i * week, 100.0, 101.0, 99.0, 100.5, 10.0]
+        for i in range(3)
+    ]
+    client, _ = make_client({"ohlcv": {"rows": rows}})
+    store = LocalDataStore(":memory:")
+    try:
+        frame = ensure_bars(client, store, "BTC/USD", "1w", START, START + 3 * week)
+        assert len(frame) == 3
+        assert frame["timestamp"].tolist() == [START, START + week, START + 2 * week]
+    finally:
+        store.close()
+
+
+def test_ensure_bars_uses_complete_store_without_network(make_client) -> None:
+    """Integration: a complete local range is served without calling the exchange."""
+    rows = _full_rows([START + i * HOUR for i in range(3)])
+    store = LocalDataStore(":memory:")
+    try:
+        assert store.upsert(rows, "BTC/USD", "1h") == 3
+        client, calls = make_client({"ohlcv": {"rows": []}})
+        frame = ensure_bars(client, store, "BTC/USD", "1h", START, START + 3 * HOUR)
+        assert len(frame) == 3
+        assert _call_count(calls) == 0
+    finally:
+        store.close()

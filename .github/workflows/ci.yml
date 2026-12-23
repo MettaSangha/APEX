@@ -4,9 +4,117 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  lint:
+    name: ruff
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dev dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: ruff check (blocking syntax gate)
+        id: ruff_gate
+        run: python -m ruff check . --select E9
+
+      - name: ruff check (full, advisory)
+        id: ruff_full
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m ruff check . --statistics | tee ruff-statistics.txt
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## ruff"
+            echo ""
+            echo "| Check | Result |"
+            echo "| --- | --- |"
+            echo "| Syntax gate (E9) | ${{ steps.ruff_gate.outcome }} |"
+            echo "| Full lint (advisory) | ${{ steps.ruff_full.outcome }} |"
+            echo ""
+            if [ -f ruff-statistics.txt ]; then
+              echo "Full-lint violations by rule:"
+              echo ""
+              echo '```'
+              cat ruff-statistics.txt
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
   test:
+    name: pytest (full suite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package and dev dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Show pytest and timeout configuration
+        run: |
+          python -m pytest --version
+          python -c "import pytest_timeout; print('pytest-timeout plugin: available')"
+          python -m pytest --help | grep -E "^\s+--timeout=" | head -1
+
+      - name: Run full test suite
+        id: pytest
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -q --timeout=300 2>&1 | tee pytest.log
+
+      - name: Write job summary
+        if: always()
+        run: |
+          {
+            echo "## pytest"
+            echo ""
+            echo "- Command: \`python -m pytest -q --timeout=300\`"
+            echo "- Per-test cap: 300s (explicit \`--timeout=300\` and \`timeout = 300\` in pyproject.toml)"
+            echo "- Job limit: 45 minutes"
+            echo "- Result: ${{ steps.pytest.outcome }}"
+            echo ""
+            echo "### tail of pytest output"
+            echo ""
+            echo '```'
+            tail -n 20 pytest.log 2>/dev/null || echo "pytest log not found"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  test-old-python:
+    name: pytest (full suite, 3.11/3.12)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -14,15 +122,21 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
           cache-dependency-path: pyproject.toml
-      - name: Install
+
+      - name: Install package and dev dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run full test suite
+        shell: bash
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e '.[dev]'
-      - name: Full test suite
-        run: python -m pytest -q
+          set -o pipefail
+          python -m pytest -q --timeout=300 2>&1 | tee pytest-${{ matrix.python-version }}.log

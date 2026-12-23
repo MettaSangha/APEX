@@ -4,15 +4,6 @@ Status labels: **Verified** = reproduced and fixed or confirmed good;
 **Lead** = audit-reported, not independently reproduced; **Unconfirmed** =
 suspected but not demonstrated; **Process** = governance/operational gap.
 
-> **Historical snapshot — not current.** This file records the original
-> `C:/Users/metta/Desktop/APEX` worktree at commit `617612b` (branch
-> `fix/a3-order-lifecycle`). The cleanroom PR #5 is the current work; its
-> verification is in `docs/CURRENT_PR5.md`, `docs/DEVELOPMENT_LEDGER.md`, and
-> the PR #5 body. Historical counts such as 168/2 and 240/238 are not the
-> current cleanroom result. Cleanroom PR #5 supersedes the assess_quality /
-> `Panel.quality` entries below: `Panel.quality` now supports
-> `expected_rows`/`expected_timeframe` (see `docs/CURRENT_PR5.md`).
-
 ## Verified and fixed
 
 - **Gapped local range read (fixed).** `load_range` returned 9 bars for a
@@ -49,28 +40,19 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   migrate to `rejected` without re-classifying post-migration accepted rows;
   `record_fill` refuses duplicate/mismatched fills; malformed engine
   candidates keep unique rejection IDs. Commit `617612b`. Full suite 168/2.
-- **assess_quality window blindness (fixed).** Optional `expected_rows`
-  total-row contract; partial/trailing/extra frames fail closed; NumPy
-  integers accepted; bool/non-integral/negative rejected. Regressions:
-  `tests/test_backtest_regressions.py::test_assess_quality_fails_closed_on_partial_window`
-  and `::test_assess_quality_expected_rows_contract_edges`. Commits `114fac7`
-  (fix) and `5f83b59` (hardening). Independent review: approve with notes
-  (no blocking change). Residual: count, not window identity; engine/backtest
-  `Panel.quality()` window-blind by design. Full suite 240 collected / 2
-  skipped / 238 passed; module 17/17.
+- **PBO eligibility (fixed, T4).** `run_cycle` now records an explicit
+  `pbo_status` (`folds`, `min_folds`, `pbo_min_folds`, `eligible`,
+  `status`, `reason`, `warnings`) and fails the PBO gate when PBO is not
+  evaluable. Rejection reasons name `PBO not evaluable` instead of a generic
+  statistical failure. Commit `8f99145`. Full suite 174/2.
 
 ## Leads and open risks
 
-1. **`assess_quality` window blindness (closed; residual).** Fixed by
-  `114fac7`/`5f83b59`: `assess_quality` accepts an optional `expected_rows`
-  total-row contract (including NumPy integers) and fails closed on
-  partial/trailing/extra frames; bool/non-integral/negative values fail closed.
-  Regressions: `test_assess_quality_fails_closed_on_partial_window` and
-  `test_assess_quality_expected_rows_contract_edges`. Independent review:
-  approve with notes; no blocking change. Residual: the check is a row count,
-  not a window identity (a same-length wrong window can pass); the
-  engine/backtest `Panel.quality()` remains window-blind by design (pre-existing;
-  `build_panel` refuses silent drops). See Verified.
+1. **`assess_quality` window-blindness (Lead, medium).** The audit reports that
+   `assess_quality` has no requested-window parameter, so an 8-bar frame for a
+   10-bar request can report `passed=True`. Not independently reproduced in
+   this cycle. Next: add a focused test with an explicit expected row count and
+   decide the API (expected_rows/window) before changing behavior.
 
 2. **2-fold/600-bar tournament stall (Not reproduced, low/medium).** An
    earlier long-running 2-fold/600-bar cycle was killed without a stack. A
@@ -92,8 +74,8 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    `AUDIT_FINDINGS.md`. A1/A2/A3/A4 are fixed; A5-A11 remain open. The audit
    was read-only and did not modify files.
 
-5. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
-   T4-T9 remain open (`AUDIT_FINDINGS.md`). The 2-fold/600-bar repro was
+5. **Tournament/strategy-evaluation audit — COMPLETED.** T1-T4 are fixed;
+   T5-T9 remain open (`AUDIT_FINDINGS.md`). The 2-fold/600-bar repro was
    completed at 27.31s with all candidates rejected.
 
 6. **5000-bar 6-fold determinism harness — DONE.** run1/run2 COMPLETED, the

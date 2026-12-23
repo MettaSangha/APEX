@@ -16,6 +16,7 @@ from apex.backtest import (
     equal_weight,
     make_strategy,
     momentum,
+    RiskConfig,
     run_backtest,
     synthetic_bars,
     synthetic_panel,
@@ -63,6 +64,33 @@ def test_multi_asset_backtest_runs_with_equal_weight():
     assert len(result.trades) > 0
     assert result.final_equity > 0
     assert abs(result.metrics["initial_equity"] - 10_000.0) < 1e-9
+
+
+def test_short_leg_respects_max_weight_after_renormalization():
+    panel = synthetic_panel(bars=120, symbols=["AAA/USD", "BBB/USD"], seed=31)
+
+    def short_leg(view):
+        return np.array([-1.0, 0.0])
+
+    result = run_backtest(
+        panel,
+        short_leg,
+        initial_equity=10_000.0,
+        cost_model=CostModel(
+            fee_bps=0.0,
+            spread_bps=0.0,
+            slippage_bps=0.0,
+            impact_coef_bps=0.0,
+        ),
+        risk_config=RiskConfig(
+            max_weight=0.5,
+            max_leverage=1.0,
+            allow_short=True,
+            drawdown_stop=0.0,
+        ),
+        rebalance_tolerance=0.0,
+    )
+    assert result.metrics["max_exposure"] <= 0.5 + 1e-12
 
 
 def test_benchmark_is_equal_weight_buy_and_hold_not_scaled_by_symbol_count():
@@ -398,6 +426,20 @@ def test_run_backtest_data_quality_reflects_requested_window() -> None:
     assert result.data_quality["start_ms"] == int(panel.timestamps[5])
     assert result.data_quality["end_ms"] == int(panel.timestamps[9])
     assert result.data_quality["total_rows"] == 5
+
+
+def test_data_audit_fail_closed_on_missing_fold_with_expected_ids():
+    from apex.backtest.panel import assess_quality
+    from apex.tournament.pipeline import _data_audit
+    from apex.tournament.research import make_folds
+
+    panel = synthetic_panel(bars=400, symbols=["AAA/USD", "BBB/USD"], seed=21)
+    quality = assess_quality(panel.to_long())
+    folds = make_folds(400, folds=2, min_test_bars=100, embargo=24)
+    audit = _data_audit(panel, [folds[0]], quality, expected_fold_ids={1, 2})
+    assert not audit["passed"]
+    assert audit["missing_expected_folds"] is True
+    assert "missing_expected_folds" in audit["failures"]
 
 
 def test_fold_return_derivation_uses_exact_bar_counts_and_reconciles():

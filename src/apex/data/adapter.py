@@ -850,7 +850,7 @@ class PublicMarketDataClient:
         last_ts: int | None = None
 
         while True:
-            def operation() -> list[tuple[int, float, float, float, float, float]]:
+            def operation(since: int | None = since) -> list[tuple[int, float, float, float, float, float]]:
                 rows = self._fetch_page_raw(symbol, timeframe, since, limit)
                 return _strict_ohlcv_rows(
                     rows, "fetch_range page", timeframe=timeframe

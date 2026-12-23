@@ -1,90 +1,86 @@
 # NEXT_ACTIONS — APEX
 
-Priority order depends on the next verified gate. Each action needs a
-reproduction/acceptance criterion and a commit only after evidence.
+Date: 2026-12-21. Prioritized next phase after the T5–T9 reconciliation.
+Nothing here is authorized as trading execution; APEX remains paper/research
+only, and the §182 hold for SoloEmpire commercial/financial actions remains
+active.
 
-> **Historical snapshot — not current.** This file records the original
-> `C:/Users/metta/Desktop/APEX` worktree at commit `617612b` (branch
-> `fix/a3-order-lifecycle`). The cleanroom PR #5 is the current work; its
-> verification is in `docs/CURRENT_PR5.md`, `docs/DEVELOPMENT_LEDGER.md`, and
-> the PR #5 body. Historical counts such as 240/238 are not the current
-> cleanroom result. Cleanroom PR #5 supersedes the assess_quality /
-> `Panel.quality` entries below: `Panel.quality` now supports
-> `expected_rows`/`expected_timeframe` (see `docs/CURRENT_PR5.md`).
+## Verified baseline
 
-## P0 — Audit evidence (completed; findings tracked)
+- `main` HEAD `7266afe`: A5 fix, T6/T7/T8 integration, T9 variance-aware DSR,
+  T9 review, task ledger, and documentation reconciliation.
+- Tests: `test_risk_engine.py` 14/14 (3 new tests fail on old code);
+  `test_tournament_pbo.py` 14/14 (6m28s); focused T9 set 31/31; full suite
+  pre-T9 full run 100%/exit 0 (no F/E; slowest 132.11s); final code verified
+  on the 90% prefix (no failures), the full tournament file (14/14), and
+  focused 31/31. A `--timeout=180` run produced a false timeout on the 132s
+  T6 6-fold test; it passes in 126s with `--timeout=300`. A final-code full
+  run with the six heaviest deselected exited 0 at 100% with no F/E; the
+  deselected tests are covered by the tournament file (14/14) and the T8
+  file (15/15). A7/A11 focused suite: 47/47.
+- Untracked `data/`, `.idea/`, `.mypy_cache/`, and the `.git.bak-...` directory
+  were preserved and are not committed.
 
-1. **Architecture/risk/execution/API audit — COMPLETED.** Findings are in
-   `AUDIT_FINDINGS.md`. A1/A2/A3/A4 are fixed; A5-A11 remain open. Read-only;
-   no file modifications. A3 is at `617612b` (168/2).
+## Next work packages, in priority order
 
-2. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
-   T4-T9 remain open. Read-only; no file modifications.
+1. **A6 — promotion identity (governance decision).**
+   - Current state: `promote` requires `approved_by`, `approval_ref`, and a
+     passing validation metric. Residual: approver identity is self-asserted.
+   - Options: (a) require `metrics["validation"]["validated_by"]` to differ
+     from `approved_by` and reference an external decision/approval id;
+     (b) document the local-registry residual and rely on the external
+     approval ref. Choose with the owner; implement only the chosen option
+     with a migration/back-compat path and tests.
+   - Acceptance: existing promotion tests updated intentionally; unauthorized
+     promotion (missing/mismatched validation or approver) refused.
 
-3. **Bounded tournament reproduction — DONE.**
-   - 600 bars, 2 symbols, 1h, seed 20261204, folds 2, `min_test_bars=100`,
-     `embargo=24`, `bootstrap_n=100`, cost stress 2.0: rc 0, 27.31s,
-     status `COMPLETED`, no coverage rejections, all six candidates
-     `REJECTED`.
-   - Acceptance met. The earlier 90s kill is not reproduced with this config;
-     evidence is committed at `c0056d1` in `reports/apex_600_repro/`.
+2. **Independent T7/T8 re-review (read-only).**
+   - Re-review the merged T7/T8 diffs against their contracts, especially
+     atomic completion ordering, registry-warning statuses, and rejected-candidate
+     reconciliation. Do not modify during review; file findings, then fix in a
+     bounded package and re-run.
 
-## P1 — Close the data leads
+3. **Data-window integration coverage (remaining).**
+   - Boundary validation is DONE (`4fad9fd`): exact-grid completeness, duplicate
+     rejection, leading/trailing gaps, inverted range, missing weekly bar; 6 new
+     tests, mutation-checked.
+   - Stubbed integration coverage is DONE (`539eb6f`/merge `c6c8adc`): partial
+     stub response fails closed (mutation-checked), Monday-opened 1w alignment,
+     and complete-store no-network short-circuit.
+   - Remaining only: live-network integration tests, kept opt-in/skipped by
+     default; and no silent partial frames.
 
-4. **`assess_quality` window completeness — DONE** (`114fac7` fix, `5f83b59`
-   hardening).
-   - `assess_quality` accepts an optional `expected_rows` total-row contract
-     (NumPy integers included); partial/trailing/extra frames fail closed;
-     bool/non-integral/negative values fail closed.
-   - Regressions: `test_assess_quality_fails_closed_on_partial_window`,
-     `test_assess_quality_expected_rows_contract_edges`; module 17/17; full
-     suite 240 collected / 2 skipped / 238 passed.
-   - Residual: the check is a row count, not a window identity; a same-length
-     wrong window can pass. The engine/backtest `Panel.quality()` remains
-     window-blind by design (pre-existing; `build_panel` refuses silent drops).
-   - Independent review: approve with notes; no blocking change.
+4. **Full-suite runtime and a single 100% record (process).**
+   - The heaviest tests are 132s (T6 6-fold), 106s, 96s (T8), 68s, 64s, 61s.
+     Mark them `slow` and/or parallelize (`pytest-xdist` not installed); use a
+     300s+ per-test limit or none. A 180s global limit produced false timeouts.
+   - Produce one uninterrupted full-suite record with counts and wall time, and
+     update `PROJECT_STATE.md`.
 
-5. **Monday-opened 1w series — DONE** (`b420636`).
-   - The weekly grid now uses Monday 00:00 UTC; positive, negative, `load_range`,
-     and `_count_for_range` regressions pass. Focused data suite 20/20; full
-     suite 136/2.
+5. **T9 monitoring (follow-up).**
+   - Log/observe `sr_variance_assumed` and realized estimator variance across
+     research cycles; if the moment-based estimator is used persistently,
+     evaluate a bootstrap variance and a threshold review (0.95) with the owner.
 
-## P2 — Execution semantics and evidence
+## Guardrails
 
-6. **Rejected paper orders — DONE (`617612b`).**
-   - Tombstone contract: rejected orders persist with status, reason, and
-     timestamp; duplicate same-ID/same-payload is idempotent; a different
-     payload is a conflict; restarts preserve the terminal outcome.
-   - Ledger hardening: `record_fill` refuses a second or mismatched fill,
-     `record_filled_order` validates before writing, and the legacy backfill
-     runs only when the `status` column is absent.
-   - Acceptance: duplicate IDs, rejections, restart, rollback, and ledger
-     reconciliation pass; full suite 168/2.
+- No live orders, credentials, real-capital allocation, or uncontrolled
+  autonomy. Paper trading only. No strategy self-approval.
+- No destructive Git/filesystem operations; preserve branches, worktrees, and
+  untracked work. Escalate any action outside this scope.
+- Evidence before completion; small reversible changes; stop on failed
+  preconditions or scope ambiguity.
 
-7. **5000-bar 6-fold harness — DONE.**
-   - run1/run2 COMPLETED; substantive comparison equal; raw differences only
-     volatile metadata; evidence committed at `793dd00`.
-   - Acceptance met. No running harness and no ongoing CPU/memory load.
+## Next phase — degradation monitoring
 
-## P3 — Research institution
-
-8. **Experiment lifecycle/registry completeness** — hypotheses, configs,
-   strategy/dataset versions, seeds, rejection reasons, replay.
-9. **Monitoring/attribution/dashboard exploration** — traceable evidence, not
-   only performance charts.
-10. **Independent risk approval workflow** — separate from generation and
-    backtesting; no self-approval.
-11. **PBO not-evaluable governance (T4).** Add an explicit config warning when
-    `folds < 4` or `folds < min_folds`, and a rejection reason that says PBO
-    is not evaluable. Acceptance: 2/3-fold cycles fail closed with the
-    specific reason; no false promotion.
-12. **Traceability/governance gaps T5-T9 and process/low items A5-A11.**
-    Work from `AUDIT_FINDINGS.md`; prioritize T5 (parameter sensitivity),
-    T6/T7 (per-hypothesis fold evidence and rejected hypotheses), and T8
-    (atomic manifest completion). Acceptance: focused tests, full suite, docs.
-
-## Update rule
-
-After each verified cycle: update `PROJECT_STATE.md`, `VERIFICATION_REPORT.md`,
-and `KNOWN_ISSUES.md`, then commit the docs with the code/test evidence. Do
-not claim completion of a phase without its acceptance criteria.
+- Implemented: `check_degradation` (Sharpe relative drop, DSR absolute drop, PBO increase, drawdown breach) with `ok`/`degraded`/`insufficient_data`; 15 tests, mutation-checked.
+- Next: wire the detector into cycle completion/reporting (read-only), add alerting/retention, and a live-network opt-in data check.
+- Acceptance: flags known breaches, stays ok within tolerance, never promotes or orders.
+- Integrated: manifest-level checks (`check_manifest_files`) for any cycle output; the detector remains read-only and never changes status or promotion.
+- CLI integrated: `python -m apex.monitoring` for alerting/ops; exit codes 0 ok, 1 degraded, 3 insufficient, 2 error.
+- Integrated: optional `degradation_baseline` config surfaces monitoring in the manifest/result without changing status; missing baselines are insufficient_data, not cycle failures.
+- Live integration extended: ensure_bars 1h/1w against Binance.US passes under APEX_ALLOW_NETWORK=1 (4/4); default runs skip these opt-in tests.
+- Alerting integrated: `python -m apex.monitoring ... --alert-log PATH` retains JSONL records; non-ok alerts by default, `--always-alert` for ok.
+- Retention integrated: `--max-log-bytes N` caps alert-log growth via PATH.1 rotation; default remains unlimited.
+- Retention extended: `--log-backups N` preserves N generations (.1-.N);
+default remains 1.
