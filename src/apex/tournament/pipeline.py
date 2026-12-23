@@ -932,6 +932,10 @@ def _statistical_audit(
     }
 
 
+class ResumeIntegrityError(RuntimeError):
+    """Raised when a resume request cannot be verified against existing evidence."""
+
+
 def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Run a full APEX research cycle and return a compact, serializable result.
 
@@ -945,10 +949,30 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if manifest_path.exists() and config.get("resume") and not config.get("force"):
         try:
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if existing.get("status") == "completed":
-                return {**existing, "resumed": True}
         except (OSError, json.JSONDecodeError):
-            pass
+            existing = None
+        if isinstance(existing, dict):
+            stored_status = str(existing.get("status") or "").upper()
+            if stored_status in {"COMPLETED", "COMPLETED_WITH_REGISTRY_WARNING"}:
+                verification = manifest_completion_status(output_root)
+                acceptable = (
+                    verification.get("evidence_intact") is True
+                    and (
+                        verification.get("complete") is True
+                        or stored_status == "COMPLETED_WITH_REGISTRY_WARNING"
+                    )
+                )
+                if not acceptable:
+                    raise ResumeIntegrityError(
+                        "refusing to resume unverified manifest: "
+                        f"{verification.get('reason', 'unknown reason')}"
+                    )
+                return {
+                    **existing,
+                    "resumed": True,
+                    "verified": True,
+                    "manifest_completion": verification,
+                }
 
     manifest: dict[str, Any] = {
         "cycle_id": cycle_id,
