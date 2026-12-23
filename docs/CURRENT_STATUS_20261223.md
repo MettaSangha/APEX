@@ -68,3 +68,7 @@ floor-division fix with a regression test.
 The §182 HARD HOLD for SoloEmpire commercial/financial actions remains active;
 no such action was taken. No force push, history rewrite, or overwrite of user
 work occurred during this remediation.
+
+Process note: PR #15 was merged with zero reviews (`reviewDecision:
+REVIEW_REQUIRED`); an independent post-merge review approved its docs-only
+content and the 32/32 rerun. Future main merges require review before merge.
