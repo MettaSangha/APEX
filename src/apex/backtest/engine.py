@@ -170,7 +170,8 @@ def _normalize_weights(
     if gross > risk.max_leverage:
         weights = weights * (risk.max_leverage / gross)
     if risk.max_weight < 1.0:
-        weights = np.minimum(weights, risk.max_weight)
+        # Cap each leg in absolute terms so short legs respect max_weight too.
+        weights = np.sign(weights) * np.minimum(np.abs(weights), risk.max_weight)
     # Re-check after per-asset caps; caps cannot increase leverage.
     gross = float(np.abs(weights).sum())
     if gross > risk.max_leverage:

@@ -16,6 +16,7 @@
 | T1 | `min_folds` was a no-op when `folds < min_folds`; the multiple-testing gate was silently inert | High | `29b247d` |
 | T2 | `_cycle_id` omitted risk/stress/DSR knobs; `resume=True` could replay stale evidence | Medium | `29b247d` |
 | T3 | `volatility_target`/`regime_trend` annualized hourly bars with `sqrt(365)` instead of 8760, overstating weights ~4.9x | Medium | `29b247d` |
+| T4 | PBO was unevaluable below 4 folds without an explicit status/warning, and low-fold reasons were misattributed | High governance | `8f99145` |
 | A4 | `PaperEngine` result lists duplicated fills/orders when a strategy resubmitted the same order ID | Medium | `721c3bd` |
 | A3 | Rejected orders persisted as statusless accepted orders; rejections lived only in the in-memory broker list | Medium | `617612b` |
 
@@ -37,24 +38,56 @@ A3 is implemented as a tombstone contract, not a purge:
 
 The broker exposes `persisted` on each `Rejection`: `True` when the rejection has a durable order tombstone, `False` for transient requests (malformed/hold, conflict, non-terminal duplicate, or terminal-commit failure). The ledger, not the in-memory list, is the source of truth.
 
+## T4 PBO eligibility (explicit and fail closed)
+
+- PBO requires at least four folds. A cycle also requires the configured `min_folds` to be met by the actual fold geometry. Either condition makes PBO not evaluable.
+- `run_cycle` records `pbo_status` in the manifest and result with `folds`, `min_folds`, `pbo_min_folds`, `eligible`, `status` (`EVALUABLE`/`NOT_EVALUABLE`), `reason`, and `warnings`. A 2-fold/min_folds=3 cycle says both conditions; a 3-fold/min_folds=3 cycle names only the 4-fold requirement.
+- When PBO is not evaluable, the candidate PBO is marked `evaluated=false` and `pbo_eligible=false`; `_statistical_audit` cannot pass; the rejection reason includes `PBO not evaluable: <reason>` instead of a generic statistical failure. The cycle still completes with candidates rejected; no candidate can be promoted.
+- Boundaries: 2/3 not evaluable for both reasons, 3/3 not evaluable for PBO only, 3/4 not evaluable for both, 4/3 and 4/4 evaluable. A 400-bar/2-fold/min_folds=3 cycle produces all-rejected candidates with the explicit reason; 174/2 verified.
+
 ## Confirmed open (prioritized)
 
 | ID | Finding | Severity | Status | Next |
 |---|---|---|---|---|
 | A3 | Rejected orders persist as statusless accepted orders; rejections live only in the in-memory broker list | Medium | Fixed (`617612b`) | Tombstone contract, migration guard, ledger guards, restart/conflict/rollback tests, 168/2 verified; no remaining A3 action. |
-| T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Open | Explicit config warning and PBO-not-evaluable rejection reason |
-| T5 | Parameter-sensitivity gate vetoes a hypothesis if any variant is invalid in any fold, even when selected variants cover every fold | Medium latent | Open | Gate on selected variants/complete coverage |
-| T6 | Manifest `fold_results` shows the global winner, not the per-hypothesis selected variants | Low-medium | Open | Add per-hypothesis fold table |
-| T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Open | Emit rejected lifecycle records |
-| T8 | Manifest marked `COMPLETED` before evidence writes; registry creation outside the failure handler | Process | Open | Atomic completion/cleanup |
-| T9 | DSR `sr_variance` fallback; pooled per-fold variants; `n_trials=16` | Low methodological | Unverified | Document approximation or pass observed variance |
-| A5 | `enforce_exposure_limits` can exceed `max_weight` after renormalization | Low | Open | Reorder clip/normalize or document |
+| T4 | PBO is unevaluable below 4 folds; 2/3-fold overrides can never pass without warning, and the reason is misattributed | High governance | Fixed (`8f99145`) | Explicit cycle `pbo_status`, manifest/result exposure, warnings, fail-closed statistical gate, PBO-not-evaluable rejection reason, 174/2 verified; no remaining T4 action. |
+| T5 | Parameter-sensitivity gate vetoes a hypothesis if any variant is invalid in any fold, even when selected variants cover every fold | Medium latent | Fixed (committed `5dc46f1`/`7f2b63d`; merged `2d65bc2`); re-review pending | Sensitivity now uses selected per-fold records with incomplete variants reported as coverage diagnostics, not rejection reasons; T9 fallback edges pinned. |
+| T6 | Manifest `fold_results` shows the global winner, not the per-hypothesis selected variants | Low-medium | Fixed (`c1e27ca`, merged) | Per-hypothesis selected fold evidence added to candidates, non-eligible records, and the manifest (`fold_evidence_scope` notes T7 exclusion); T6 test contract passes (14/14 in the PBO file). |
+| T7 | Coverage-rejected hypotheses disappear from candidates/ranking/registry; the multiple-testing family shrinks | Low | Merged (`fd9ec85`) with T6/T8; suite green; re-review complete (`docs/T7_T8_REVIEW.md`, 2026-12-21); no open defects | Rejected lifecycle/registry records, full per-fold coverage evidence, non-eligible `rejected_candidates`, reconciled research-universe/MT counts, `sqlite3.Error` retention with `registry_warnings` and `COMPLETED_WITH_REGISTRY_WARNING`, mixed eligible+coverage-rejected test, and the multiple-testing inversion fix; F1 candidate-level MT reason branch and F5 docs/status corrections applied. |
+| T8 | Manifest marked `COMPLETED` before evidence writes; registry creation outside the failure handler | Process | Merged (`2d65bc2`); re-review complete (`docs/T7_T8_REVIEW.md`, 2026-12-21); no open defects | Atomic evidence-then-manifest completion and registry warning status are on main; merged with T6/T7 and covered by the T8/T7 tests; T8 is closed for the current scope pending the final full-suite confirmation. |
+| T9 | DSR `sr_variance` ignored; unit-variance expected maximum without the Euler-Mascheroni correction, while `apex/validation.py` used the full Lo/Bailey-LdP formula; the value feeds the 0.95 promotion gate | Low methodological | Fixed (`6e003c1`, merged `7266afe`) | Tournament DSR now uses the estimator variance and matches `apex/validation` to 1e-12; T9 test asserts parity, variance/trial sensitivity, and fallback labeling; independent review in `docs/T9_STATISTICAL_REVIEW.md`; residual is monitoring `sr_variance_assumed`, not a known formula defect. |
+| A5 | `enforce_exposure_limits` renormalized past `max_weight` when the gross target exceeded cap capacity; short side could also exceed the cap | Low | Fixed (`7a51852`, merged `7aff832`) | Long-only water-fill leaves residual in cash when the cap cannot absorb the target; short side clipped both sides and trimmed. Three regression tests fail on the old implementation and pass on the new. |
 | A6 | Registry promotion accepts a self-declared `VALIDATED` status without validation evidence or approver authentication | Low | Open | Add validation evidence/approval gate |
-| A7 | Direct `ledger.record_fill` can double-count; fills table has no `UNIQUE(order_id)` | Low | Open | Add constraint/guard |
-| A8 | `order_from_any` has a dead `action` branch | Low | Open | Fix condition |
-| A9 | `GET /api/runs` creates schema/WAL state on a missing registry | Process | Open | Read-only API registry or document |
-| A10 | Config booleans coerced without type checks; direct `Config` construction bypasses validation | Process | Open | Add type checks/`__post_init__` |
-| A11 | Local API has no auth/origin check; `--host` is unrestricted | Low/UNVERIFIED | Open | Bind loopback/auth docs |
+| A7 | Direct `ledger.record_fill` can double-count; fills table had no `UNIQUE(order_id)` | Low | Fixed (`b251d79`, merged `bad83ac`) | Unique index on `fills(order_id)` with a duplicate pre-check; opening a ledger containing duplicates fails closed. Regression test covers DB-level rejection and fail-closed reopen; focused ledger/paper/API/registry suite 47/47. |
+| A8 | `order_from_any` had a dead `action` branch | Low | Fixed (`5bc90b1`, merged) | `action` is popped and mapped to `side`, with conflict validation; `tests/test_paper_order_any.py` covers it. |
+| A9 | `GET /api/runs` created schema/WAL state on a missing registry | Process | Fixed (`5bc90b1`, merged) | API is read-only; a missing registry is reported via `registry_path`, not created. |
+| A10 | Config booleans coerced without type checks; direct `Config` construction bypassed validation | Process | Fixed (`5bc90b1`, merged) | Strict `_bool`/`_int` raise `ConfigError` on non-bool/non-int; constructor validation enforced. |
+| A11 | Local API had no bind restriction; `--host` was unrestricted | Low | Fixed (`b251d79`, merged `bad83ac`) | Non-loopback binds refused unless `allow_non_loopback`/`--allow-non-loopback`; loopback (incl. localhost/::1) default. `/api/backtest` is compute-only (synthetic bars, no order placement), so no origin/order-path change was needed. Regression tests cover refusal, opt-in, and loopback detection. |
+
+### T7 implementation/schema note (committed `b846c06`)
+
+- Manifest/result/evidence: `rejected_candidates` carries structured `coverage`
+  (all/selected/missing fold IDs, selected count, observed/attempted variant
+  IDs, per-fold validity/selected variant/error/first error), a rejected
+  lifecycle/registry run, and registry failure/warning metadata; the
+  non-eligible rejected section is also written to `evidence/rejected_candidates.json`.
+  `research_universe` reconciles eligible/validation-rejected/coverage-rejected
+  counts against `hypothesis_count`/`candidate_count`; `multiple_testing`
+  carries those counts and excludes coverage-rejected IDs from
+  `p_values`/`rejected_holm_bh`.
+- Status: `COMPLETED_WITH_REGISTRY_WARNING` when registry warnings exist (with
+  rejected candidates retained and `registry_run_id`/`registry_error` recorded);
+  `FAILED` on unhandled failures; `COMPLETED` only when the research-universe
+  reconciliation passes (the exception handler marks FAILED). The failure
+  handler writes manifest status `FAILED`, `failure_reason`, and `completed_at`.
+- Multiple-testing semantics: `rejected_holm_bh` lists significant candidates
+  (p/q <= alpha); `multiple_testing_rejected` is true when a candidate was not
+  evaluated or is not in that significant set. The pipeline treats significant
+  candidates as eligible and non-significant/not-evaluated candidates as
+  MT-rejected; rejection reasons distinguish "multiple testing: not significant
+  after Holm/BH" from "multiple testing not evaluable" and statistical/PBO
+  failures. `mt["n_tests"]` includes not-evaluated candidates with p=1.0; an
+  explicit evaluable-test count remains a Low residual.
 
 ## Verified good
 

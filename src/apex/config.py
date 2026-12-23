@@ -118,6 +118,9 @@ class Config:
     paper: PaperConfig
     risk: RiskConfig
 
+    def __post_init__(self) -> None:
+        _validate_config(self)
+
 
 def _number(mapping: dict[str, Any], key: str, section: str) -> float:
     value = _require(mapping, key, section)
@@ -212,7 +215,28 @@ def load_config(path: str | Path = "config.example.toml") -> Config:
         ),
     )
 
-    # Fail-closed domain checks.
+    return cfg
+
+
+def assert_safety(config: Config) -> None:
+    """Re-run the safety assertions on a loaded configuration."""
+    from .safety import assert_binanceus_spot, assert_no_credentials, assert_paper_only
+
+    assert_binanceus_spot(config)
+    assert_paper_only(config)
+    assert_no_credentials(config)
+
+
+def _validate_config(cfg: Config) -> None:
+    for section, key, value in (
+        ("exchange", "public_only", cfg.exchange.public_only),
+        ("exchange", "enable_rate_limit", cfg.exchange.enable_rate_limit),
+        ("paper", "live_enabled", cfg.paper.live_enabled),
+    ):
+        if not isinstance(value, bool):
+            raise ConfigError(f"[{section}].{key} must be a boolean")
+
+    # Domain checks, shared by load_config, direct construction, and replace().
     if cfg.app.environment != "paper":
         raise ConfigError("app.environment must be 'paper'")
     if cfg.exchange.id.lower() != "binanceus":
@@ -261,16 +285,6 @@ def load_config(path: str | Path = "config.example.toml") -> Config:
         raise ConfigError("risk.max_weight must be > 0")
 
     assert_safety(cfg)
-    return cfg
-
-
-def assert_safety(config: Config) -> None:
-    """Re-run the safety assertions on a loaded configuration."""
-    from .safety import assert_binanceus_spot, assert_no_credentials, assert_paper_only
-
-    assert_binanceus_spot(config)
-    assert_paper_only(config)
-    assert_no_credentials(config)
 
 
 __all__ = ["Config", "ConfigError", "load_config"]

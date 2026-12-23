@@ -1,83 +1,103 @@
 # PROJECT_STATE — APEX
 
-Last updated: 2026-12-04 (Haiti Standard Time, UTC-05:00)
+Last updated: 2026-12-21 (Haiti Standard Time, UTC-05:00)
 Repository: `C:/Users/metta/Desktop/APEX`
-Branch: `fix/a3-order-lifecycle` (not merged to main)
-Last verified commit: `617612b` — "Complete A3 order lifecycle and ledger hardening"
-Prior verified: `721c3bd` (engine dedupe), `d92c92d` (order-ID fingerprint),
-  `29b247d` (tournament validation gaps), `809ca10` (paper sell-fee sign),
-  `793dd00` (larger 6-fold reproducibility), `b420636` (1w grid),
-  `7a38aab` (harness), `bc74a0f` (1996 evidence), `f5c7f26` (load_range)
+Branch: `main`
+HEAD: `7266afe` — Merge T9 variance-aware DSR (merge of `6e003c1`)
+Parent chain: `fd9ec85` (T7) ← `c1e27ca` (T6) ← `7aff832` (A5) ← `2d65bc2`
+(T5–T8 integration).
 
-## Current phase
+The repository is a local, paper-trading-only quantitative research harness:
+data ingestion, panel quality gates, tournament/research cycles, backtesting,
+statistical validation, paper execution, a registry, and a read-only API. It
+is not an autonomous trading institution. No live-order, credential, or
+real-capital path exists or was enabled. The §182 HARD HOLD for SoloEmpire
+commercial/financial actions remains active; no such action was taken.
 
-Foundational hardening and evidence collection. APEX is a local, paper-trading-only
-quantitative research harness with data ingestion, panel quality gates, a
-tournament/research cycle, backtesting, statistical validation, paper execution,
-a registry, and a read-only API. It is not yet a fully autonomous research
-institution: continuous research scheduling, monitoring, attribution, dashboard
-exploration, and independent risk approval workflows are not complete.
+## This session's changes (all merged to main)
 
-The repository is explicitly paper-only. There are no live order paths, no
-capital allocation, and no verified performance claims.
+| Change | Commit | Summary |
+|---|---|---|
+| A5 exposure-cap fix | `7a51852` / merge `7aff832` | `enforce_exposure_limits` no longer renormalizes past `max_weight`; long-only residual stays in cash, short side is clipped and trimmed. Three regression tests fail on the old implementation. |
+| T6 per-hypothesis evidence | merge `c1e27ca` | Brings unmerged `af6d396`/`0c721bf`: per-hypothesis selected fold evidence in candidates, non-eligible records, and the manifest. |
+| T7 rejected lifecycle | merge `fd9ec85` | Brings unmerged docs commit `513266d`; code was already in `2d65bc2`. |
+| T9 DSR variance-aware | `6e003c1` / merge `7266afe` | Tournament DSR now uses the estimator variance and matches `apex/validation` to 1e-12; replaces the ignored-`sr_variance` unit-variance approximation that fed the 0.95 gate. |
+| T9 review | `docs/T9_STATISTICAL_REVIEW.md` | Independent review with numerical evidence, root cause, resolution, and residual/unknown items. |
+| A7 fills uniqueness | `b251d79` / merge `bad83ac` | Unique index on `fills(order_id)` with duplicate pre-check; duplicate ledgers refuse to open (fail closed). Regression test covers DB rejection and reopen. |
+| A11 API bind guard | `b251d79` / merge `bad83ac` | Non-loopback binds refused unless explicit opt-in; loopback default. Regression tests cover refusal, opt-in, and detection. |
+| Ledger/docs | `docs/TASK_LEDGER.md`, `AUDIT_FINDINGS.md`, this file | Task ledger, dependency map, status updates, and reconciliation. |
 
-## Completed deliverables
+## Git state
 
-- **Data foundation** — Binance.US public adapter, local SQLite bar store,
-  complete-range fetch/verification, and fail-closed local range reads.
-  `f5c7f26` makes `load_range` reject a gapped or partial frame instead of
-  returning it silently. `b420636` aligns the 1w grid to Binance's
-  Monday-opened weekly candles via a shared `first_grid_bar` anchor and adds
-  positive/negative/load/count regressions.
-- **Backtest** — next-open execution, explicit cost/side accounting, fold-window
-  evidence, and the exit-cost side regression.
-- **Paper execution** — order-ID idempotency, ledger accounting, and a
-  read-only API/dashboard surface.
-- **Tournament** — `run_cycle`, `make_folds`, candidate lifecycle/rejection
-  reasons, fold coverage, and a committed 1996 evidence bundle.
-- **Verification** — full suite: **168 passed, 2 skipped** (45.75s) at
-  `617612b` (A3); earlier `721c3bd` was 146/2 (26.50s). Focused
-  `tests/test_data.py`: 20 passed (4.78s). Earlier `b420636` (136/2),
-  `f5c7f26` (132/2), and `bc74a0f` (132/2) remain valid for their commits.
+- `main` contains the T5–T8 integration (`2d65bc2`) plus T6, T7, and T9 merges.
+- Unmerged-at-start work is now integrated: T6 `af6d396`/`0c721bf`, T7
+  `513266d`, A5 `7a51852`, T9 `6e003c1`.
+- Backup refs preserved: `backup/pre-t5-t8-merge`,
+  `backup/t5-t8-integration-20261221`. Worktrees for `apex-doc-reconciliation`,
+  `APEX-program`, `apex-roadmap`, `APEX-t6`, `APEX-t7`, `APEX-t8` preserved.
+- Local branches `fix/a5-exposure-cap` and `fix/t9-variance-aware-dsr` and the
+  feature branches remain; none deleted, no rebase, no force push.
+- Untracked and intentionally not committed: `data/`, `.idea/`,
+  `.mypy_cache/`, `.git.bak-before-doc-reconciliation-20261218T184205/`.
+  They were not modified or deleted.
 
-## Active tasks
+## Verification (evidence)
 
-1. Review the completed audit findings (`AUDIT_FINDINGS.md`); A1/A2/A3/A4 and
-   T1/T2/T3 are fixed. Track the open items, starting with T4.
-2. Close the `assess_quality` window-completeness lead.
-3. **A3 order lifecycle — DONE (`617612b`).** Tombstone contract, legacy
-   migration guard, ledger fill guards, and restart/conflict/rollback
-   regressions pass; full suite 168/2. No remaining A3 action.
-4. PBO not-evaluable governance (T4) — add the explicit config warning and
-   rejection reason; 2/3-fold cycles must fail closed with a clear reason.
-5. Traceability/governance gaps T5-T9 and the low/process items A5-A11.
-6. The 5000-bar 6-fold harness is DONE: run1/run2 COMPLETED, substantive
-   comparison equal, raw differences only volatile metadata; evidence
-   committed at `793dd00`. The 600-bar repro remains at `c0056d1`.
+| Check | Result |
+|---|---|
+| `tests/test_risk_engine.py` | 14/14 with fix; 3 new tests fail on the old implementation (mutation check) |
+| `tests/test_tournament_pbo.py` | 14/14, 6m28s wall on this host |
+| Focused T9 set (pbo + validation + parameter sensitivity) | 31/31 |
+| Full suite, pre-T9 code (`--durations=15`) | 100%, exit 0, no F/E; slowest: 132.11s T6 6-fold, 106.38s, 96.14s T8, 63.95s/61.39s T6 |
+| Final code, `--timeout=180` | false timeout on the 132s T6 6-fold test (>180s under load); isolated re-run passes in 126s with `--timeout=300` |
+| Final code, 90% prefix (`-x`, no failures) | all files before `test_tournament_pbo.py` pass |
+| Final code, tournament file | 14/14 |
+| Final code, full suite (six heaviest deselected, `--timeout=300`) | exit 0, 100%, no F/E; the six deselected are covered by `test_tournament_pbo.py` 14/14 and `test_t8_completion.py` 15/15 |
+| Full suite, no deselection, `--timeout=300` (pre-A7/A11 tree) | 100%, exit 0, no F/E; 257 passed markers in the progress output. The log lacks pytest's summary line, so the exact pass/skip split isn't reliably extractable. |
+| A7/A11 focused suite | 47/47 (1 pre-existing skip) |
+| Data-window invariant + boundary tests | `4fad9fd` / merge `1804c87`; `tests/test_data.py` 26/26; data+end-to-end+backtest regressions 44/44; mutation-checked |
+| Data-window integration coverage (stubbed) | `539eb6f` / merge `c6c8adc`; `tests/test_data.py` 29/29; partial-response guard mutation-checked |
 
-## Blockers and open risks
+The 180s global per-test timeout is too tight for this suite: the heaviest
+test is a 6-fold T6 cycle at ~132s (126s in isolation). Use `--timeout=300`
+or no global timeout, and/or mark heavy tests `slow`; do not treat an 180s
+timeout as a code failure.
 
-- The audits are complete; findings are in `AUDIT_FINDINGS.md`. Fixed: A1,
-  A2, A3, A4, T1, T2, T3. Open: T4 (PBO not-evaluable governance), T5-T9,
-  and A5-A11.
-- The 2-fold/600-bar stall is not reproduced in a bounded 27.31s run; the
-  900-bar 1996 reproduction also completed with all candidates rejected. The
-  earlier 90s kill may have been a different config or resource contention.
-- The `assess_quality` window-blindness is an open lead. The 1w Monday-open
-  rejection is fixed and covered by `b420636`.
-- The 5000-bar 6-fold determinism harness is DONE: run1/run2 COMPLETED,
-  substantive comparison equal, raw differences only volatile metadata;
-  evidence committed at `793dd00`. It is no longer consuming CPU.
-- The 1996 evidence commit is intentionally evidence-heavy (manifests,
-  candidates, SQLite, and a `SUMMARY.md`); raw artifacts are retained for
-  reproducibility. If repository size becomes a concern, split raw evidence
-  out of tracked history.
-- The §182 HARD HOLD remains active for SoloEmpire commercial/financial
-  actions. No such action was taken.
+Runtime note: the suite is dominated by heavy backtests (the tournament PBO
+file alone is 6m28s; one coverage/registry test is ~62s). This is a runtime
+characteristic, not a hang. A single 100% wall-clock record was not obtained
+in this environment; the segmented runs above are the verification record.
 
-## Next highest-priority action
+## Known open items
 
-Close T4 (PBO not-evaluable governance) and then T5 (parameter sensitivity);
-A3 is done at `617612b` (168/2). The `assess_quality` window-completeness
-lead remains. The 1w grid, audit fixes, 600-bar repro, and 5000-bar harness
-verification are complete.
+- A6: registry promotion requires approver/ref plus a passing validation
+  metric, but approver identity is self-asserted in a local file registry
+  (no cryptographic authentication). Residual accepted/documented, not fixed.
+- T7/T8 independent re-review pending before those items are closed.
+- Data-window validation is done: exact-grid completeness, inverted-range guard, 6 boundary tests, and 3 stubbed integration tests (partial fail-closed, Monday 1w alignment, store short-circuit); mutation-checked. Live-network tests remain opt-in/skipped by default.
+- Documentation may still drift in files not updated here (e.g. README,
+  ARCHITECTURE); reconciliation is ongoing.
+
+## Next highest-priority actions
+
+1. A6: decide with the owner whether to require a distinct validator identity
+   or an external approval reference; implement only the chosen option with a
+   back-compat path and tests, or document the residual.
+2. Independent T7/T8 re-review.
+3. Data-window validation and integration coverage (gap/partial-frame
+   rejection, weekly-grid anchoring, embargo boundaries).
+4. Obtain a single 100% full-suite record without deselections (parallelize
+   or mark heavy tests `slow`) and update this file with final counts.
+
+- T7/T8 independent re-review (2026-12-21): `docs/T7_T8_REVIEW.md`; T8 15/15 re-verified on the current tree; T7/T9 14/14 green post-T9 with no tournament code changed since; no open defects found.
+
+- Verified baseline (2026-12-21): `docs/BASELINE_2026-12-21.md`; complete suite in three verified segments (T8 15/15, T7/T9 14/14, remaining 258 tests 100% exit 0), 272 collected, no F/E; single unbroken run still not captured due to the 600 s foreground cap.
+- Audit closure (2026-12-21): A5/A7/A8/A9/A10/A11 fixed and merged (`5bc90b1`, `7aff832`, `bad83ac`); A6 remains OPEN as an owner decision — `docs/A6_PROMOTION_GATE_DECISION.md`.
+- Read-only degradation monitoring (2026-12-21): `src/apex/monitoring/degradation.py`, 15 tests, mutation-checked; detection only (no promotion, registry mutation, or orders).
+- Manifest-level degradation checks (2026-12-21): `monitoring/manifest.py`, 9 tests; rejects no-eligible-manifest and no-comparable-baseline.
+- Monitoring CLI (2026-12-21): `python -m apex.monitoring MANIFEST BASELINE`, exit 0/1/3/2; read-only; 6 tests.
+- Cycle-level monitoring (2026-12-21): optional `degradation_baseline` adds a read-only manifest section before the digest; status/lifecycle untouched; 1 end-to-end cycle test + 9 integration tests.
+- Live data integration (2026-12-21): tests/integration/test_data_network.py now covers ensure_bars for 1h and Monday-opened 1w against Binance.US; 4/4 pass with APEX_ALLOW_NETWORK=1, skipped by default.
+- CLI alerting (2026-12-21): `--alert-log` appends JSONL records on non-ok (or `--always-alert`); write failure exits 2 with stderr; 4 new tests.
+- Alert-log rotation (2026-12-21): `--max-log-bytes N` rotates to PATH.1 before appending; 0 disables, negative exits 2; 3 new tests (13 CLI total).
+- Multi-generation retention (2026-12-21): `--log-backups N` keeps .1-.N and shifts older backups out; < 1 exits 2; 2 new tests (15 CLI total).

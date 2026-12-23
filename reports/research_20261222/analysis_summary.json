@@ -1,0 +1,178 @@
+{
+  "study": "APEX synthetic purged research pre-registered study",
+  "bars": 2000,
+  "horizon_bars": 1,
+  "embargo_bars": 1,
+  "purge_bars": 2,
+  "n_folds": 2,
+  "random_state": 42,
+  "pooled_oos_rows_per_model": 951,
+  "cost_assumption_round_trip_bps": 18.0,
+  "cost_basis": "repo config fee 2 + spread 2 + slippage 5 bps per side = 9 bps/side",
+  "confirmatory_alpha_per_test": 0.025,
+  "n_confirmatory_tests": 2,
+  "models": {
+    "hist_gradient_boosting": {
+      "model": "hist_gradient_boosting",
+      "rows": 951,
+      "n_up": 332,
+      "up_fraction": 0.3491062039957939,
+      "mean_forward_return_bps": 2.5015493951826504,
+      "mean_return_predicted_up_bps": 5.666214711386623,
+      "mean_return_predicted_down_bps": 0.8041844759908594,
+      "skill_vs_unconditional_bps": 3.164665316203972,
+      "skill_se_bps": 6.964720360480698,
+      "skill_ci975_low_bps": -10.51020790566169,
+      "skill_ci975_high_bps": 16.839538538069636,
+      "skill_t": 0.4543851227912832,
+      "skill_p_two_sided": 0.6496962599397764,
+      "permutation_p_skill": 0.2422878856057197,
+      "permutation_null_975pct_bps": 8.93857897428694,
+      "gross_long_only_per_bar_bps": 1.978110708917307,
+      "cost_per_bar_bps": 6.28391167192429,
+      "net_long_only_per_bar_bps": -4.305800963006983,
+      "net_se_bps": 1.9558967729419556,
+      "net_ci975_low_bps": -8.144178442036543,
+      "net_t": -2.2014459160492543,
+      "net_p_one_sided": 0.9860278606541115,
+      "permutation_p_net": 0.2422878856057197,
+      "permutation_null_net_975pct_bps": -2.29009188363417,
+      "hold_until_flip_trades_per_bar": 0.38696109358569925,
+      "net_hold_until_flip_per_bar_bps": -4.98718897562528,
+      "auc": 0.5131244745342715,
+      "auc_boot95": [
+        0.4766969795097234,
+        0.551455467431073
+      ],
+      "mde80_bps": 19.532307511394656,
+      "n_perm": 20000,
+      "_report_pooled": {
+        "rows": 951,
+        "roc_auc": 0.5131244745342715,
+        "accuracy": 0.508937960042061,
+        "brier": 0.30245786933492275,
+        "average_precision": 0.5086008192780673
+      },
+      "_report_folds": [
+        {
+          "fold": 1,
+          "test_rows": 476,
+          "auc": 0.5044677544677545,
+          "mean_return_bps": 4.34250980614541,
+          "up_return_bps": 16.163566166154016,
+          "down_return_bps": 0.22355815662399628,
+          "n_up": 123
+        },
+        {
+          "fold": 2,
+          "test_rows": 475,
+          "auc": 0.5170498900007096,
+          "mean_return_bps": 0.6567132780915492,
+          "up_return_bps": -0.511652412710935,
+          "down_return_bps": 1.574714892293501,
+          "n_up": 209
+        }
+      ],
+      "_single_split": {
+        "rows": 286,
+        "auc": 0.501296160430423,
+        "mean_return_bps": 4.936533467181308,
+        "up_return_bps": 3.756498387939983,
+        "down_return_bps": 6.0064319390267755
+      }
+    },
+    "logistic_regression": {
+      "model": "logistic_regression",
+      "rows": 951,
+      "n_up": 135,
+      "up_fraction": 0.14195583596214512,
+      "mean_forward_return_bps": 2.5015493951826504,
+      "mean_return_predicted_up_bps": 5.487338597239862,
+      "mean_return_predicted_down_bps": 2.0075769169011264,
+      "skill_vs_unconditional_bps": 2.9857892020572123,
+      "skill_se_bps": 9.494736220671673,
+      "skill_ci975_low_bps": -15.748236122311651,
+      "skill_ci975_high_bps": 21.719814526426074,
+      "skill_t": 0.31446784119780347,
+      "skill_p_two_sided": 0.7535262583697144,
+      "permutation_p_skill": 0.35563221838908055,
+      "permutation_null_975pct_bps": 15.80845930347685,
+      "gross_long_only_per_bar_bps": 0.7789597377785293,
+      "cost_per_bar_bps": 2.555205047318612,
+      "net_long_only_per_bar_bps": -1.7762453095400828,
+      "net_se_bps": 1.2449364925353794,
+      "net_ci975_low_bps": -4.21938866039404,
+      "net_t": -1.426775839723892,
+      "net_p_one_sided": 0.9230134596251106,
+      "permutation_p_net": 0.35563221838908055,
+      "permutation_null_net_975pct_bps": 0.04400754397374648,
+      "hold_until_flip_trades_per_bar": 0.1661409043112513,
+      "net_hold_until_flip_per_bar_bps": -2.211576539823994,
+      "auc": 0.5033054559936281,
+      "auc_boot95": [
+        0.46715604506626335,
+        0.5405053454450638
+      ],
+      "mde80_bps": 26.627645907227258,
+      "n_perm": 20000,
+      "_report_pooled": {
+        "rows": 951,
+        "roc_auc": 0.5033054559936281,
+        "accuracy": 0.5078864353312302,
+        "brier": 0.2625115236117983,
+        "average_precision": 0.49227427710648736
+      },
+      "_report_folds": [
+        {
+          "fold": 1,
+          "test_rows": 476,
+          "auc": 0.49196510560146933,
+          "mean_return_bps": 4.34250980614541,
+          "up_return_bps": 7.7479855646806755,
+          "down_return_bps": 3.9067380266172003,
+          "n_up": 54
+        },
+        {
+          "fold": 2,
+          "test_rows": 475,
+          "auc": 0.5114967000212902,
+          "mean_return_bps": 0.6567132780915492,
+          "up_return_bps": 3.9802406189459876,
+          "down_return_bps": -0.026549956957205884,
+          "n_up": 81
+        }
+      ],
+      "_single_split": {
+        "rows": 286,
+        "auc": 0.4483247737833211,
+        "mean_return_bps": 4.936533467181308,
+        "up_return_bps": -6.278993907572808,
+        "down_return_bps": 9.759210238325577
+      }
+    }
+  },
+  "cost_sensitivity_net_per_bar_bps": {
+    "hist_gradient_boosting": {
+      "0": 1.978110708917307,
+      "4": 0.5816858929341313,
+      "8": -0.8147389230490443,
+      "12": -2.2111637390322194,
+      "18": -4.305800963006983,
+      "25": -6.74954439097754,
+      "40": -11.98613745091445
+    },
+    "logistic_regression": {
+      "0": 0.7789597377785293,
+      "4": 0.21113639392994882,
+      "8": -0.3566869499186317,
+      "12": -0.9245102937672118,
+      "18": -1.7762453095400828,
+      "25": -2.7699361612750986,
+      "40": -4.899273700707274
+    }
+  },
+  "decision_rules": {
+    "H1": "ACCEPT only if net_long_only_per_bar_bps 97.5% lower bound > 0 and permutation_p_net < 0.025",
+    "H2": "same threshold as H1 (Bonferroni, alpha=0.025 per test)"
+  }
+}
