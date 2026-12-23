@@ -34,6 +34,16 @@ Address finding 2 with a narrow test and a design review before implementation; 
 
 ---
 
+## Current status (2026-12-23)
+
+PR #13 is merged to main (`fd8575d`): process-isolated gateway BLOCK/HIGH
+remediation plus the `1w` `bar_floor` floor-division fix. CI is green (ruff
+44s, full suite 7m59s, 3.11 6m53s, 3.12 7m57s). PR #5 is closed/superseded
+by PR #13. The PR #5 section below is historical. Current status:
+`docs/CURRENT_STATUS_20261223.md`. Residual MEDIUM items (DSR variance-aware
+formula/PBO, monitoring/T8/fills justification) remain under review and are
+not claimed complete by this record.
+
 ## PR #5 — Process-Isolated Exchange Gateway
 
 

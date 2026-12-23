@@ -1,6 +1,6 @@
 # Current Cleanroom PR #5 Verification — 2026-12-19
 
-**Status:** PR #5 is OPEN on `security/process-isolated-exchange`; base `main`
+**Status:** SUPERSEDED by PR #13 (merged 2026-12-23, main `fd8575d`). PR #5 was closed as superseded; see `docs/CURRENT_STATUS_20261223.md`. This file remains the pre-merge verification record.
 `8f991459ae9c540959f124b9efac80f3e64a8441`. Merge authorization: NOT GRANTED.
 No merge performed. `main` and the dirty main worktree are untouched. No force
 push, history rewrite, live trading, credentials, private endpoints, or order
