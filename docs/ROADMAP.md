@@ -331,7 +331,8 @@ This authorization does NOT permit:
 - Changing existing experiment results.
 - Claiming unverified roadmap milestones are complete.
 
-Existing PR #1 and PR #2 must remain untouched.
+Existing pull requests and branches are preserved; this document does not
+merge, close, delete, or rewrite anything.
 
 Preserve all existing research, security, and authorization boundaries.
 
