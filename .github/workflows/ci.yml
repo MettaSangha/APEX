@@ -93,7 +93,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m pytest -q 2>&1 | tee pytest.log
+          python -m pytest -q --timeout=300 2>&1 | tee pytest.log
 
       - name: Write job summary
         if: always()
@@ -101,8 +101,8 @@ jobs:
           {
             echo "## pytest"
             echo ""
-            echo "- Command: \`python -m pytest -q\`"
-            echo "- Per-test cap: 300s (\`timeout = 300\` in pyproject.toml)"
+            echo "- Command: \`python -m pytest -q --timeout=300\`"
+            echo "- Per-test cap: 300s (explicit \`--timeout=300\` and \`timeout = 300\` in pyproject.toml)"
             echo "- Job limit: 45 minutes"
             echo "- Result: ${{ steps.pytest.outcome }}"
             echo ""
@@ -112,3 +112,31 @@ jobs:
             tail -n 20 pytest.log 2>/dev/null || echo "pytest log not found"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  test-old-python:
+    name: pytest (full suite, 3.11/3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package and dev dependencies
+        run: python -m pip install -e ".[dev]"
+
+      - name: Run full test suite
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m pytest -q --timeout=300 2>&1 | tee pytest-${{ matrix.python-version }}.log

@@ -221,6 +221,213 @@ def test_data_audit_is_fail_closed_on_partial_fold_coverage():
     assert audit["duplicate_folds"] == 1
 
 
+def _quality_frame(rows: int) -> pd.DataFrame:
+    start = 1_704_067_200_000  # 2024-01-01T00:00:00Z
+    return pd.DataFrame(
+        [
+            {
+                "symbol": "BTC/USD",
+                "timestamp": start + index * 3_600_000,
+                "open": 100.0,
+                "high": 101.0,
+                "low": 99.0,
+                "close": 100.0,
+                "volume": 10.0,
+                "timeframe": "1h",
+            }
+            for index in range(rows)
+        ]
+    )
+
+
+def test_assess_quality_fails_closed_on_partial_window():
+    from apex.backtest.panel import assess_quality
+
+    full = _quality_frame(10)
+    partial = full.iloc[:8]
+    partial_quality = assess_quality(partial, expected_rows=10)
+    assert partial_quality.passed is False
+    assert any("expected 10" in error and "8" in error for error in partial_quality.errors)
+    assert assess_quality(full, expected_rows=10).passed is True
+    assert assess_quality(full, expected_rows=11).passed is False
+    assert assess_quality(full.iloc[2:], expected_rows=10).passed is False
+    assert assess_quality(partial, expected_rows=-1).passed is False
+    assert assess_quality(_quality_frame(1), expected_rows=True).passed is False
+
+
+def test_assess_quality_expected_rows_contract_edges():
+    from apex.backtest.panel import assess_quality
+
+    full = _quality_frame(10)
+    partial = full.iloc[:8]
+    for value in (np.int64(10), np.int32(10), np.uint64(10)):
+        assert assess_quality(full, expected_rows=value).passed is True
+        assert assess_quality(partial, expected_rows=value).passed is False
+    assert assess_quality(pd.DataFrame(), expected_rows=0).passed is False
+    assert assess_quality("not a frame", expected_rows=10).passed is False
+    multi = pd.concat(
+        [
+            _quality_frame(10).assign(symbol="AAA/USD"),
+            _quality_frame(10).assign(symbol="BBB/USD"),
+        ],
+        ignore_index=True,
+    )
+    assert assess_quality(multi, expected_rows=20).passed is True
+    assert assess_quality(multi, expected_rows=19).passed is False
+
+
+def _window_frame(start: int, bars: int, symbols=("A",)) -> pd.DataFrame:
+    timestamps = np.arange(start, start + bars, dtype="int64")
+    frames = []
+    for index, symbol in enumerate(symbols):
+        frames.append(
+            pd.DataFrame(
+                {
+                    "symbol": symbol,
+                    "timeframe": "1h",
+                    "timestamp": timestamps,
+                    "open": 100.0 + index,
+                    "high": 101.0 + index,
+                    "low": 99.0 + index,
+                    "close": 100.5 + index,
+                    "volume": 1.0,
+                }
+            )
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def _make_panel(start: int, bars: int, symbols=("A",)):
+    from apex.backtest.panel import Panel
+
+    timestamps = np.arange(start, start + bars, dtype="int64")
+    close = pd.DataFrame(
+        {symbol: np.linspace(100.0 + i, 110.0 + i, bars) for i, symbol in enumerate(symbols)},
+        index=timestamps,
+    )
+    open_ = close.copy()
+    high = close + 1.0
+    low = close - 1.0
+    volume = pd.DataFrame(
+        {symbol: np.full(bars, 1.0) for symbol in symbols}, index=timestamps
+    )
+    return Panel(
+        timestamps=timestamps,
+        symbols=list(symbols),
+        open=open_,
+        high=high,
+        low=low,
+        close=close,
+        volume=volume,
+        timeframe="1h",
+        source="synthetic",
+        provenance={},
+    )
+
+
+def test_assess_quality_rejects_shifted_window_with_same_row_count() -> None:
+    from apex.backtest.panel import assess_quality
+
+    shifted = _window_frame(1000, 10)
+    result = assess_quality(
+        shifted,
+        expected_timeframe="1h",
+        expected_rows=10,
+        expected_start=0,
+        expected_end=9,
+    )
+    assert result.passed is False
+    assert any("window starts at 1000" in error for error in result.errors)
+
+
+def test_assess_quality_rejects_truncated_window_with_expected_rows() -> None:
+    from apex.backtest.panel import assess_quality
+
+    truncated = _window_frame(0, 8)
+    result = assess_quality(
+        truncated,
+        expected_timeframe="1h",
+        expected_rows=10,
+        expected_start=0,
+        expected_end=9,
+    )
+    assert result.passed is False
+    assert any("window ends at 7" in error for error in result.errors)
+
+
+def test_assess_quality_rejects_missing_bars_within_window() -> None:
+    from apex.backtest.panel import assess_quality
+
+    frame = _window_frame(0, 20)
+    frame = frame[frame["timestamp"] != 10]
+    result = assess_quality(
+        frame,
+        expected_timeframe="1h",
+        expected_rows=20,
+        expected_start=0,
+        expected_end=19,
+    )
+    assert result.passed is False
+    assert any("expected 20" in error for error in result.errors)
+
+
+def test_assess_quality_rejects_mismatched_symbols() -> None:
+    from apex.backtest.panel import assess_quality
+
+    frame = _window_frame(0, 10, symbols=("A", "B"))
+    result = assess_quality(
+        frame,
+        expected_timeframe="1h",
+        expected_rows=20,
+        expected_start=0,
+        expected_end=9,
+        expected_symbols=("A",),
+    )
+    assert result.passed is False
+    assert any("do not match expected" in error for error in result.errors)
+
+
+def test_panel_quality_window_slice_reports_run_window() -> None:
+    panel = _make_panel(start=0, bars=20, symbols=("A", "B"))
+    result = panel.quality(start=5, end=9)
+    assert result.passed is True
+    assert result.bars == 10  # two symbols x five bars
+    assert result.start == int(panel.timestamps[5])
+    assert result.end == int(panel.timestamps[9])
+    assert result.symbols == ("A", "B")
+
+
+def test_panel_quality_rejects_shifted_expected_window() -> None:
+    panel = _make_panel(start=1000, bars=10, symbols=("A",))
+    assert panel.quality(expected_start=0, expected_end=9).passed is False
+    assert panel.quality().passed is True
+
+
+def test_panel_quality_expected_rows_and_timeframe_contract() -> None:
+    panel = _make_panel(start=0, bars=20, symbols=("A", "B"))
+    assert panel.quality(expected_rows=40).passed is True
+    assert panel.quality(expected_rows=39).passed is False
+    assert panel.quality(start=5, end=9, expected_rows=10).passed is True
+    assert panel.quality(start=5, end=9, expected_rows=9).passed is False
+    assert panel.quality(expected_timeframe="1h").passed is True
+    assert panel.quality(expected_timeframe="4h").passed is False
+    assert panel.quality(expected_rows=True).passed is False
+    assert panel.quality(expected_rows=-1).passed is False
+
+
+def test_run_backtest_data_quality_reflects_requested_window() -> None:
+    panel = _make_panel(start=0, bars=20, symbols=("A",))
+
+    def strategy(view) -> np.ndarray:
+        return np.array([0.0])
+
+    result = run_backtest(panel, strategy, start=5, end=10)
+    assert result.data_quality["bars"] == 5
+    assert result.data_quality["start_ms"] == int(panel.timestamps[5])
+    assert result.data_quality["end_ms"] == int(panel.timestamps[9])
+    assert result.data_quality["total_rows"] == 5
+
+
 def test_data_audit_fail_closed_on_missing_fold_with_expected_ids():
     from apex.backtest.panel import assess_quality
     from apex.tournament.pipeline import _data_audit
