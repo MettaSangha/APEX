@@ -170,7 +170,8 @@ def _normalize_weights(
     if gross > risk.max_leverage:
         weights = weights * (risk.max_leverage / gross)
     if risk.max_weight < 1.0:
-        weights = np.minimum(weights, risk.max_weight)
+        # Cap each leg in absolute terms so short legs respect max_weight too.
+        weights = np.sign(weights) * np.minimum(np.abs(weights), risk.max_weight)
     # Re-check after per-asset caps; caps cannot increase leverage.
     gross = float(np.abs(weights).sum())
     if gross > risk.max_leverage:
@@ -669,7 +670,11 @@ def run_backtest(
         returns=returns_df,
         benchmark=benchmark_series.to_frame("benchmark"),
         metrics=metrics,
-        data_quality=panel.quality().as_dict(),
+        data_quality=panel.quality(
+            start=effective_start,
+            end=end - 1,
+            expected_symbols=list(symbols),
+        ).as_dict(),
         config=config,
         validation={
             "status": "NOT_RUN",

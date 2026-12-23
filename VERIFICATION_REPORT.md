@@ -3,15 +3,15 @@
 Last updated: 2026-12-04 (Haiti Standard Time, UTC-05:00)
 Repository: `C:/Users/metta/Desktop/APEX`
 Branch: `fix/a3-order-lifecycle` (not merged to main)
-Last code commit: `617612b` — "Complete A3 order lifecycle and ledger hardening"
-Prior code commits: `721c3bd` (engine result dedupe), `d92c92d` (order-ID
-  fingerprint), `29b247d` (tournament validation gaps), `809ca10` (paper
-  sell-fee sign), `793dd00` (larger 6-fold reproducibility), `b420636`
-  (1w grid), `7a38aab` (harness), `bc74a0f` (1996 evidence), `f5c7f26`
-  (load_range)
+Last code commit: `8f99145` — "Make PBO eligibility explicit and fail closed"
+Prior code commits: `617612b` (A3 order lifecycle), `721c3bd` (engine result
+  dedupe), `d92c92d` (order-ID fingerprint), `29b247d` (tournament validation
+  gaps), `809ca10` (paper sell-fee sign), `793dd00` (larger 6-fold
+  reproducibility), `b420636` (1w grid), `7a38aab` (harness), `bc74a0f`
+  (1996 evidence), `f5c7f26` (load_range)
 Last evidence commit: `c0056d1` — “Add bounded 600-bar/2-fold tournament
   repro evidence”
-Last documentation commit: `9e9d2c1`
+Last documentation commit: `9df6720`
 
 ## Full-suite results
 
@@ -21,11 +21,12 @@ Command:
 PYTHONPATH=src pytest -q -o addopts=
 ```
 
-Last full run at `617612b`: **168 passed, 2 skipped** (45.75s, rc 0).
-Earlier runs: `721c3bd` — 146/2 (26.50s, rc 0, pre-A3); `f5c7f26` — 132/2
-(25.08s); `bc74a0f` — 132/2 (28.71s, evidence-only commit); `b420636` —
-136/2 (38.87s, 1w grid). The `617612b` run adds the A3 lifecycle/ledger
-tests; focused `tests/test_data.py`: 20 passed (4.78s).
+Last full run at `8f99145`: **174 passed, 2 skipped** (51.99s, rc 0).
+Earlier runs: `617612b` — 168/2 (45.75s, rc 0, A3); `721c3bd` — 146/2
+(26.50s, rc 0, pre-A3); `f5c7f26` — 132/2 (25.08s); `bc74a0f` — 132/2
+(28.71s, evidence-only commit); `b420636` — 136/2 (38.87s, 1w grid). The
+`8f99145` run adds the T4 PBO-eligibility tests; focused
+`tests/test_data.py`: 20 passed (4.78s).
 
 ## Verified fixes and regressions
 
@@ -186,6 +187,37 @@ concern.
   legacy/new schemas; low-level `record_order` no-ops on a same-payload
   terminal row (documented, does not resurrect it).
 
+### 12. T4 PBO eligibility and fail-closed cycles
+
+- Before: `probability_of_backtest_overfitting` returned `evaluated=False`
+  for fewer than four folds, but the candidate gate used only
+  `pbo <= max_pbo`; a 2/3-fold cycle could be rejected with a generic
+  statistical/risk reason, and a fold/min_folds mismatch had no explicit
+  status. There was no cycle-level PBO eligibility field.
+- After: `_pbo_status(folds, min_folds)` returns `eligible`, `status`
+  (`EVALUABLE`/`NOT_EVALUABLE`), a `reason` naming every failed condition
+  (`fewer than 4 folds`, `fewer than min_folds (N)`), and warnings.
+  `run_cycle` records `pbo_status` and `validation` in the manifest and
+  returns them. The candidate PBO is augmented with `folds`, `min_folds`,
+  `pbo_min_folds`, and `pbo_eligible`; when not eligible, `evaluated=false`
+  and the PBO reason override. `_statistical_audit` requires both
+  `pbo.evaluated` and `pbo.pbo_eligible`, so even `max_pbo >= 1.0` cannot
+  promote a low-fold candidate. The rejection reason includes
+  `PBO not evaluable: ...` and the other failed checks.
+- Tests: `_pbo_status` boundaries (2/3, 3/3, 3/4, 4/3, 4/4) and a
+  400-bar/2-fold/min_folds=3 end-to-end cycle asserting the manifest/result
+  status, all-candidate rejection, candidate PBO `evaluated=false` /
+  `pbo_eligible=false`, and the explicit reason.
+- Verification: 6 T4 tests; full suite **174 passed, 2 skipped** (51.99s) at
+  `8f99145`.
+- Invariants: no low-fold candidate can pass PBO; the reason is explicit;
+  the cycle remains evidence-preserving and does not fabricate a PBO value.
+- Residual/uncertainties: the 3-fold/min_folds=3 end-to-end path is covered
+  by the `_pbo_status` boundary test and the same candidate code path, not a
+  separate full-cycle run; a full 3-fold cycle would be slower and did not
+  change the status logic. The 4-fold/min_folds>4 case is covered by the
+  boundary test, not end-to-end.
+
 ## Worktree isolation evidence
 
 A linked worktree proof was run at `054ce6e`: `apex_wt_verify` on
@@ -231,9 +263,26 @@ PYTHONPATH=src pytest -q -o addopts= tests/test_paper_accounting.py
 # A3 order lifecycle, tombstones, restart, rollback, and ledger guards
 PYTHONPATH=src pytest -q -o addopts= tests/test_paper_order_lifecycle.py tests/test_paper_accounting.py
 
+# T4 PBO eligibility boundaries and a fail-closed 2-fold cycle
+PYTHONPATH=src pytest -q -o addopts= tests/test_tournament_pbo.py
+
 # Tournament validation gates
 PYTHONPATH=src pytest -q -o addopts= tests/test_audit_fixes.py
 
 # 1996 evidence bundle (regenerates reports/apex_1996_evidence)
 python3 run_repro_1996.py
 ```
+## 2026-12-23 — CI gates and main protection
+
+- PR #7 run `51251429328`: ruff pass 48s, pytest pass 5m43s.
+- PR #8 run `51254141806`: ruff pass 37s, pytest pass 8m42s.
+- PR #9 run `51254149852`: ruff pass 39s, pytest pass 7m5s.
+- Branch protection on main: required checks `ruff` and `pytest (full suite)` (strict), 1 PR approval, dismiss stale reviews, conversation resolution required, no force-push/delete; `enforce_admins=false` (owner bypass).
+- Local segmented full suite: 322 total, 317 passed, 5 skipped, 0 failed/errors.
+- PR #7/#8 contain no weakened assertions; PR #9 is docs/reports only.
+
+## 2026-12-23 — PR #9 merge and PR #5/#6 decisions
+
+- PR #9 merged `4cfab28`; main CI `51259172558` green (ruff 33s, pytest 8m40s); PR CI `51257824564` green (ruff 43s, pytest 7m52s). Independent review APPROVE; admin merge used only because GitHub blocks self-review of the PR author.
+- PR #5 review BLOCK (order_from_any broken, allowlist bypass, CI-gate downgrade, merge conflicts); not merged.
+- PR #6 merge requires 14-file conflict resolution (no test files; 71 main-only / 67 branch-only commits); not merged.

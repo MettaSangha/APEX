@@ -40,6 +40,11 @@ suspected but not demonstrated; **Process** = governance/operational gap.
   migrate to `rejected` without re-classifying post-migration accepted rows;
   `record_fill` refuses duplicate/mismatched fills; malformed engine
   candidates keep unique rejection IDs. Commit `617612b`. Full suite 168/2.
+- **PBO eligibility (fixed, T4).** `run_cycle` now records an explicit
+  `pbo_status` (`folds`, `min_folds`, `pbo_min_folds`, `eligible`,
+  `status`, `reason`, `warnings`) and fails the PBO gate when PBO is not
+  evaluable. Rejection reasons name `PBO not evaluable` instead of a generic
+  statistical failure. Commit `8f99145`. Full suite 174/2.
 
 ## Leads and open risks
 
@@ -69,8 +74,8 @@ suspected but not demonstrated; **Process** = governance/operational gap.
    `AUDIT_FINDINGS.md`. A1/A2/A3/A4 are fixed; A5-A11 remain open. The audit
    was read-only and did not modify files.
 
-5. **Tournament/strategy-evaluation audit — COMPLETED.** T1/T2/T3 are fixed;
-   T4-T9 remain open (`AUDIT_FINDINGS.md`). The 2-fold/600-bar repro was
+5. **Tournament/strategy-evaluation audit — COMPLETED.** T1-T4 are fixed;
+   T5-T9 remain open (`AUDIT_FINDINGS.md`). The 2-fold/600-bar repro was
    completed at 27.31s with all candidates rejected.
 
 6. **5000-bar 6-fold determinism harness — DONE.** run1/run2 COMPLETED, the

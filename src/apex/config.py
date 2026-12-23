@@ -118,6 +118,9 @@ class Config:
     paper: PaperConfig
     risk: RiskConfig
 
+    def __post_init__(self) -> None:
+        _validate_config(self)
+
 
 def _number(mapping: dict[str, Any], key: str, section: str) -> float:
     value = _require(mapping, key, section)
@@ -130,6 +133,13 @@ def _integer(mapping: dict[str, Any], key: str, section: str) -> int:
     value = _require(mapping, key, section)
     if isinstance(value, bool) or not isinstance(value, int):
         raise ConfigError(f"[{section}].{key} must be an integer")
+    return value
+
+
+def _boolean(mapping: dict[str, Any], key: str, section: str) -> bool:
+    value = _require(mapping, key, section)
+    if not isinstance(value, bool):
+        raise ConfigError(f"[{section}].{key} must be a boolean")
     return value
 
 
@@ -159,8 +169,8 @@ def load_config(path: str | Path = "config.example.toml") -> Config:
         exchange=ExchangeConfig(
             id=str(_require(exchange, "id", "exchange")),
             market_type=str(_require(exchange, "market_type", "exchange")).lower(),
-            public_only=bool(_require(exchange, "public_only", "exchange")),
-            enable_rate_limit=bool(_require(exchange, "enable_rate_limit", "exchange")),
+            public_only=_boolean(exchange, "public_only", "exchange"),
+            enable_rate_limit=_boolean(exchange, "enable_rate_limit", "exchange"),
         ),
         data=DataConfig(
             default_symbol=str(_require(data, "default_symbol", "data")),
@@ -192,7 +202,7 @@ def load_config(path: str | Path = "config.example.toml") -> Config:
         ),
         paper=PaperConfig(
             mode=str(_require(paper, "mode", "paper")).lower(),
-            live_enabled=bool(_require(paper, "live_enabled", "paper")),
+            live_enabled=_boolean(paper, "live_enabled", "paper"),
             ledger_path=str(_require(paper, "ledger_path", "paper")),
             log_path=str(_require(paper, "log_path", "paper")),
         ),
@@ -205,7 +215,28 @@ def load_config(path: str | Path = "config.example.toml") -> Config:
         ),
     )
 
-    # Fail-closed domain checks.
+    return cfg
+
+
+def assert_safety(config: Config) -> None:
+    """Re-run the safety assertions on a loaded configuration."""
+    from .safety import assert_binanceus_spot, assert_no_credentials, assert_paper_only
+
+    assert_binanceus_spot(config)
+    assert_paper_only(config)
+    assert_no_credentials(config)
+
+
+def _validate_config(cfg: Config) -> None:
+    for section, key, value in (
+        ("exchange", "public_only", cfg.exchange.public_only),
+        ("exchange", "enable_rate_limit", cfg.exchange.enable_rate_limit),
+        ("paper", "live_enabled", cfg.paper.live_enabled),
+    ):
+        if not isinstance(value, bool):
+            raise ConfigError(f"[{section}].{key} must be a boolean")
+
+    # Domain checks, shared by load_config, direct construction, and replace().
     if cfg.app.environment != "paper":
         raise ConfigError("app.environment must be 'paper'")
     if cfg.exchange.id.lower() != "binanceus":
@@ -254,16 +285,6 @@ def load_config(path: str | Path = "config.example.toml") -> Config:
         raise ConfigError("risk.max_weight must be > 0")
 
     assert_safety(cfg)
-    return cfg
-
-
-def assert_safety(config: Config) -> None:
-    """Re-run the safety assertions on a loaded configuration."""
-    from .safety import assert_binanceus_spot, assert_no_credentials, assert_paper_only
-
-    assert_binanceus_spot(config)
-    assert_paper_only(config)
-    assert_no_credentials(config)
 
 
 __all__ = ["Config", "ConfigError", "load_config"]

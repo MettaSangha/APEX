@@ -135,6 +135,8 @@ def load_range(
     Raises :class:`DataFetchError` when the stored bars do not form a complete
     regular grid for the requested half-open range.
     """
+    if end <= start:
+        raise DataFetchError("end must be greater than start")
     frame = store.fetch(symbol, timeframe, start, end)
     assert_in_range(frame, start, end)
     expected = grid_bar_count(start, end, _timeframe_ms(timeframe))
