@@ -1,6 +1,6 @@
 # Current Status — APEX — 2026-12-23
 
-**Main:** `74cbde8` — “Merge pull request #4”
+**Main:** `2b33d77` — “Merge pull request #17”
 **Repository:** `C:/Users/metta/Desktop/APEX`
 **Scope:** Paper/research only. No live execution, credentials, capital deployment, or authorization bypasses.
 **Strategic reference:** `docs/ROADMAP.md` (ten-year/six-month; ambitions, not current capabilities).
@@ -12,12 +12,13 @@
 | #1 | `fix/config-boolean-validation` | Non-boolean safety flags rejected (`_boolean`), tests/ledger added. Merged. |
 | #10 | `docs/status-20261223` | Status/docs update. Merged. |
 | #11 | `docs/research-repro-caveats` | Corrected research caveats: single-split test-row containment, `~23s` runtime, path caveat. Merged. |
-| #12 | `fix/config-boolean-validation-20261223` | Conflict-resolved `_boolean` fix; only `config.py` conflicted, unified `_bool`→`_boolean`. Merged. |
+| #12 | `fix/config-boolean-validation-20261223` | Conflict-resolved `_boolean` fix; only `config.py` conflicted, unified the fix with main's `_boolean` validation. Merged. |
 | #13 | `security/process-isolated-exchange-fix-20261223` | BLOCK/HIGH remediation + `1w` grid fix. Merged. |
 | #14 | `docs/status-20261223b` | Current status doc (2026-12-23). Merged. |
 | #15 | `docs/status-medium-20261223` | Medium verification status. Merged. |
 | #16 | `docs/status-pr6-closed` | Records PR #6 closure; merged. |
 | #4 | `docs/trading-roadmap` | Ten-year/six-month roadmap; CI green; merged `74cbde8`. |
+| #17 | `docs/status-pr17-corrections` | Doc corrections + PR #6 extraction plan; merged `2b33d77`. |
 
 PR #5 (`security/process-isolated-exchange`) was closed as superseded by #13.
 PR #3 (`docs/ledger-reconciliation`) was closed as stale/superseded (it conflicts
@@ -56,7 +57,7 @@ merged PR #12's `58d1283` into the PR #5 fix lineage, resolving nine conflicts.
   (2026-12-21 / 2026-12-04); this file is the current record;
     `CURRENT_PR5.md` is the superseded pre-merge record.
 
-## Open / closed PRs
+## PR dispositions
 
 - #6 `apex/d1-ci-timeout` — closed 2026-12-23 as a non-merge (17 conflicts;
   would drop the ruff/300s CI gates if taken whole); assessment HOLD for
@@ -66,9 +67,14 @@ merged PR #12's `58d1283` into the PR #5 fix lineage, resolving nine conflicts.
 - #3 `docs/ledger-reconciliation` — closed 2026-12-23 as stale/superseded;
   conflicts with current main and predates the merges of #1/#11–#16. Branch
   preserved.
+- #5 `security/process-isolated-exchange` — closed 2026-12-23 as superseded
+  by PR #13; branch preserved.
 - #4 `docs/trading-roadmap` — merged 2026-12-23 at `74cbde8`; roadmap added,
   CI green. Historical one-off task-spec sections remain in the document as a
   known nit.
+- #1, #10, #11, #12, #13, #14, #15, #16, #17 — all merged.
+
+No open pull requests remain.
 
 ## Governance
 
