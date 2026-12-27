@@ -847,6 +847,7 @@ class PublicMarketDataClient:
         since = start_ms
         collected: list[tuple[int, float, float, float, float, float]] = []
         pages = 0
+        empty_attempts = 0
         last_ts: int | None = None
 
         while True:
@@ -865,13 +866,34 @@ class PublicMarketDataClient:
             )
             pages += 1
             if not rows:
-                break
+                expected_next = (
+                    last_ts + _timeframe_ms(timeframe)
+                    if last_ts is not None
+                    else start_ms
+                )
+                if expected_next >= end_ms:
+                    break
+                empty_attempts += 1
+                if empty_attempts >= 3:
+                    raise DataValidationError(
+                        f"fetch_range stalled for {symbol} {timeframe} at "
+                        f"{last_ts}: exchange returned no bars before {end_ms}"
+                    )
+                time.sleep(0.5 * empty_attempts)
+                continue
+            empty_attempts = 0
 
             if last_ts is not None:
+                expected_next = last_ts + _timeframe_ms(timeframe)
                 if rows[0][0] <= last_ts:
                     raise DataValidationError(
                         f"fetch_range pagination returned overlapping/duplicate rows "
                         f"at {rows[0][0]} (last page ended at {last_ts})"
+                    )
+                if rows[0][0] != expected_next:
+                    raise DataValidationError(
+                        f"fetch_range gap for {symbol} {timeframe}: expected "
+                        f"{expected_next}, got {rows[0][0]}"
                     )
             collected.extend(rows)
             last_ts = rows[-1][0]
