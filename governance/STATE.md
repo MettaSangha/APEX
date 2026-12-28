@@ -1,13 +1,13 @@
 # STATE — APEX (canonical)
 
-**Snapshot:** 2026-12-28 ~12:40 Haiti (UTC-05:00) / 2026-12-28T17:40Z
+**Snapshot:** 2026-12-28 ~13:20 Haiti (UTC-05:00) / 2026-12-28T18:20Z
 **Status:** LIVE as of snapshot. Re-pin before any reliance; documents go stale.
 **Legend:** FACT = observed by command in this phase; INFERENCE = derived; UNKNOWN = not determined.
 
 > Snapshot note: a commit cannot contain its own hash. This snapshot records the
-> parent commit `bdd8b42` (cost-sensitivity diagnostic); the commit that carries
-> this file is its child. Re-pin on the next snapshot rather than treating the
-> hash below as the current tip.
+> parent commit `46bff33` (sensitivity summary regeneration); the commit that
+> carries this file is its child. Re-pin on the next snapshot rather than treating
+> the hash below as the current tip.
 
 ## 1. Snapshot (FACT)
 
@@ -16,12 +16,13 @@
 | Repository | `C:/Users/metta/Desktop/APEX` |
 | Remote | `https://github.com/MettaSangha/APEX.git` |
 | Branch (checkout) | `research/net-cost-evaluation` |
-| HEAD | `bdd8b426176d050e8ee81857cb695fa94f9b82c2` (`bdd8b42`) |
+| HEAD | `46bff3301bb6fed1d4531d5a1723f78ac6604645` (`46bff33`) |
 | `main` | `2b33d77d34ee61a0592a059e90b0c17dce7c15c1` (`2b33d77`) |
 | `origin/main` | `f6c933b54b8d354d7fa7c50a92e3d363cfc972cc` (`f6c933b`, PR #18) |
 | `main` vs `origin/main` | 0 ahead / 2 behind |
-| Branch vs `origin/main` | 20 ahead / 1 behind; no upstream configured |
-| Working tree | 3 untracked entries at snapshot: `governance/`, `scripts/run_cost_sensitivity.py`, `tests/test_cost_sensitivity.py`; all integrated by this snapshot's commit |
+| Branch vs `origin/main` | 21 ahead / 0 behind (includes merge `16dd51f`) |
+| Upstream | `origin/research/net-cost-evaluation` @ `ccd31d3`; branch 1 ahead, push not performed |
+| Working tree | clean except untracked `reports/economic_sensitivity/high_cost/` (RUNNING, 0 candidates — incomplete, not a result) |
 | Stashes | none |
 | Worktrees | 17 (scratch/backup); none dirty, none checked out by this phase |
 | `.git` size | ~12 MB |
@@ -59,7 +60,12 @@ This snapshot and all governance records do not lift, reinterpret, or bypass it.
 |---|---|
 | Full test suite | 45/45 test modules pass, exit 0, executed as six segmented runs (the single-run suite exceeds the 600 s foreground cap at ~12+ min): A1 14 modules, A2 15, B1 14, `test_larger_reproducibility`, `test_t8_completion`, `test_tournament_pbo`. No failures or errors; every module covered exactly once. |
 | Proof harness tests | `tests/test_proof_acceptance.py` + `tests/test_preregistration_harness.py`: 12/12 pass, including missing/mismatched fingerprint fail-closed and frozen fold-bound binding. |
-| Cost-sensitivity tests | 4/4 pass; script compiles and `--help` works. |
+| Cost-sensitivity tests | 5/5 pass (including the incomplete-manifest regression); script compiles, `--help` works, and `--summary-only` exits 2 with the incomplete high_cost row. |
+| Pre-registration validation | `PYTHONPATH=src python3 -c "... load_preregistration"`: OK, 40,149 rows, fingerprint `sha256:2f184a5d3df77e082bc94dad2cf74a70e93ecb3228c02f0355adfd1bc6266aea`, 4 folds — the CRLF checkout fix (`ccd31d3`) keeps the frozen hash. |
+| APEX-EP-0001 re-verified | Existing base manifest evaluates NEGATIVE with 52/60 candidate checks failed against the frozen contract (no rerun). |
+| Zero-cost sensitivity | `reports/economic_sensitivity/zero_cost` committed: COMPLETED, NEGATIVE, 6 candidates, 0 admissible, 51 failed checks; fingerprint matches EP-0001; summary row records C-001, net return 1.044107, Sharpe 1.858900. |
+| High-cost sensitivity | Incomplete: manifest RUNNING, 0 candidates, no verdict. Not a result; excluded from claims. |
+| `--summary-only` | Regenerates summary.json/SENSITIVITY.md from manifests; exit 2 while high_cost is incomplete; summary shows zero_cost completed NEGATIVE and high_cost incomplete. |
 | CI lint gate | `python -m ruff check . --select E9` passes (the blocking CI gate). Full `ruff check .` reports 238 advisory findings (import sorting, modernization, complexity), none syntax; CI runs full lint advisory-only. |
 | APEX-EP-0001 | NEGATIVE (see §3): 0 admissible of 6 candidates; study checks all PASS; manifest COMPLETED; bundle committed. |
 | Governance checker (before this re-pin) | 21 checks, 2 FAIL (stale `5dae478` HEAD and a short `f6c933b` origin/main SHA), 5 WARN (legacy historical claims, non-standard status wording on four historical rows, one PENDING RUN row). Re-pinned below; the only expected delta is the one-commit self-reference lag. |
@@ -70,16 +76,16 @@ This snapshot and all governance records do not lift, reinterpret, or bypass it.
 1. **A6 promotion identity — OPEN (owner decision).** `docs/A6_PROMOTION_GATE_DECISION.md`
    documents options A (external approval reference) and B (distinct validator +
    evidence hash), recommends B, and states no selection was made. No code change.
-2. **`origin/main` commit `f6c933b` (PR #18 docs) is not merged into this branch.**
-   Local non-destructive merge is authorized by the current task but was not
-   performed; the branch remains 20 ahead / 1 behind `origin/main`.
+2. **`origin/main` commit `f6c933b` (PR #18 docs) is merged into this branch** by `16dd51f` (topology-only merge; no content delta vs the first parent). The branch is 21 ahead / 0 behind `origin/main`. Upstream `origin/research/net-cost-evaluation` exists @ `ccd31d3`; the branch is 1 ahead (`46bff33`). No push, force-push, or history rewriting was performed.
 3. **Legacy status documents are historical, not canonical:** `PROJECT_STATE.md`
    (narrative, refreshed 2026-12-28 but not the canonical live record),
    `docs/CURRENT_STATUS_20261223.md`, `docs/DEVELOPMENT_LEDGER.md`, root
    `DECISIONS.md`. Retained for lineage; `governance/` is authoritative.
-4. **Cost-sensitivity real-data run** (`reports/economic_sensitivity`) is not part
-   of this snapshot; only unit tests are recorded here.
-5. **No remote push and no upstream configured.** The branch is local-only.
+4. **Cost-sensitivity real-data run** (`reports/economic_sensitivity`): `zero_cost`
+   is COMPLETED/NEGATIVE and committed (6 candidates, 0 admissible, 51 failed
+   checks); `high_cost` is INCOMPLETE (RUNNING, 0 candidates) and is not a result.
+5. Upstream `origin/research/net-cost-evaluation` exists @ `ccd31d3`; the branch
+   is 1 ahead (`46bff33`). No push was performed (push is not authorized).
 
 ## 6. Conflicting status claims — resolution (2026-12-28)
 
@@ -92,6 +98,9 @@ This snapshot and all governance records do not lift, reinterpret, or bypass it.
 | Root `DECISIONS.md` vs `governance/DECISIONS.md` | Governance declares itself canonical since 2026-12-23 | DOCUMENT ROLE, not contradiction | Root retained as origin artifact; governance carries the canonical rows plus new decisions. |
 | "Full suite 100%" vs segmented execution | Single run > 600 s; segmented runs all exit 0 | EVIDENCE SCOPE, not failure | Recorded as segmented with per-chunk exit 0 and full module coverage; the earlier claim now states the segmentation explicitly. |
 | Proof earlier partial `RUNNING` manifest | Completed manifest NEGATIVE, bundle committed | SUPERSEDED | Partial manifest replaced by the completed run; `reports/economic_proof/REPORT.md` records NEGATIVE. |
+| `high_cost` pre-fix summary | Pre-fix `_build_row` marked a RUNNING/0-candidate manifest "completed" with a null verdict (`summary.json`/`SENSITIVITY.md`) | TOOL DEFECT (reported and fixed) | Fixed in `e557614` (require COMPLETED status + non-null verdict); summary regenerated in `46bff33` with high_cost `incomplete`. |
+| Merge `16dd51f` content | `git diff HEAD^1 HEAD` empty; the merge is topology-only | MERGE NATURE | Recorded; no conflict, no content loss. |
+| Full-suite transient `F` | Single `F` at ~45% under concurrent commits; not reproduced in clean-tree segmented runs (all exit 0) | UNCONFIRMED (not a defect) | No code change; remains unconfirmed pending a clean full-suite run. |
 
 ## 7. Next actions (scope-tagged)
 
@@ -100,6 +109,11 @@ This snapshot and all governance records do not lift, reinterpret, or bypass it.
   trading, no real capital, no secret disclosure, no override of §182.
 - **Not authorized:** remote push, force-push, destructive history rewriting, live
   trading, real-money execution, secret disclosure, overriding explicit hard holds.
+- **Next development milestone:** complete `high_cost` with an adequate runtime
+  (or an explicit scoped variant) so the sensitivity table has a second verified
+  verdict; then re-pin STATE and run the full suite once on a quiet tree.
 - **Owner decisions required:** (a) A6 option A or B; (b) whether to merge
-  `f6c933b` into `main`/this branch and whether to set an upstream; (c) disposition
-  of legacy copies and snapshot repos (O-04).
+  `f6c933b` into `main`/this branch (done on this branch) and whether to set an
+  upstream (exists @ `ccd31d3`); (c) disposition of legacy copies and snapshot
+  repos (O-04); (d) whether to push the 1-ahead branch to
+  `origin/research/net-cost-evaluation` (push not authorized).
