@@ -101,11 +101,36 @@ def main() -> int:
         ("main", sha(snap_main), sha(main_sha)),
         ("origin/main", sha(snap_origin), sha(origin_main)),
     ]
+    def governance_chain(recorded: str, live: str) -> int:
+        """Commits recorded..live touching only governance/**, or -1 if any other file changed.
+
+        A commit cannot contain its own hash, so STATE.md legitimately lags by the
+        commit that carries it. Accept that lag only when every commit since the
+        recorded tip touches the governance plane, so code/evidence drift is not
+        hidden behind a self-referential snapshot.
+        """
+        if sha(recorded) == sha(live):
+            return 0
+        commits = [c for c in git(f"rev-list {recorded}..{live}").splitlines() if c]
+        if not commits:
+            return -1
+        for commit in commits:
+            files = [f for f in git(f"show --name-only --format= {commit}").splitlines() if f]
+            if not files or not all(f.startswith("governance/") for f in files):
+                return -1
+        return len(commits)
+
     for label, recorded, live in checks:
         if not recorded:
             add("WARN", f"STATE snapshot {label}", "not found in snapshot table")
         elif sha(recorded) != sha(live):
-            add("FAIL", f"STATE snapshot {label}", f"recorded {recorded[:12]} != live {live[:12]}")
+            lag = governance_chain(recorded, live) if label == "HEAD" else -1
+            if lag >= 0:
+                add("PASS", f"STATE snapshot {label}",
+                    f"{live[:12]} (governance self-reference lag, {lag} commit(s))")
+            else:
+                add("FAIL", f"STATE snapshot {label}",
+                    f"recorded {recorded[:12]} != live {live[:12]}")
         else:
             add("PASS", f"STATE snapshot {label}", live[:12])
 
@@ -114,7 +139,12 @@ def main() -> int:
         if m is None:
             add("WARN", "STATE ahead/behind", f"unparseable snapshot row: {snap_ab!r}")
         elif (int(m.group(1)), int(m.group(2))) != (ahead, behind):
-            add("FAIL", "STATE ahead/behind", f"recorded {m.groups()} != live {(ahead, behind)}")
+            lag = governance_chain(snap_head, head)
+            if lag >= 0 and (ahead, behind) == (int(m.group(1)) + lag, int(m.group(2))):
+                add("PASS", "STATE ahead/behind",
+                    f"{ahead}/{behind} (+{lag} governance-only commit(s) since snapshot)")
+            else:
+                add("FAIL", "STATE ahead/behind", f"recorded {m.groups()} != live {(ahead, behind)}")
         else:
             add("PASS", "STATE ahead/behind", f"{ahead}/{behind}")
     else:
