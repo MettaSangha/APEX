@@ -1,0 +1,7 @@
+# Pinned analysis stack for the frozen pre-registration (APEX-EP-0001).
+# panel.provenance["fingerprint"] is a hash of the normalized OHLCV CSV and is
+# sensitive to pandas/numpy formatting behavior. CI and local analysis use
+# these versions; upgrading them requires re-freezing the pre-registration
+# fingerprint and re-running the proof.
+numpy==2.4.4
+pandas==3.0.2

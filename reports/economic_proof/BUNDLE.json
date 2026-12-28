@@ -1,0 +1,52 @@
+{
+  "bundle_sha256": "4fe876938ae505c08ba0807fbd1ac6c44e3e599242a7e6721195d8ee0ddc8a74",
+  "file_count": 9,
+  "files": [
+    {
+      "bytes": 24231,
+      "path": "acceptance.json",
+      "sha256": "dbc185657aa6899b01862abd834d5edef78179f31b38bc591497e2b12c296f85"
+    },
+    {
+      "bytes": 3138443,
+      "path": "EP-0001-20261228\\candidates.json",
+      "sha256": "73422837116213992b642a6e22f2a05a38fc282e4505ab9c8d77d917efd9d082"
+    },
+    {
+      "bytes": 1616875,
+      "path": "EP-0001-20261228\\evidence\\candidate_metrics.jsonl",
+      "sha256": "065f5fc5f223e1ba273e2f02de3cb39999481d73395a34a9e0e07428648a6496"
+    },
+    {
+      "bytes": 2,
+      "path": "EP-0001-20261228\\evidence\\coverage_rejections.json",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "bytes": 822,
+      "path": "EP-0001-20261228\\evidence\\events.jsonl",
+      "sha256": "8a556aa76415bb15834dddab9601ca4600d99b6ef0677bc271c27e39974e7dff"
+    },
+    {
+      "bytes": 877,
+      "path": "EP-0001-20261228\\evidence\\fold_results.jsonl",
+      "sha256": "ad7101f0a57f42ebc1b1933b9258c829dc6da8d947e4040b4af96f79a8ed0174"
+    },
+    {
+      "bytes": 2,
+      "path": "EP-0001-20261228\\evidence\\rejected_candidates.json",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "bytes": 5358866,
+      "path": "EP-0001-20261228\\manifest.json",
+      "sha256": "297d7bc4c3c23ada15e137d2c27e739e3aa91fb769154f48169ab76ca2c34742"
+    },
+    {
+      "bytes": 1820,
+      "path": "REPORT.md",
+      "sha256": "395965560c895e410baa51e6812c2671a1c9c81a674c39b199a7b5a6f7ee9d26"
+    }
+  ],
+  "root": "C:\\Users\\metta\\Desktop\\APEX\\reports\\economic_proof"
+}

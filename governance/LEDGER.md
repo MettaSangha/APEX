@@ -1,0 +1,78 @@
+# LEDGER — APEX (canonical, append-only)
+
+**Status:** Canonical work ledger, established 2026-12-23. `docs/TASK_LEDGER.md` and
+`docs/DEVELOPMENT_LEDGER.md` remain as origin artifacts and are not modified.
+**Rules:** Append-only. New rows for corrections. Every row: ID, workstream, agent,
+branch, SHA, status, evidence (command/exit/count/SHA), source, date. Status is one
+of PROPOSED / AUTHORIZED / IMPLEMENTED / TESTED / VERIFIED / COMMITTED / PUBLISHED /
+BLOCKED / OPEN. A row is never edited; supersede it with a new row.
+
+## 1. Work packages (migrated, not authoritative)
+
+Source: `docs/TASK_LEDGER.md` (2026-12-21) unless noted. Statuses are as recorded
+there; where that record conflicts with another, the conflict is noted.
+
+| WP | Scope | Owner | Status | Evidence | Source |
+|---|---|---|---|---|---|
+| WP1 | Inventory Git state, branches, worktrees, uncommitted work | Lead | VERIFIED (at 2026-12-21) | `git status`, `worktree list`, ancestry checks | TASK_LEDGER |
+| WP2 | Repair broken test indentation (3 A5 tests nested/non-collected) | Lead | VERIFIED | `py_compile`; 14 tests; mutation check fails 3 on old code | TASK_LEDGER |
+| WP3 | A5 exposure-cap fix | Lead | VERIFIED + MERGED | `7a51852`; merge `7aff832`; 3 regression tests | TASK_LEDGER |
+| WP4 | Merge T6 (`af6d396`/`0c721bf`) | Lead | VERIFIED + MERGED | `c1e27ca`; 13/13 PBO; manual 3-way resolution | TASK_LEDGER |
+| WP5 | Merge T7 docs commit `513266d` | Lead | VERIFIED + MERGED | `fd9ec85`; docs-only, clean | TASK_LEDGER |
+| WP6 | T9 independent review + variance-aware DSR | Lead | VERIFIED + MERGED | `6e003c1`; merge `7266afe`; parity 1e-12; review doc | TASK_LEDGER |
+| WP7 | Full test suite | Lead | VERIFIED segmented; single unbroken record not captured | Segmented 100% exit 0; baseline doc | TASK_LEDGER / `docs/BASELINE_2026-12-21.md` |
+| WP8 | Documentation reconciliation | Lead | PARTIAL — reconciliation ongoing | Multiple docs; some still stale (see STATE §6) | TASK_LEDGER / `PROJECT_STATE.md` |
+| WP9 | Task ledger / dependency map | Lead | SUPERSEDED by this file (origin retained) | This file | TASK_LEDGER |
+| WP10 | A7/A11 resolution | Lead | VERIFIED + MERGED | `b251d79`; merge `bad83ac`; focused 47/47 | TASK_LEDGER |
+| WP10b | A6 resolution | Lead | OPEN (owner decision) | `docs/A6_PROMOTION_GATE_DECISION.md` | TASK_LEDGER |
+| WP11 | Data-window validation + integration coverage | Lead | VERIFIED (boundary + stubbed); live-network opt-in | `4fad9fd`/`1804c87`; `539eb6f`/`c6c8adc` | TASK_LEDGER |
+| WP12 | Independent T8/T7 re-review | Lead | VERIFIED for `main` @ `91dafb5` only | `docs/T7_T8_REVIEW.md`; 15/15 and 14/14 on that scope | TASK_LEDGER / review doc |
+
+**Conflict note:** TASK_LEDGER's Open risks says T7/T8 re-review is complete, while
+its WP12 and `NEXT_ACTIONS.md` say "not started." Resolution (Phase 4): the review
+artifact exists, but is scoped to `91dafb5`; later tournament change `dd7e8f3` is
+import/lint only. Treat re-review as **verified for `91dafb5`, not for `f6c933b`**,
+and record the difference rather than declaring the concern closed.
+
+## 2. Event log (append-only; this phase)
+
+| ID | WS | Agent | Branch | SHA | Status | Evidence | Source | Date |
+|---|---|---|---|---|---|---|---|---|
+| E-001 | INFRA | Lead | `research/net-cost-evaluation` | `5dae478e10c543934269aa4746d2ad15c3ae1d3` | VERIFIED (backup) | Bundle `all-refs.bundle` verified "complete history"; 469 files copied; `MANIFEST.txt` written | Phase 0 | 2026-12-23 |
+| E-002 | GOV | Lead | same | same | IMPLEMENTED (records) | Added `governance/GOVERNANCE.md`, `STATE.md`, `DECISIONS.md`, `AUTHORIZATIONS.md`, `LEDGER.md`, `HANDOFF.md` (additive) | Phase 1–3 | 2026-12-23 |
+| E-003 | GOV | Lead | same | same | IMPLEMENTED (checker) | Added `governance/check_governance.py` (read-only, stdlib) | Phase 4 | 2026-12-23 |
+| E-004 | GOV | Lead | same | same | PENDING RUN | Checker execution result appended after run | Phase 4 | 2026-12-23 |
+| E-005 | GOV | Lead | same | `5dae478e10c543934269aa4746d2ad15c3ae1d3` | VERIFIED | Checker 2026-12-23: 21 checks, 2 FAIL (stale HEAD, short origin/main SHA), 5 WARN | `governance/check_governance.py` | 2026-12-23 |
+| E-006 | EXEC | Lead | same | `205489c32a08030558cd8b308dc928258a5cbd13` | TESTED | Volume-based participation, atomic net orders, deferral, residual exposure; 3 golden 1996 Sharpes updated; module passes in segmented suite | commit `205489c`; pytest A1 | 2026-12-28 |
+| E-007 | DATA | Lead | same | `01fd85c` | TESTED | `on_gap=report` stops and reports an incomplete range instead of truncating; `on_gap=raise` fails closed; module passes | commit `01fd85c`; pytest A1 | 2026-12-28 |
+| E-008 | PROOF | Lead | same | `c35c225` / `8b5c9c1` | IMPLEMENTED | Pre-registration loader/validator and acceptance evaluator; frozen 40,149-row panel and fetch manifest committed | commits; `proof/data/` | 2026-12-28 |
+| E-009 | PROOF | Lead | same | `32e7515` / `839629c` / `dfe8544` | VERIFIED | Frozen cost/risk binding and unknown-key rejection; runner pins checkout and passes frozen fold bounds; evaluator binds frozen fingerprint and fails closed when absent; 12/12 harness tests pass | commits; pytest A2 | 2026-12-28 |
+| E-010 | PROOF | Lead | same | `d2b9c02` | COMMITTED | APEX-EP-0001 NEGATIVE: 6 candidates, 0 admissible, 52/60 candidate checks failed; manifest COMPLETED; manifest/candidates/evidence/bundle committed | `reports/economic_proof/` | 2026-12-28 |
+| E-011 | DOCS | Lead | same | `5675995` / `a665155` / `6485d53` / `4b2f1c7` | COMMITTED | `PROJECT_STATE.md`, `NEXT_ACTIONS.md`, `KNOWN_ISSUES.md` updated with the execution model, proof harness, segmented-suite evidence, and the NEGATIVE result | commits | 2026-12-28 |
+| E-012 | TOOLS | Lead | same | this commit | COMMITTED | Cost-sensitivity diagnostic plus 4 passing tests; base pre-registration never modified | `scripts/run_cost_sensitivity.py`, `tests/test_cost_sensitivity.py` | 2026-12-28 |
+| E-013 | GOV | Lead | same | this commit | COMMITTED | `governance/` integrated: STATE re-pin, D-014–D-020, O-02 resolved, E-005 result, this row | `governance/` | 2026-12-28 |
+
+No commit, push, merge, deletion, or overwrite occurred during the 2026-12-23 phase
+recorded above. On 2026-12-28 the branch advanced through the commits in E-006–E-013;
+the working tree was clean at the snapshot except for the entries integrated by
+E-012/E-013.
+
+## 3. Legacy ledger material (preserved, not merged)
+
+- `docs/DEVELOPMENT_LEDGER.md`: historical cycle records (2026-12-17/19) plus a
+  2026-12-23 status snapshot that points to `docs/CURRENT_STATUS_20261223.md` and
+  labels itself historical. Retained.
+- `S182_APEX_Review_2026-12-05/PROGRESS_LEDGER.md` and
+  `APEX_E1_2026-12-05/PROGRESS_LEDGER.md`: sibling ledgers (22 KB/31 KB) covering
+  iterations and observations. Not reviewed in Phases 0–4 (`UNKNOWN`); preserved.
+- `APEX-muse-transfer`: separate clean repository, not a ledger of this repo; lineage
+  unproven (`UNKNOWN`); preserved.
+
+## 4. Ledger rules
+
+1. Rows are append-only; corrections reference the corrected ID.
+2. No status without evidence. No evidence, no row.
+3. SHA is the commit the row describes, not the branch head unless stated.
+4. Migration rows carry `Source` and are not treated as new observations.
+5. The checker validates ID uniqueness, required columns, status vocabulary, and that
+   the snapshot in `STATE.md` matches live git.

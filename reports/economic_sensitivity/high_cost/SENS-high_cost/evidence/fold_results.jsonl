@@ -1,0 +1,4 @@
+{"baseline_test_sharpe": 1.7814369646798671, "fold_id": 1, "selection": "V-002-03", "test_sharpe": -0.6294085135672576, "test_total_return": -0.03324814905962803, "test_trades": 21, "train_sharpe": 2.4716411357448025}
+{"baseline_test_sharpe": -1.6476182278689442, "fold_id": 2, "selection": "V-002-03", "test_sharpe": -3.1639628244111813, "test_total_return": -0.20586534276787005, "test_trades": 79, "train_sharpe": 2.2758179377829917}
+{"baseline_test_sharpe": -0.33608858071247466, "fold_id": 3, "selection": "V-002-03", "test_sharpe": -4.500294391009542, "test_total_return": -0.20104376227775433, "test_trades": 69, "train_sharpe": 1.7808102923061109}
+{"baseline_test_sharpe": 4.031915401617877, "fold_id": 4, "selection": "V-002-03", "test_sharpe": -1.6126224239529827, "test_total_return": -0.03260627488856149, "test_trades": 9, "train_sharpe": 1.5117117437867114}

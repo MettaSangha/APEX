@@ -62,6 +62,12 @@ walk-forward folds. It never uses future data in a training row.
   turnover limits, cost-aware accounting, and portfolio constraints.
 - **Paper execution:** simulated order lifecycle, limit/market fills, fees and
   slippage, positions/cash, and reconciliation. No live path exists.
+- **Pre-registered proof:** frozen contract (data hash, row counts, fold grid,
+  fingerprint) with a fail-closed evaluator, a content-addressed result bundle,
+  and a NEGATIVE/APEX-EP-0001 record on real data.
+- **Cost sensitivity:** reruns the frozen study under alternative cost presets
+  with isolated outputs; the base pre-registration is never modified or
+  re-thresholded.
 - **API/dashboard:** local read-only REST surface and embedded dashboard served
   by `apex api`.
 
@@ -73,6 +79,7 @@ src/apex/
   config.py   fail-closed TOML validation and safety assertions
   data/       public adapter, pipeline, local SQLite store
   research/   features, labels, datasets, purged splits, model report
+  proof/      frozen pre-registration and acceptance evaluation
   registry.py experiment and run records
   validation.py statistical validation and multiple-testing
   risk_engine.py tail, exposure, correlation, and regime risk
@@ -80,7 +87,11 @@ src/apex/
   paper/      simulated order lifecycle and ledger reconciliation
   api.py      local read-only API and dashboard
   cli.py      documented commands
+scripts/
+  run_economic_proof.py   frozen study runner + bundle
+  run_cost_sensitivity.py alternative-cost diagnostic
 tests/        unit, regression, integration, and end-to-end tests
+governance/   canonical state, decisions, ledger, authorizations, handoff
 ```
 
 ## Reproducibility
@@ -98,10 +109,13 @@ happens automatically from a favorable metric.
 pytest -q
 ```
 
-The suite covers regressions in multi-asset signals, benchmark construction,
-equity-curve indexing, rebalancing tolerance, validation math, risk calculations,
-portfolio accounting, paper fills/reconciliation, API responses, and a synthetic
-end-to-end workflow.
+The suite contains 491 collected tests across 45 modules and covers regressions in
+multi-asset signals, benchmark construction, equity-curve indexing, rebalancing
+tolerance, validation math, risk calculations, portfolio accounting, paper
+fills/reconciliation, API responses, proof-contract binding, cost sensitivity,
+and a synthetic end-to-end workflow. The full run is long-running (roughly 12+ minutes),
+so it is executed in segmented runs with every module covered exactly once;
+each segment must exit 0.
 
 ## Limitations
 

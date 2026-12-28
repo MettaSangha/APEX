@@ -1,0 +1,27 @@
+{
+  "presets": [
+    {
+      "best_candidate": "C-001",
+      "best_net_return": 1.0441071983958214,
+      "best_sharpe": 1.8589002198920086,
+      "failed_checks": 51,
+      "n_candidates": 6,
+      "preset": "zero_cost",
+      "reused": true,
+      "status": "completed",
+      "verdict": "NEGATIVE"
+    },
+    {
+      "best_candidate": "C-006",
+      "best_net_return": 0.0,
+      "best_sharpe": 0.0,
+      "failed_checks": 51,
+      "n_candidates": 6,
+      "preset": "high_cost",
+      "reused": true,
+      "status": "completed",
+      "verdict": "NEGATIVE"
+    }
+  ],
+  "study_id": "APEX-EP-0001"
+}

@@ -1,11 +1,13 @@
 # PROJECT_STATE — APEX
 
-Last updated: 2026-12-21 (Haiti Standard Time, UTC-05:00)
+Last updated: 2026-12-28 (Haiti Standard Time, UTC-05:00)
 Repository: `C:/Users/metta/Desktop/APEX`
-Branch: `main`
-HEAD: `7266afe` — Merge T9 variance-aware DSR (merge of `6e003c1`)
-Parent chain: `fd9ec85` (T7) ← `c1e27ca` (T6) ← `7aff832` (A5) ← `2d65bc2`
-(T5–T8 integration).
+Branch: `research/net-cost-evaluation`
+HEAD: `d2b9c02` — proof(economic): APEX-EP-0001 real-data result + bundle
+
+The 2026-12-21 section below describes `main` at `7266afe` and is historical.
+Current development is on `research/net-cost-evaluation`, which is **not merged
+to `main`**; its commits and verification are recorded at the end of this file.
 
 The repository is a local, paper-trading-only quantitative research harness:
 data ingestion, panel quality gates, tournament/research cycles, backtesting,
@@ -113,3 +115,153 @@ in this environment; the segmented runs above are the verification record.
 - Main protection enabled: PR required, status checks `ruff` + `pytest (full suite)` strict, 1 approval, dismiss stale, conversation resolution required, no force-push/delete; `enforce_admins=false` preserves owner emergency authority.
 - Old PR triage: #5 security/process-isolated gateway (30 files, green 3.11/3.12) and #6 hardening chain (56 files, green 3.11/3.12) are substantive holds, not stale; #6's CI/timeout portion is superseded by #7/#8 but the branch has unique hardening. #4 is a small docs PR with no checks. No closes/merges without review/owner input.
 - Local full suite remains green: 322 collected, 317 passed, 5 skipped, 0 failed/errors (five segments).
+
+## 2026-12-28 — execution model, data adapter, and economic proof (current branch)
+
+Current branch: `research/net-cost-evaluation` @ `d2b9c02`. **Not merged to
+`main`** (main remains at the 2026-12-21 baseline `7266afe`). The work below
+is on this branch and should reach `main` only through PR + CI + review.
+
+### Commits on this branch (newest first)
+
+| Commit | Change |
+|---|---|
+| `d2b9c02` | `proof(economic)`: APEX-EP-0001 real-data result and content-addressed bundle |
+| `dfe8544` | `fix(proof)`: compare the data fingerprint to frozen metadata; fail closed when absent |
+| `839629c` | `fix(proof)`: pass the frozen fold bounds; pin the runner to this checkout |
+| `06d6fa6` | `chore(repo)`: ignore IDE metadata, SQLite sidecars, generated smoke artifacts |
+| `086cc38` | `fix(tools)`: pin the proof runner to this checkout's source tree |
+| `32e7515` | `fix(tournament)`: honor frozen cost/risk config instead of hardcoded defaults |
+| `8b5c9c1` | `data(data)`: freeze the economic-proof panel and fetch manifest |
+| `c35c225` | `feat(proof)`: freeze the pre-registration and return the full contract from the loader |
+| `01fd85c` | `fix(data)`: honor `on_gap=report` instead of truncating the fetch as a stall |
+| `205489c` | `fix(backtest)`: enforce volume-based participation and defer unfilled orders |
+| `855e08f` | `test`: pin pytest to this checkout's source tree |
+
+### What changed
+
+- **One execution path.** `CostModel.execute(desired_quantity, price, bar_volume,
+  side)` returns a `FillPlan`; the engine applies it atomically in
+  `_ExecutionBook._apply` as a single net order per bar. A capped order changes
+  no position and pays no cost; it is retried on the next bar. A flip is one
+  order charged once with the new sign. `rebalance_symbols` returns the
+  realized position, and `run_backtest` reports `liquidation_residual` instead
+  of pretending the book is flat.
+- **Volume-based liquidity.** Participation is order notional / bar notional.
+  `equity` remains a call-site argument but no longer gates fills; the old
+  impact model scaled with account size, so any order "fit".
+- **Exit side.** Long exits sell, short exits buy (`tests/test_cost_exit_side.py`).
+- **Synthetic data defaults.** `synthetic_bars` volume default is 1e6 (was 10),
+  which previously filled everything, exploded equity, and triggered an
+  `OverflowError` in the Sharpe/tail path. The cap now binds only when it should.
+- **Data pagination.** An empty page before the range end is no longer treated
+  as a stall when `on_gap="report"`/`"allow"`; the fetch stops and final
+  validation marks the range incomplete with an explicit gap. `on_gap="raise"`
+  still retries then raises.
+- **Pre-registration contract.** `load_preregistration` returns
+  `{**prereg, **resolved}` (previously metadata only, dropping `study_id` and
+  the acceptance thresholds), and validates SHA-256, row counts, 4 fold bounds,
+  and contiguity. Synthetic data is rejected as market evidence.
+- **Tournament config.** `run_cycle` reads `cost_model`/`risk_config` from the
+  config, validates them against known fields, applies them, records the
+  effective values, and binds them into the research identity. Unknown/typo'd
+  keys raise `BacktestError` instead of silently ignoring the difference.
+- **Proof harness.** `scripts/run_economic_proof.py` pins this checkout,
+  validates the frozen pre-registration, runs the tournament with that exact
+  config, evaluates acceptance, writes a report and a `BUNDLE.json` with a
+  SHA-256 per artifact, and exits 0 only for `POSITIVE`/`POSITIVE_MULTI`.
+  The evaluator compares the manifest fingerprint to the frozen panel and
+  fails closed when neither has one.
+
+### Verification (this branch)
+
+| Check | Result |
+|---|---|
+| `tests/test_pipeline_cost_config.py` | 4/4 (manifest records cost/risk, results change with cost, risk keys accepted, typo'd keys rejected) |
+| `tests/test_execution_model.py` | 6/6 (zero-volume deferral, oversized deferral, deferred order leaves position/equity/cost unchanged, impact scales with volume, residual exposure on liquidation, atomic flip) |
+| `tests/test_cost_exit_side.py` | 2/2 (long exit sells, short exit buys) |
+| `tests/test_preregistration_harness.py` | 5/5 (contract, tamper, row count, fold boundary, non-contiguous) |
+| `tests/test_proof_acceptance.py` | 7/7 (fingerprint binding, fail-closed, fallback) |
+| `tests/test_import_integrity.py` | 3/3 |
+| `tests/test_tournament_pbo.py` | 14/14 (6m28s wall) |
+| Full suite (all tests, including PBO) | 100%, exit 0 (`full_final.log`: reaches the 100% line, `EXIT=0`; no summary line captured). Older logs showing `test_fetch_range_gap_reports_and_can_raise` failing predate `01fd85c`; that test passes now. |
+| Golden Sharpe | `test_backtest_regressions.py` updated 8.48673449660157 -> 8.549196046322438 for the new execution model (documented model change) |
+
+### Economic proof APEX-EP-0001 (real data)
+
+- **Panel:** `proof/data/panel_20250219_20260831.csv`, 40,149 rows (3 symbols,
+  1h, 2025-02-19T13:00:00Z -> 2026-08-31T04:00:00Z), file SHA-256
+  `eb29d1a5638153f3c21772e992bb04e2c769045f6b84940991ba7e019b84629d`;
+  manifest content fingerprint `sha256:2f184a5d3df77e082bc94dad2cf74a70e93ecb3228c02f0355adfd1bc6266aea`.
+- **Protocol:** 4 expanding folds `[2000,5335],[5335,8670],[8670,12005],[12005,13383]`;
+  6 candidates; cost model with `max_participation` 0.01; 500 bootstrap
+  resamples; DSR gate 0.95; PBO max 0.5; at least 3 positive folds; minimum
+  fold Sharpe -0.5.
+- **Result:** **NEGATIVE**. Manifest `COMPLETED`; 6 candidates; 60 candidate
+  checks: 13 passed, 52 failed, 0 not evaluable. All study checks pass
+  (manifest status, data audit, data fingerprint, fold bounds, research
+  universe 6/6 expected).
+- **Candidate detail:** C-001 +30.1% net (sharpe 0.779) but fails confidence,
+  DSR (0.162), PBO (1.0, not evaluated), multiple testing, risk (stress Sharpe
+  0.59, max DD -0.381), adversarial (not survived), fold consistency (2/4
+  positive, min fold -1.593) and lifecycle (REJECTED). C-002 -27.4%, C-003
+  +11.5%, C-004 -34.0%, C-005 -18.3%, C-006 0.0%.
+- **Interpretation:** several candidates show positive net OOS returns, but
+  none survives multiple-testing, DSR, PBO, fold consistency and risk gates.
+  This is a legitimate negative result, not a harness failure: the runner
+  writes the report/bundle and exits 1 for NEGATIVE.
+- **Evidence:** `reports/economic_proof/REPORT.md`, `acceptance.json`,
+  `BUNDLE.json` (per-file SHA-256), and `EP-0001-20261228/{manifest.json,
+  candidates.json, evidence/}`.
+- **Reproducibility:** the proof was re-run end-to-end after the harness fixes;
+  it reproduced the same NEGATIVE verdict and identical candidate metrics
+  (only registry run IDs/timestamps differ). The committed bundle is the
+  completed run.
+
+### Cost-sensitivity diagnostic (2026-12-28)
+
+- `scripts/run_cost_sensitivity.py` + `tests/test_cost_sensitivity.py` (5/5):
+  runs the frozen EP-0001 protocol under `zero_cost` and `high_cost` presets
+  (fee/spread/slippage/impact scaled, `max_participation` held at 0.05), each
+  with its own variant, registry, output root, and bundle. The base
+  pre-registration is never modified; completed scenarios are reused (resume).
+  Exit 0 when the table is written, 2 if a scenario fails.
+- Real sweep on EP-0001 (4 folds, 500 bootstrap) could not be completed in
+  this runtime: background jobs are reaped and a 4-fold preset exceeds the
+  600s foreground cap (the partial zero_cost manifest was `RUNNING` and was
+  removed).  The harness itself is verified (5/5, including resume) and a
+  reduced-scale smoke with the real runner completed `zero_cost` (best C-001
+  +34.5%, still NEGATIVE on a loosened 2-fold prereg — not an EP-0001 result).
+  Run the full sweep with:
+  `python3 scripts/run_cost_sensitivity.py --base proof/prereg/APEX-EP-0001.json
+  --presets zero_cost,high_cost --out reports/economic_sensitivity`
+  in a runtime that keeps long jobs alive.
+
+### Known issues added by this work
+
+- Branch pushed; **PR #19** CI green (ruff + full suite on 3.14/3.11/3.12)
+  after fixing a platform-dependent panel fingerprint (`to_csv` line ending:
+  CRLF on Windows vs LF on Linux) and the panel checkout line endings.
+  Ready for review/merge; not merged pending independent/owner approval.
+- Independent delegated review was unavailable: three attempts failed on the
+  nemotron provider (HTTP 404 / interrupt). A direct read-only review of
+  `da0ff1c..HEAD` found no BLOCKER/MAJOR: the engine call site unpacks the new
+  `(cost, current)` tuple, the runner exits 0 only for POSITIVE/POSITIVE_MULTI,
+  and the bundle hashes every artifact except itself. PR #19 still needs an
+  independent/owner approval before merge.
+- Full EP-0001 cost sweep is blocked by the runtime: background jobs are
+  reaped and the 600s foreground cap is shorter than a 6-fold preset. A fresh
+  attempt (`reports/economic_sensitivity_20261228b`) left a RUNNING manifest
+  after ~2 min; there are no completed zero/high manifests under the new
+  engine. The pre-existing `reports/economic_sensitivity` outputs are stale
+  (pre-engine) and were preserved, not deleted.
+
+- The 1996 and larger evidence reports (`reports/apex_1996_evidence`,
+  `reports/apex_larger_evidence`) were produced under the old execution model
+  and are stale relative to the engine. Regenerate or label them before
+  citation. The EP-0001 bundle is current.
+- `reports/economic_proof/` artifacts carry CRLF (committed as such); the
+  bundle hashes match the committed bytes. Normalizing line endings requires
+  regenerating the bundle.
+- `research/net-cost-evaluation` is not merged to `main`; the execution model
+  changes the golden Sharpe, so the merge needs PR + CI + review.

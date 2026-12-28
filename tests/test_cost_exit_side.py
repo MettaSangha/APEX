@@ -13,19 +13,15 @@ from apex.backtest.engine import CostModel, RiskConfig, run_backtest, synthetic_
 
 def _record_cost_sides(monkeypatch) -> list[int]:
     calls: list[int] = []
-    original = engine._cost_components
+    original = engine.CostModel.execute
 
-    def wrapper(cost_model, *, price, quantity, side, equity):
+    def wrapper(cost_model, desired_quantity, open_price, bar_volume, side):
         calls.append(int(side))
-        return original(
-            cost_model,
-            price=price,
-            quantity=quantity,
-            side=side,
-            equity=equity,
-        )
+        # Large volume keeps impact ~0 so this test isolates side accounting,
+        # not the liquidity cap.
+        return original(cost_model, desired_quantity, open_price, bar_volume, side)
 
-    monkeypatch.setattr(engine, "_cost_components", wrapper)
+    monkeypatch.setattr(engine.CostModel, "execute", wrapper)
     return calls
 
 

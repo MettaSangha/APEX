@@ -706,12 +706,19 @@ class PanelView:
 
 
 def fingerprint_bars(bars: pd.DataFrame) -> str:
-    """Stable, content-based fingerprint for normalized OHLCV data."""
+    """Stable, content-based fingerprint for normalized OHLCV data.
+
+    The serialized payload uses CRLF line endings explicitly so the fingerprint
+    does not depend on the host OS's default line separator (and therefore on
+    the platform running the proof).
+    """
     normalized = normalize_bars(bars)
     canonical = normalized[
         ["symbol", "timeframe", "timestamp", "open", "high", "low", "close", "volume"]
     ].sort_values(["symbol", "timestamp"], kind="mergesort")
-    payload = canonical.to_csv(index=False, float_format="%.10f").encode("utf-8")
+    payload = canonical.to_csv(
+        index=False, float_format="%.10f", lineterminator="\r\n"
+    ).encode("utf-8")
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
@@ -725,12 +732,15 @@ def synthetic_bars(
     drift: float = 0.0002,
     volatility: float = 0.01,
     mean_reversion: float = 0.0,
-    volume: float = 10.0,
+    volume: float = 1_000_000.0,
 ) -> pd.DataFrame:
     """Generate a deterministic, explicitly synthetic OHLCV frame.
 
     Synthetic rows are useful for tests and pipeline smoke runs.  They are not
-    market evidence and are labeled as such in every backtest report.
+    market evidence and are labeled as such in every backtest report.  The
+    default volume is large relative to account size so the participation cap
+    does not bind in ordinary unit tests; liquidity-constrained cases pass an
+    explicit small volume.
     """
     if bars <= 0:
         raise BacktestDataError("bars must be positive")
