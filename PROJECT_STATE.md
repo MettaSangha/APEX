@@ -213,6 +213,10 @@ is on this branch and should reach `main` only through PR + CI + review.
 - **Evidence:** `reports/economic_proof/REPORT.md`, `acceptance.json`,
   `BUNDLE.json` (per-file SHA-256), and `EP-0001-20261228/{manifest.json,
   candidates.json, evidence/}`.
+- **Reproducibility:** the proof was re-run end-to-end after the harness fixes;
+  it reproduced the same NEGATIVE verdict and identical candidate metrics
+  (only registry run IDs/timestamps differ). The committed bundle is the
+  completed run.
 
 ### Known issues added by this work
 
