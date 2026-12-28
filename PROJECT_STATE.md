@@ -249,6 +249,12 @@ is on this branch and should reach `main` only through PR + CI + review.
   `(cost, current)` tuple, the runner exits 0 only for POSITIVE/POSITIVE_MULTI,
   and the bundle hashes every artifact except itself. PR #19 still needs an
   independent/owner approval before merge.
+- Full EP-0001 cost sweep is blocked by the runtime: background jobs are
+  reaped and the 600s foreground cap is shorter than a 6-fold preset. A fresh
+  attempt (`reports/economic_sensitivity_20261228b`) left a RUNNING manifest
+  after ~2 min; there are no completed zero/high manifests under the new
+  engine. The pre-existing `reports/economic_sensitivity` outputs are stale
+  (pre-engine) and were preserved, not deleted.
 
 - The 1996 and larger evidence reports (`reports/apex_1996_evidence`,
   `reports/apex_larger_evidence`) were produced under the old execution model

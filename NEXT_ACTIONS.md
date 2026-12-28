@@ -46,20 +46,17 @@ commercial/financial actions remains active.
    behavior change (golden Sharpe) and the proof harness. Merge only after
    independent/owner approval (branch protection); the delegated reviewer
    provider is down (HTTP 404), and a direct review found no BLOCKER/MAJOR.
-2. **Regenerate or retire the 1996/larger evidence** under the new execution
+2. **Run the full EP-0001 cost sensitivity sweep** (`zero_cost`, `high_cost`)
+   under a runtime that supports long jobs without reaping; the current runtime
+   reaps background jobs and the 600s foreground cap is shorter than a 6-fold
+   preset. A fresh attempt left a RUNNING manifest with no completed result;
+   rerun with `--no-resume` if the partial manifest interferes. This produces
+   the first real cost-sensitivity evidence under the new execution model.
+3. **Regenerate or retire the 1996/larger evidence** under the new execution
    model; the old reports are stale relative to the engine.
-3. **Follow-up study (APEX-EP-0002)** if the owner wants to pursue a signal:
+4. **Follow-up study (APEX-EP-0002)** if the owner wants to pursue a signal:
    freeze a new pre-registration with a new hypothesis/grid/cost sensitivity;
    do not re-threshold EP-0001 after seeing the NEGATIVE.
-4. **Cost-sensitivity sweep — blocked by the runtime, not the code.**
-   `zero_cost` vs `high_cost` on EP-0001 via `scripts/run_cost_sensitivity.py`.
-   The harness and 5/5 tests pass, and a reduced-scale smoke completed
-   `zero_cost`, but a full 4-fold preset exceeds the 600s foreground cap and
-   background jobs are reaped here. Run the documented command in a runtime
-   that keeps long jobs alive (or split presets across such a runtime), using
-   a fresh `--out` if the killed run left locked registry files in
-   `reports/economic_sensitivity`, then use the table to decide whether
-   transaction costs bind before EP-0002.
 5. **Done — single full-suite record:** full suite including PBO 100% exit 0
    (`full_final.log`).
 6. **A6 — promotion identity** remains an owner decision (see 2026-12-21).
