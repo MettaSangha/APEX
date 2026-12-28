@@ -5,7 +5,7 @@
 **Legend:** FACT = observed by command in this phase; INFERENCE = derived; UNKNOWN = not determined.
 
 > Snapshot note: a commit cannot contain its own hash. This snapshot records the
-> parent commit `46bff33` (sensitivity summary regeneration); the commit that
+> parent commit `2a21f36` (STATE re-pin); the commit that
 > carries this file is its child. Re-pin on the next snapshot rather than treating
 > the hash below as the current tip.
 
@@ -16,13 +16,13 @@
 | Repository | `C:/Users/metta/Desktop/APEX` |
 | Remote | `https://github.com/MettaSangha/APEX.git` |
 | Branch (checkout) | `research/net-cost-evaluation` |
-| HEAD | `46bff3301bb6fed1d4531d5a1723f78ac6604645` (`46bff33`) |
+| HEAD | `2a21f36b4b378827e1254b2b4030703a8d8a27f8` (`2a21f36`) |
 | `main` | `2b33d77d34ee61a0592a059e90b0c17dce7c15c1` (`2b33d77`) |
 | `origin/main` | `f6c933b54b8d354d7fa7c50a92e3d363cfc972cc` (`f6c933b`, PR #18) |
 | `main` vs `origin/main` | 0 ahead / 2 behind |
-| Branch vs `origin/main` | 21 ahead / 0 behind (includes merge `16dd51f`) |
-| Upstream | `origin/research/net-cost-evaluation` @ `ccd31d3`; branch 1 ahead, push not performed |
-| Working tree | clean except untracked `reports/economic_sensitivity/high_cost/` (RUNNING, 0 candidates — incomplete, not a result) |
+| Branch vs `origin/main` | 35 ahead / 0 behind (includes merge `16dd51f`) |
+| Upstream | `origin/research/net-cost-evaluation` @ `ccd31d3`; branch 3 ahead, push not performed |
+| Working tree | clean (no uncommitted changes; the incomplete high-cost scratch was removed as disposable) |
 | Stashes | none |
 | Worktrees | 17 (scratch/backup); none dirty, none checked out by this phase |
 | `.git` size | ~12 MB |
@@ -76,7 +76,7 @@ This snapshot and all governance records do not lift, reinterpret, or bypass it.
 1. **A6 promotion identity — OPEN (owner decision).** `docs/A6_PROMOTION_GATE_DECISION.md`
    documents options A (external approval reference) and B (distinct validator +
    evidence hash), recommends B, and states no selection was made. No code change.
-2. **`origin/main` commit `f6c933b` (PR #18 docs) is merged into this branch** by `16dd51f` (topology-only merge; no content delta vs the first parent). The branch is 21 ahead / 0 behind `origin/main`. Upstream `origin/research/net-cost-evaluation` exists @ `ccd31d3`; the branch is 1 ahead (`46bff33`). No push, force-push, or history rewriting was performed.
+2. **`origin/main` commit `f6c933b` (PR #18 docs) is merged into this branch** by `16dd51f` (topology-only merge; no content delta vs the first parent). The branch is 35 ahead / 0 behind `origin/main`. Upstream `origin/research/net-cost-evaluation` exists @ `ccd31d3`; the branch is 3 ahead (`2a21f36`). No push, force-push, or history rewriting was performed.
 3. **Legacy status documents are historical, not canonical:** `PROJECT_STATE.md`
    (narrative, refreshed 2026-12-28 but not the canonical live record),
    `docs/CURRENT_STATUS_20261223.md`, `docs/DEVELOPMENT_LEDGER.md`, root
@@ -85,7 +85,7 @@ This snapshot and all governance records do not lift, reinterpret, or bypass it.
    is COMPLETED/NEGATIVE and committed (6 candidates, 0 admissible, 51 failed
    checks); `high_cost` is INCOMPLETE (RUNNING, 0 candidates) and is not a result.
 5. Upstream `origin/research/net-cost-evaluation` exists @ `ccd31d3`; the branch
-   is 1 ahead (`46bff33`). No push was performed (push is not authorized).
+   is 3 ahead (`2a21f36`). No push was performed (push is not authorized).
 
 ## 6. Conflicting status claims — resolution (2026-12-28)
 
