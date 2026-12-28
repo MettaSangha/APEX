@@ -242,6 +242,12 @@ is on this branch and should reach `main` only through PR + CI + review.
 - Branch pushed to `origin/research/net-cost-evaluation`; **PR #19** opened
   against `main` as the review + CI gate (ruff, full suite on 3.11/3.12
   queued). Not merged pending green CI and independent review.
+- Independent delegated review was unavailable: three attempts failed on the
+  nemotron provider (HTTP 404 / interrupt). A direct read-only review of
+  `da0ff1c..HEAD` found no BLOCKER/MAJOR: the engine call site unpacks the new
+  `(cost, current)` tuple, the runner exits 0 only for POSITIVE/POSITIVE_MULTI,
+  and the bundle hashes every artifact except itself. PR #19 still needs an
+  independent/owner approval before merge.
 
 - The 1996 and larger evidence reports (`reports/apex_1996_evidence`,
   `reports/apex_larger_evidence`) were produced under the old execution model
