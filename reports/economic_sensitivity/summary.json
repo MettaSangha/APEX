@@ -12,15 +12,15 @@
       "verdict": "NEGATIVE"
     },
     {
-      "best_candidate": null,
-      "best_net_return": null,
-      "best_sharpe": null,
-      "failed_checks": null,
-      "n_candidates": 0,
+      "best_candidate": "C-006",
+      "best_net_return": 0.0,
+      "best_sharpe": 0.0,
+      "failed_checks": 51,
+      "n_candidates": 6,
       "preset": "high_cost",
-      "reused": false,
-      "status": "incomplete",
-      "verdict": null
+      "reused": true,
+      "status": "completed",
+      "verdict": "NEGATIVE"
     }
   ],
   "study_id": "APEX-EP-0001"
