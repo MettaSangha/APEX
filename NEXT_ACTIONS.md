@@ -1,9 +1,55 @@
 # NEXT_ACTIONS — APEX
 
-Date: 2026-12-21. Prioritized next phase after the T5–T9 reconciliation.
-Nothing here is authorized as trading execution; APEX remains paper/research
-only, and the §182 hold for SoloEmpire commercial/financial actions remains
-active.
+Date: 2026-12-28. Prioritized next phase after the T5–T9 reconciliation and the
+APEX-EP-0001 economic proof. Nothing here is authorized as trading execution;
+APEX remains paper/research only, and the §182 hold for SoloEmpire
+commercial/financial actions remains active.
+
+## Current state (2026-12-28)
+
+- Branch `research/net-cost-evaluation` @ `d2b9c02`; **not merged to `main`**
+  (main remains at the 2026-12-21 baseline `7266afe`).
+- The execution model now uses one atomic path (`CostModel.execute` ->
+  `FillPlan`, `_ExecutionBook._apply` single net order per bar, capped orders
+  deferred rather than partially filled), volume-based participation, and the
+  correct exit side. `synthetic_bars` default volume is 1e6 (was 10, which
+  caused equity explosion and a permanently binding cap).
+- Data adapter honors `on_gap=report` (stops and reports an incomplete range
+  instead of treating a short page as a stall); `on_gap=raise` still fails
+  closed.
+- `run_cycle` honors frozen `cost_model`/`risk_config`, validates unknown keys,
+  records the effective config, and binds it into the research identity.
+- The proof runner pins this checkout, passes the frozen fold bounds, and writes
+  a SHA-256 bundle; the evaluator fails closed when the data fingerprint is
+  missing from both manifest and frozen metadata.
+- **APEX-EP-0001 (real 40,149-bar panel, 4 folds, 6 candidates) is NEGATIVE**:
+  all study checks pass; 60 candidate checks (13 passed / 52 failed / 0 not
+  evaluable); no admissible candidate. C-001 is closest (+30.1% net, sharpe
+  0.779) but fails confidence, DSR, PBO, multiple testing, risk, adversarial,
+  fold consistency (2/4 positive) and lifecycle. See the report and bundle in
+  `reports/economic_proof/`.
+- Test status: `test_pipeline_cost_config.py` 4/4, `test_execution_model.py`
+  6/6, `test_cost_exit_side.py` 2/2, `test_preregistration_harness.py` 5/5,
+  `test_proof_acceptance.py` 7/7, `test_import_integrity.py` 3/3,
+  `test_tournament_pbo.py` 14/14. Full suite excluding PBO reached 91% green
+  with no F/E before a background job was reaped; the final 10 files (78 tests)
+  pass. No single unbroken 100% record yet (600s foreground cap).
+- Golden Sharpe in `test_backtest_regressions.py` updated
+  8.48673449660157 -> 8.549196046322438 to reflect the new execution model.
+
+## Next work packages, in priority order
+
+1. **Decide the merge of `research/net-cost-evaluation` to `main`.** It carries
+   the execution-model behavior change (golden Sharpe) and the proof harness.
+   A PR + CI + independent review is the right gate; do not merge unreviewed.
+2. **Regenerate or retire the 1996/larger evidence** under the new execution
+   model; the old reports are stale relative to the engine.
+3. **Follow-up study (APEX-EP-0002)** if the owner wants to pursue a signal:
+   freeze a new pre-registration with a new hypothesis/grid/cost sensitivity;
+   do not re-threshold EP-0001 after seeing the NEGATIVE.
+4. **Single full-suite record** (parallelize or mark heavy tests `slow`) and
+   update this file with final counts.
+5. **A6 — promotion identity** remains an owner decision (see 2026-12-21).
 
 ## Verified baseline
 

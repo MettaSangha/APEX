@@ -97,6 +97,14 @@ suspected but not demonstrated; **Process** = governance/operational gap.
 9. **CRLF warnings (Process, low).** Some test/source files show CRLF/LF
    conversion warnings; `b420636` touched `store.py` and `test_data.py`.
    Normalize in a dedicated line-ending commit if the project policy is LF.
+   The 2026-12-28 proof bundle also carries CRLF; its hashes match the
+   committed bytes and would need regeneration to normalize.
+
+10. **Stale 1996/larger evidence (Process, medium).** `reports/apex_1996_evidence`
+    and `reports/apex_larger_evidence` were generated under the old execution
+    model (pre-`205489c`) and are stale relative to the engine. Regenerate
+    them or mark them historical before citing performance. The EP-0001 bundle
+    (`reports/economic_proof/`) is current.
 
 ## Known scope gaps
 
