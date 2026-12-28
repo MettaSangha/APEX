@@ -218,6 +218,20 @@ is on this branch and should reach `main` only through PR + CI + review.
   (only registry run IDs/timestamps differ). The committed bundle is the
   completed run.
 
+### Cost-sensitivity diagnostic (2026-12-28)
+
+- `scripts/run_cost_sensitivity.py` + `tests/test_cost_sensitivity.py` (5/5):
+  runs the frozen EP-0001 protocol under `zero_cost` and `high_cost` presets
+  (fee/spread/slippage/impact scaled, `max_participation` held at 0.05), each
+  with its own variant, registry, output root, and bundle. The base
+  pre-registration is never modified; completed scenarios are reused (resume).
+  Exit 0 when the table is written, 2 if a scenario fails.
+- Real sweep on EP-0001 (4 folds, 500 bootstrap) launched in the background;
+  the table is written to `reports/economic_sensitivity/SENSITIVITY.md`.
+- Partial smoke (tiny 2-fold prereg with loosened gates, explicitly **not** a
+  study result): zero_cost best C-001 +34.5% vs base +30.1%, still NEGATIVE —
+  costs improve the candidate but did not flip the verdict in that smoke.
+
 ### Known issues added by this work
 
 - The 1996 and larger evidence reports (`reports/apex_1996_evidence`,

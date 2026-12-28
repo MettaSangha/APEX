@@ -50,9 +50,12 @@ commercial/financial actions remains active.
 3. **Follow-up study (APEX-EP-0002)** if the owner wants to pursue a signal:
    freeze a new pre-registration with a new hypothesis/grid/cost sensitivity;
    do not re-threshold EP-0001 after seeing the NEGATIVE.
-4. **Single full-suite record** (parallelize or mark heavy tests `slow`) and
+4. **Cost-sensitivity sweep (in progress):** `zero_cost` vs `high_cost` on
+   EP-0001 via `scripts/run_cost_sensitivity.py`; use the table to decide
+   whether transaction costs bind before designing EP-0002.
+5. **Single full-suite record** (parallelize or mark heavy tests `slow`) and
    update this file with final counts.
-5. **A6 — promotion identity** remains an owner decision (see 2026-12-21).
+6. **A6 — promotion identity** remains an owner decision (see 2026-12-21).
 
 ## Verified baseline
 
