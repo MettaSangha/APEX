@@ -266,6 +266,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="rerun scenarios even when a completed manifest with the same variant exists",
     )
+    parser.add_argument(
+        "--summary-only",
+        action="store_true",
+        help="write summary.json/SENSITIVITY.md from existing manifests without rerunning",
+    )
     args = parser.parse_args(argv)
 
     base_path = (ROOT / args.base).resolve()
@@ -280,16 +285,21 @@ def main(argv: list[str] | None = None) -> int:
     rows: list[dict[str, Any]] = []
     for preset in presets:
         cycle_id = f"{args.cycle_prefix}-{preset}"
-        print(f"running preset {preset} ({cycle_id}) ...", flush=True)
-        row = run_scenario(
-            base,
-            preset,
-            out_root,
-            cycle_id,
-            runner=Path(args.runner),
-            timeout=args.timeout,
-            resume=not args.no_resume,
-        )
+        if args.summary_only:
+            row = _existing_row(preset, out_root, cycle_id) or _build_row(
+                preset, out_root, cycle_id
+            )
+        else:
+            print(f"running preset {preset} ({cycle_id}) ...", flush=True)
+            row = run_scenario(
+                base,
+                preset,
+                out_root,
+                cycle_id,
+                runner=Path(args.runner),
+                timeout=args.timeout,
+                resume=not args.no_resume,
+            )
         rows.append(row)
         print(
             f"  {row['status']}: verdict={row.get('verdict')} "
