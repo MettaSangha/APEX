@@ -254,12 +254,21 @@ def _study_checks(
         f"passed={audit.get('passed')!r}, fingerprint={audit.get('fingerprint')!r}",
     )
     fingerprint = str((audit.get("fingerprint") or ""))
-    if fingerprint and fingerprint != str(data_metadata.get("fingerprint")):
+    frozen_fingerprint = str(data_metadata.get("fingerprint") or "")
+    if not frozen_fingerprint:
         add(
             "data_fingerprint",
             "Manifest data fingerprint equals the frozen panel",
             FAIL,
-            f"manifest={fingerprint!r}, frozen={data_metadata.get('fingerprint')!r}",
+            "frozen data metadata has no fingerprint; cannot bind the manifest "
+            "to the pre-registered panel",
+        )
+    elif fingerprint != frozen_fingerprint:
+        add(
+            "data_fingerprint",
+            "Manifest data fingerprint equals the frozen panel",
+            FAIL,
+            f"manifest={fingerprint!r}, frozen={frozen_fingerprint!r}",
         )
     else:
         add(
@@ -317,7 +326,10 @@ def evaluate_acceptance(
 ) -> dict[str, Any]:
     """Evaluate a manifest against the frozen pre-registration."""
     if data_metadata is None:
-        data_metadata = {"fold_bounds": prereg["protocol"]["fold_bounds"]}
+        data_metadata = {
+            "fingerprint": str(prereg.get("data", {}).get("fingerprint") or ""),
+            "fold_bounds": [list(pair) for pair in prereg["protocol"]["fold_bounds"]],
+        }
     checks = _study_checks(manifest, prereg, data_metadata)
     candidates = manifest.get("candidates") or []
     candidate_checks: dict[str, list[Check]] = {}
