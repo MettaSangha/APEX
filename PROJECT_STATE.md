@@ -226,11 +226,16 @@ is on this branch and should reach `main` only through PR + CI + review.
   with its own variant, registry, output root, and bundle. The base
   pre-registration is never modified; completed scenarios are reused (resume).
   Exit 0 when the table is written, 2 if a scenario fails.
-- Real sweep on EP-0001 (4 folds, 500 bootstrap) launched in the background;
-  the table is written to `reports/economic_sensitivity/SENSITIVITY.md`.
-- Partial smoke (tiny 2-fold prereg with loosened gates, explicitly **not** a
-  study result): zero_cost best C-001 +34.5% vs base +30.1%, still NEGATIVE —
-  costs improve the candidate but did not flip the verdict in that smoke.
+- Real sweep on EP-0001 (4 folds, 500 bootstrap) could not be completed in
+  this runtime: background jobs are reaped and a 4-fold preset exceeds the
+  600s foreground cap (the partial zero_cost manifest was `RUNNING` and was
+  removed).  The harness itself is verified (5/5, including resume) and a
+  reduced-scale smoke with the real runner completed `zero_cost` (best C-001
+  +34.5%, still NEGATIVE on a loosened 2-fold prereg — not an EP-0001 result).
+  Run the full sweep with:
+  `python3 scripts/run_cost_sensitivity.py --base proof/prereg/APEX-EP-0001.json
+  --presets zero_cost,high_cost --out reports/economic_sensitivity`
+  in a runtime that keeps long jobs alive.
 
 ### Known issues added by this work
 

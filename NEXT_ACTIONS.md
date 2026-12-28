@@ -50,9 +50,13 @@ commercial/financial actions remains active.
 3. **Follow-up study (APEX-EP-0002)** if the owner wants to pursue a signal:
    freeze a new pre-registration with a new hypothesis/grid/cost sensitivity;
    do not re-threshold EP-0001 after seeing the NEGATIVE.
-4. **Cost-sensitivity sweep (in progress):** `zero_cost` vs `high_cost` on
-   EP-0001 via `scripts/run_cost_sensitivity.py`; use the table to decide
-   whether transaction costs bind before designing EP-0002.
+4. **Cost-sensitivity sweep — blocked by the runtime, not the code.**
+   `zero_cost` vs `high_cost` on EP-0001 via `scripts/run_cost_sensitivity.py`.
+   The harness and 5/5 tests pass, and a reduced-scale smoke completed
+   `zero_cost`, but a full 4-fold preset exceeds the 600s foreground cap and
+   background jobs are reaped here. Run the documented command in a runtime
+   that keeps long jobs alive (or split presets across such a runtime), then
+   use the table to decide whether transaction costs bind before EP-0002.
 5. **Single full-suite record** (parallelize or mark heavy tests `slow`) and
    update this file with final counts.
 6. **A6 — promotion identity** remains an owner decision (see 2026-12-21).
