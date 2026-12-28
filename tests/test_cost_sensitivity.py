@@ -55,6 +55,24 @@ def test_unknown_preset_is_rejected() -> None:
         diag.make_variant(_base(), "nope", Path("/tmp/x"), "SENS-x")
 
 
+def test_build_row_is_incomplete_when_manifest_not_completed(tmp_path: Path) -> None:
+    preset, cycle = "zero_cost", "SENS-zero_cost"
+    manifest_dir = tmp_path / preset / cycle
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "manifest.json").write_text(
+        json.dumps({"status": "RUNNING", "candidates": []}), encoding="utf-8"
+    )
+    (tmp_path / preset / "acceptance.json").write_text(
+        json.dumps({"verdict": None}), encoding="utf-8"
+    )
+    row = diag._build_row(preset, tmp_path, cycle)
+    assert row["status"] == "incomplete"
+    assert row["manifest_status"] == "RUNNING"
+    assert row["verdict"] is None
+    assert row["best_candidate"] is None
+    assert row["n_candidates"] == 0
+
+
 def test_summarize_keeps_best_candidate() -> None:
     rows = [
         {"preset": "zero_cost", "status": "completed", "verdict": "POSITIVE",

@@ -121,16 +121,20 @@ def _build_row(
             key=lambda candidate: (candidate.get("summary") or {}).get("total_return") or 0.0,
         )
     summary = (best or {}).get("summary") or {}
+    manifest_status = str(manifest.get("status") or "")
+    verdict = acceptance.get("verdict")
+    complete = manifest_status in {"COMPLETED", "COMPLETED_WITH_REGISTRY_WARNING"} and bool(verdict)
     row = {
         "preset": preset,
-        "status": "completed",
+        "status": "completed" if complete else "incomplete",
         "returncode": returncode,
-        "verdict": acceptance.get("verdict"),
-        "best_candidate": (best or {}).get("candidate_id"),
-        "best_net_return": summary.get("total_return"),
-        "best_sharpe": summary.get("sharpe"),
+        "manifest_status": manifest_status,
+        "verdict": verdict,
+        "best_candidate": (best or {}).get("candidate_id") if complete else None,
+        "best_net_return": summary.get("total_return") if complete else None,
+        "best_sharpe": summary.get("sharpe") if complete else None,
         "n_candidates": len(candidates),
-        "failed_checks": _failed_checks(acceptance),
+        "failed_checks": _failed_checks(acceptance) if complete else None,
         "manifest": str(manifest_path),
         "acceptance": str(acceptance_path),
     }
