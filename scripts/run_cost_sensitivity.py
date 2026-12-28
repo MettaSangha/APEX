@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Cost-sensitivity diagnostic for a frozen economic pre-registration.
+
+Runs the same frozen study under alternative cost assumptions and writes a
+comparison table.  The base pre-registration is never modified: each preset
+gets its own variant, output directory, registry, and content-addressed bundle.
+
+The frozen base result stays the reference.  This tool answers a specific
+question -- does the verdict change when transaction costs change? -- and does
+not re-threshold the base study.
+
+Exit codes: 0 when every scenario completed and the table was written,
+2 when a scenario failed to produce a manifest.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNNER = ROOT / "scripts" / "run_economic_proof.py"
+
+# Cost ladders isolate transaction costs from the rest of the frozen protocol.
+# max_participation is held constant so the cap is not the variable.
+PRESETS: dict[str, dict[str, float]] = {
+    "zero_cost": {
+        "fee_bps": 0.0,
+        "spread_bps": 0.0,
+        "slippage_bps": 0.0,
+        "impact_coef_bps": 0.0,
+        "max_participation": 0.05,
+    },
+    "high_cost": {
+        "fee_bps": 10.0,
+        "spread_bps": 10.0,
+        "slippage_bps": 25.0,
+        "impact_coef_bps": 50.0,
+        "max_participation": 0.05,
+    },
+}
+
+
+def make_variant(
+    base: dict[str, Any],
+    preset: str,
+    out_root: Path,
+    cycle_id: str,
+) -> dict[str, Any]:
+    """Return a deep copy of *base* with one cost preset and isolated artifacts."""
+    if preset not in PRESETS:
+        raise KeyError(f"unknown preset {preset!r}; choose from {sorted(PRESETS)}")
+    variant = json.loads(json.dumps(base))
+    variant["study_id"] = f"{base['study_id']}-cost-{preset}"
+    variant["protocol"]["cost_model"] = dict(PRESETS[preset])
+    variant["artifacts"]["output_dir"] = str(out_root / preset)
+    variant["artifacts"]["registry_path"] = str(out_root / f"registry-{preset}.sqlite3")
+    variant["artifacts"]["report_path"] = str(out_root / preset / "REPORT.md")
+    return variant
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _read_json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _failed_checks(acceptance: dict[str, Any]) -> int | None:
+    checks = acceptance.get("checks")
+    if isinstance(checks, dict):
+        return sum(1 for value in checks.values() if isinstance(value, dict) and value.get("status") == "FAIL")
+    if isinstance(checks, list):
+        return sum(1 for value in checks if isinstance(value, dict) and value.get("status") == "FAIL")
+    return None
+
+
+def run_scenario(
+    base: dict[str, Any],
+    preset: str,
+    out_root: Path,
+    cycle_id: str,
+    runner: Path = RUNNER,
+    timeout: float | None = None,
+) -> dict[str, Any]:
+    """Run one preset and return a summary row (never raises for a non-positive verdict)."""
+    variant = make_variant(base, preset, out_root, cycle_id)
+    variants_dir = out_root / "variants"
+    _write_json(variants_dir / f"{preset}.json", variant)
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(runner),
+            "--prereg",
+            str(variants_dir / f"{preset}.json"),
+            "--cycle-id",
+            cycle_id,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+    manifest_path = out_root / preset / cycle_id / "manifest.json"
+    acceptance_path = out_root / preset / "acceptance.json"
+    if not manifest_path.is_file():
+        return {
+            "preset": preset,
+            "status": "failed",
+            "returncode": proc.returncode,
+            "stderr": (proc.stderr or "")[-2000:],
+            "variant": str(variants_dir / f"{preset}.json"),
+        }
+
+    manifest = _read_json(manifest_path)
+    acceptance = _read_json(acceptance_path) if acceptance_path.is_file() else {}
+    candidates = manifest.get("candidates") or []
+    best = None
+    if candidates:
+        best = max(
+            candidates,
+            key=lambda candidate: (candidate.get("summary") or {}).get("total_return") or 0.0,
+        )
+    summary = (best or {}).get("summary") or {}
+    return {
+        "preset": preset,
+        "status": "completed",
+        "returncode": proc.returncode,
+        "verdict": acceptance.get("verdict"),
+        "best_candidate": (best or {}).get("candidate_id"),
+        "best_net_return": summary.get("total_return"),
+        "best_sharpe": summary.get("sharpe"),
+        "n_candidates": len(candidates),
+        "failed_checks": _failed_checks(acceptance),
+        "manifest": str(manifest_path),
+        "acceptance": str(acceptance_path),
+    }
+
+
+def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Stable, printable rows; keeps the runner's raw values in summary.json."""
+    return [
+        {
+            "preset": row.get("preset"),
+            "status": row.get("status"),
+            "verdict": row.get("verdict"),
+            "best_candidate": row.get("best_candidate"),
+            "best_net_return": row.get("best_net_return"),
+            "best_sharpe": row.get("best_sharpe"),
+            "n_candidates": row.get("n_candidates"),
+            "failed_checks": row.get("failed_checks"),
+        }
+        for row in rows
+    ]
+
+
+def render_markdown(study_id: str, rows: list[dict[str, Any]]) -> str:
+    lines = [
+        f"# Cost sensitivity — {study_id}",
+        "",
+        "Same frozen protocol, fold grid, data, and acceptance criteria; only",
+        "`protocol.cost_model` changes per preset.  The base frozen result is",
+        "the reference (see the EP bundle); this table isolates cost assumptions.",
+        "",
+        "| Preset | Status | Verdict | Best candidate | Net return | Sharpe | Failed checks |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for row in rows:
+        def fmt(value: Any, digits: int = 6) -> str:
+            return "" if value is None else f"{float(value):.{digits}f}"
+
+        lines.append(
+            "| {preset} | {status} | {verdict} | {best} | {ret} | {sharpe} | {failed} |".format(
+                preset=row.get("preset"),
+                status=row.get("status"),
+                verdict=row.get("verdict") or "",
+                best=row.get("best_candidate") or "",
+                ret=fmt(row.get("best_net_return")),
+                sharpe=fmt(row.get("best_sharpe")),
+                failed="" if row.get("failed_checks") is None else row["failed_checks"],
+            )
+        )
+    lines.extend(
+        [
+            "",
+            "A verdict change across presets is evidence about cost sensitivity;",
+            "no preset changes the frozen hypotheses, data, or gates.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", default="proof/prereg/APEX-EP-0001.json")
+    parser.add_argument("--presets", default="zero_cost,high_cost")
+    parser.add_argument("--out", default="reports/economic_sensitivity")
+    parser.add_argument("--runner", default=str(RUNNER))
+    parser.add_argument("--cycle-prefix", default="SENS")
+    parser.add_argument("--timeout", type=float, default=None)
+    args = parser.parse_args(argv)
+
+    base_path = (ROOT / args.base).resolve()
+    out_root = (ROOT / args.out).resolve()
+    base = _read_json(base_path)
+    presets = [name.strip() for name in args.presets.split(",") if name.strip()]
+    unknown = [name for name in presets if name not in PRESETS]
+    if unknown:
+        print(f"unknown presets: {unknown}; choose from {sorted(PRESETS)}", file=sys.stderr)
+        return 2
+
+    rows: list[dict[str, Any]] = []
+    for preset in presets:
+        cycle_id = f"{args.cycle_prefix}-{preset}"
+        print(f"running preset {preset} ({cycle_id}) ...", flush=True)
+        row = run_scenario(
+            base,
+            preset,
+            out_root,
+            cycle_id,
+            runner=Path(args.runner),
+            timeout=args.timeout,
+        )
+        rows.append(row)
+        print(
+            f"  {row['status']}: verdict={row.get('verdict')} "
+            f"best={row.get('best_candidate')} return={row.get('best_net_return')}",
+            flush=True,
+        )
+
+    summary = summarize(rows)
+    _write_json(out_root / "summary.json", {"study_id": base["study_id"], "presets": summary})
+    (out_root / "SENSITIVITY.md").write_text(
+        render_markdown(base["study_id"], summary), encoding="utf-8"
+    )
+
+    print(f"\n{write_markdown_path(out_root)}", flush=True)
+    failed = [row for row in rows if row.get("status") != "completed"]
+    if failed:
+        print(f"{len(failed)} scenario(s) failed to produce a manifest", file=sys.stderr)
+        return 2
+    return 0
+
+
+def write_markdown_path(out_root: Path) -> str:
+    return str((out_root / "SENSITIVITY.md").resolve())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
