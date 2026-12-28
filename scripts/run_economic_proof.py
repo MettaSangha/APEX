@@ -22,6 +22,45 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Run from a checkout even when a stale editable install shadows apex with a
+# sibling worktree (the failure mode that made pytest collect the wrong tree).
+import importlib
+
+_SRC = ROOT / "src"
+_EXPECTED = (_SRC / "apex" / "__init__.py").resolve()
+_STANDARD_RESOLVERS = {"BuiltinImporter", "PathFinder", "FrozenImporter"}
+
+
+def _ensure_local_apex() -> None:
+    if str(_SRC) in sys.path:
+        sys.path.remove(str(_SRC))
+    sys.path.insert(0, str(_SRC))
+    for finder in list(sys.meta_path):
+        cls = type(finder)
+        if cls.__name__ in _STANDARD_RESOLVERS or cls.__module__.startswith(
+            "_frozen_importlib"
+        ):
+            continue
+        try:
+            spec = finder.find_spec("apex")
+        except Exception:
+            continue
+        if spec is not None and spec.origin and Path(spec.origin).resolve() != _EXPECTED:
+            sys.meta_path.remove(finder)
+    for name in [m for m in sys.modules if m == "apex" or m.startswith("apex.")]:
+        del sys.modules[name]
+    importlib.invalidate_caches()
+    import apex as repo_apex
+
+    if Path(repo_apex.__file__).resolve() != _EXPECTED:
+        raise RuntimeError(
+            f"apex resolves outside this checkout: {repo_apex.__file__} "
+            f"(expected {_EXPECTED})"
+        )
+
+
+_ensure_local_apex()
+
 
 def _sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
