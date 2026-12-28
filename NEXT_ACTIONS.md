@@ -34,9 +34,8 @@ commercial/financial actions remains active.
   `test_tournament_pbo.py` 14/14. Full suite excluding PBO is 100% exit 0
   (`suite_rest.log`, 100% line, `EXIT=0`; no summary line captured). The single
   failing test in older logs (`test_fetch_range_gap_reports_and_can_raise`)
-  predates `01fd85c` and passes now. Full suite including PBO is verified
-  segmented (excluding PBO 100% exit 0; PBO 14/14); no single combined log
-  was captured because background jobs are reaped.
+  predates `01fd85c` and passes now. Full suite including PBO is 100% exit 0
+  (`full_final.log`, reaches 100%, `EXIT=0`; no summary line captured).
 - Golden Sharpe in `test_backtest_regressions.py` updated
   8.48673449660157 -> 8.549196046322438 to reflect the new execution model.
 
@@ -59,8 +58,8 @@ commercial/financial actions remains active.
    a fresh `--out` if the killed run left locked registry files in
    `reports/economic_sensitivity`, then use the table to decide whether
    transaction costs bind before EP-0002.
-5. **Single full-suite record** (parallelize or mark heavy tests `slow`) and
-   update this file with final counts.
+5. **Done — single full-suite record:** full suite including PBO 100% exit 0
+   (`full_final.log`).
 6. **A6 — promotion identity** remains an owner decision (see 2026-12-21).
 
 ## Verified baseline

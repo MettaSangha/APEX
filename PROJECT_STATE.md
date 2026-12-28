@@ -184,7 +184,7 @@ is on this branch and should reach `main` only through PR + CI + review.
 | `tests/test_proof_acceptance.py` | 7/7 (fingerprint binding, fail-closed, fallback) |
 | `tests/test_import_integrity.py` | 3/3 |
 | `tests/test_tournament_pbo.py` | 14/14 (6m28s wall) |
-| Full suite excluding PBO | 100%, exit 0 (`suite_rest.log`: reaches the 100% line, `EXIT=0`; no summary line captured). Older logs showing `test_fetch_range_gap_reports_and_can_raise` failing predate `01fd85c`; that test passes now. Full suite including PBO: verified segmented (excluding PBO 100% exit 0; PBO 14/14); a single combined log was not captured because background jobs are reaped. |
+| Full suite (all tests, including PBO) | 100%, exit 0 (`full_final.log`: reaches the 100% line, `EXIT=0`; no summary line captured). Older logs showing `test_fetch_range_gap_reports_and_can_raise` failing predate `01fd85c`; that test passes now. |
 | Golden Sharpe | `test_backtest_regressions.py` updated 8.48673449660157 -> 8.549196046322438 for the new execution model (documented model change) |
 
 ### Economic proof APEX-EP-0001 (real data)
