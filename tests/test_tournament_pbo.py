@@ -14,6 +14,9 @@ from apex.registry import ExperimentRegistry
 from apex.tournament.pipeline import _pbo_status, run_cycle, fold_variant_metrics as original_fold_variant_metrics
 from apex.tournament.research import build_hypotheses as build_hypotheses_impl
 from apex.tournament.stats import deflated_sharpe_ratio as tournament_dsr
+from apex.tournament.stats import (
+    probability_of_backtest_overfitting,
+)
 
 
 @pytest.mark.parametrize(
@@ -649,3 +652,56 @@ def test_run_cycle_manifest_has_per_hypothesis_fold_evidence_accepted_path(tmp_p
     assert manifest["pbo_status"]["eligible"] is True
     assert any(candidate["pbo"].get("evaluated") for candidate in manifest["candidates"])
     _assert_per_hypothesis_fold_evidence(manifest)
+
+
+def test_run_cycle_pbo_is_evaluated_for_every_candidate_not_just_some(tmp_path):
+    """Every candidate must be PBO-evaluated against the full strategy set.
+
+    Regression: PBO was computed inside the per-hypothesis loop, so candidates
+    processed early saw only the strategies collected so far and were rejected
+    as "not evaluable: fewer than 3 strategies" even in a six-strategy study.
+    """
+    config = {
+        "cycle": 9207,
+        "cycle_id": "TEST-PBO-FULL-SET",
+        "experiment_name": "APEX-TEST-PBO-FULL-SET",
+        "registry_path": str(tmp_path / "registry.sqlite3"),
+        "output_dir": str(tmp_path / "reports"),
+        "bars": 1200,
+        "symbols": ["AAA/USD", "BBB/USD"],
+        "timeframe": "1h",
+        "seed": 5,
+        "folds": 6,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 100,
+        "bootstrap_block": 10,
+        "min_folds": 4,
+    }
+
+    run_cycle(config)
+    manifest = json.loads(
+        (tmp_path / "reports" / "TEST-PBO-FULL-SET" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    candidates = manifest["candidates"]
+    assert len(candidates) >= 3, "need a study with at least three strategies"
+
+    for candidate in candidates:
+        pbo = candidate["pbo"]
+        assert pbo.get("evaluated") is True, (
+            f"{candidate['candidate_id']} was marked PBO unevaluable: "
+            f"{pbo.get('reason')!r} (combinations={pbo.get('combinations')})"
+        )
+        assert (pbo.get("combinations") or 0) > 0
+
+    # Every candidate must be scored against the same full strategy set, not a
+    # prefix of the hypotheses processed before it.
+    by_hypothesis = {candidate["hypothesis_id"]: candidate for candidate in candidates}
+    reference = probability_of_backtest_overfitting(
+        {hid: candidate["fold_sharpes"] for hid, candidate in by_hypothesis.items()},
+        n_groups=4,
+    )
+    for candidate in candidates:
+        assert candidate["pbo"]["pbo"] == pytest.approx(reference["pbo"])

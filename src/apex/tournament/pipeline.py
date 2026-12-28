@@ -1518,6 +1518,33 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             }
             candidates.append(candidate)
 
+        # PBO must be scored against the complete strategy set, not incrementally.
+        # Computing it inside the per-hypothesis loop above scored each candidate
+        # against only the hypotheses processed so far, so the earliest candidates
+        # were marked "not evaluable: fewer than 3 strategies" even when the
+        # study had six.  Recompute once, after every hypothesis has contributed.
+        for candidate in candidates:
+            fold_sharpes = fold_sharpes_for_pbo.get(candidate.get("hypothesis_id"))
+            if fold_sharpes is None:
+                continue
+            recomputed = dict(
+                stats_lib.probability_of_backtest_overfitting(
+                    fold_sharpes_for_pbo, n_groups=4
+                )
+            )
+            recomputed.update(
+                {
+                    "folds": len(folds),
+                    "min_folds": int(config["min_folds"]),
+                    "pbo_min_folds": 4,
+                    "pbo_eligible": bool(pbo_status["eligible"]),
+                }
+            )
+            if not pbo_status["eligible"]:
+                recomputed["evaluated"] = False
+                recomputed["reason"] = pbo_status["reason"] or "PBO not evaluable"
+            candidate["pbo"] = recomputed
+
         # T7: retain coverage-rejected hypotheses as rejected lifecycle
         # records with structured coverage evidence and a registry run.  They
         # are intentionally excluded from eligible ranking/multiple-testing
