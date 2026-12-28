@@ -34,8 +34,9 @@ commercial/financial actions remains active.
   `test_tournament_pbo.py` 14/14. Full suite excluding PBO is 100% exit 0
   (`suite_rest.log`, 100% line, `EXIT=0`; no summary line captured). The single
   failing test in older logs (`test_fetch_range_gap_reports_and_can_raise`)
-  predates `01fd85c` and passes now. Full suite including PBO is running for
-  the definitive record.
+  predates `01fd85c` and passes now. Full suite including PBO is verified
+  segmented (excluding PBO 100% exit 0; PBO 14/14); no single combined log
+  was captured because background jobs are reaped.
 - Golden Sharpe in `test_backtest_regressions.py` updated
   8.48673449660157 -> 8.549196046322438 to reflect the new execution model.
 
