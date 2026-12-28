@@ -398,6 +398,25 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     return result if math.isfinite(result) else default
 
 
+def _data_limitation(config: dict[str, Any]) -> str:
+    """Provenance-aware data limitation.
+
+    The frozen pre-registration records whether the panel is synthetic.  A
+    hard-coded "Synthetic" claim would misstate real-market evidence (and the
+    reverse), so the text is derived from the effective configuration instead.
+    """
+    if config.get("synthetic") is True:
+        return (
+            "Synthetic 1-hour panel; pipeline evidence, not market evidence. "
+            "No intraday order book or depth."
+        )
+    return (
+        "Local 1-hour market panel; no intraday order book or depth. "
+        "Provenance and the synthetic flag are recorded in the pre-registration "
+        "and cycle manifest."
+    )
+
+
 def _pbo_status(folds: int, min_folds: int) -> dict[str, Any]:
     """Return the explicit PBO eligibility status for a fold count.
 
@@ -1510,7 +1529,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "lifecycle": "IN_VALIDATION",
                 "rejection_reason": None,
                 "limitations": [
-                    "Synthetic/public 1-hour data; no intraday order book or depth.",
+                    _data_limitation(config),
                     "Backtest execution assumes the configured cost and liquidity model.",
                     "Statistical intervals describe sampling variability, not future performance.",
                 ],
@@ -1952,7 +1971,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 ],
                 "limitations": [
                     "No live trading path; promotion requires explicit owner approval.",
-                    "Synthetic data is not evidence of tradable economic edges.",
+                    _data_limitation(config),
                     "The cycle is a research demonstration, not a capital allocation.",
                 ],
                 "next_objective": "The highest-leverage next step is a purged walk-forward study on a frozen, versioned public dataset with a pre-registered out-of-sample window and a second independent cost/liquidity model.",

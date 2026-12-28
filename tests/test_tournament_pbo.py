@@ -705,3 +705,48 @@ def test_run_cycle_pbo_is_evaluated_for_every_candidate_not_just_some(tmp_path):
     )
     for candidate in candidates:
         assert candidate["pbo"]["pbo"] == pytest.approx(reference["pbo"])
+
+
+@pytest.mark.parametrize(
+    "synthetic,expected",
+    [(True, "Synthetic 1-hour panel"), (False, "Local 1-hour market panel")],
+)
+def test_run_cycle_data_limitation_tracks_provenance(tmp_path, synthetic, expected):
+    """The data limitation must match the pre-registration's provenance flag.
+
+    Regression: the pipeline hard-coded "Synthetic" even when the frozen
+    pre-registration records a real market panel, misstating the evidence.
+    """
+    config = {
+        "cycle": 9208,
+        "cycle_id": "TEST-PROVENANCE",
+        "experiment_name": "APEX-TEST-PROVENANCE",
+        "registry_path": str(tmp_path / "registry.sqlite3"),
+        "output_dir": str(tmp_path / "reports"),
+        "bars": 400,
+        "symbols": ["AAA/USD", "BBB/USD"],
+        "timeframe": "1h",
+        "seed": 7,
+        "folds": 2,
+        "min_test_bars": 100,
+        "embargo": 24,
+        "bootstrap_n": 10,
+        "bootstrap_block": 10,
+        "min_folds": 3,
+        "synthetic": synthetic,
+    }
+
+    run_cycle(config)
+    manifest = json.loads(
+        (tmp_path / "reports" / "TEST-PROVENANCE" / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    texts = [
+        limitation
+        for candidate in manifest["candidates"]
+        for limitation in candidate.get("limitations", [])
+    ]
+    assert any(expected in limitation for limitation in texts)
+    other = "Local 1-hour market panel" if synthetic else "Synthetic 1-hour panel"
+    assert not any(other in limitation for limitation in texts)

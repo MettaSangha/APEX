@@ -95,6 +95,7 @@ def _config_from_prereg(prereg: dict[str, Any], cycle_id: str) -> dict[str, Any]
         "registry_path": str(ROOT / prereg["artifacts"]["registry_path"]),
         "output_dir": str(ROOT / prereg["artifacts"]["output_dir"]),
         "data_path": str(ROOT / prereg["data"]["path"]),
+        "synthetic": bool(prereg["data"].get("synthetic", False)),
         "folds": int(protocol["folds"]),
         "fold_bounds": [list(pair) for pair in protocol["fold_bounds"]],
         "min_test_bars": int(protocol["min_test_bars"]),
