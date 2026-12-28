@@ -232,6 +232,9 @@ def test_summary_only_all_complete_returns_zero(tmp_path: Path) -> None:
     summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))["presets"]
     assert len(summary) == 2
     assert {row["status"] for row in summary} == {"completed"}
+    # Re-deriving a summary must not claim the rows were reused from an
+    # earlier invocation of the sweep.
+    assert all(row["reused"] is False for row in summary)
 
 
 def test_real_run_records_requested_presets(tmp_path: Path) -> None:

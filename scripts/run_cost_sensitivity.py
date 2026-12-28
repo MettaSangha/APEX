@@ -399,20 +399,23 @@ def render_markdown(study_id: str, rows: list[dict[str, Any]]) -> str:
         flat_ids = [str(item) for item in (row.get("flat_candidate_ids") or [])]
         if str(row.get("best_candidate") or "") not in flat_ids:
             continue
-        bits = [
-            f"- **{row.get('preset')}**: no admissible candidate."
-            if row.get("no_admissible")
-            else f"- **{row.get('preset')}**: the top net return is a flat/no-trade book.",
+        sentences = [
+            f"- **{row.get('preset')}**: "
+            + (
+                "no admissible candidate. "
+                if row.get("no_admissible")
+                else "the top net return is a flat/no-trade book. "
+            ),
             f"The highest net return is {row.get('best_candidate')} "
-            f"({fmt(row.get('best_net_return'))}) with no measurable activity",
+            f"({fmt(row.get('best_net_return'))}) with no measurable activity. ",
         ]
         if row.get("best_active_candidate"):
-            bits.append(
-                f"best active candidate is {row.get('best_active_candidate')} "
-                f"({fmt(row.get('best_active_net_return'))})"
+            sentences.append(
+                f"The best active candidate is {row.get('best_active_candidate')} "
+                f"({fmt(row.get('best_active_net_return'))}). "
             )
-        bits.append("; a zero here is a cost floor, not evidence of robustness.")
-        lines.append(" ".join(bits))
+        sentences.append("A zero here is a cost floor, not evidence of robustness.")
+        lines.append("".join(sentences))
 
     lines.extend(
         [
@@ -468,6 +471,10 @@ def main(argv: list[str] | None = None) -> int:
         for preset in requested:
             cycle_id = f"{args.cycle_prefix}-{preset}"
             row = _existing_row(preset, out_root, cycle_id)
+            if row is not None:
+                # Re-deriving a summary does not execute anything, so the row did
+                # not "reuse" a result from an earlier invocation of this sweep.
+                row["reused"] = False
             if row is None:
                 manifest_path = out_root / preset / cycle_id / "manifest.json"
                 if not manifest_path.is_file():
