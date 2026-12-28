@@ -185,23 +185,21 @@ def _cost_components(
     price: float,
     quantity: float,
     side: int,
+    bar_volume: float,
     equity: float,
 ) -> tuple[float, float, float, float]:
-    """Return execution price, fee, slippage+impact cost, and total cost."""
-    if price <= 0 or quantity == 0:
+    """Return (execution price, fee, cost, cost_bps) for one net order.
+
+    Liquidity is measured against the bar's volume, not account equity: the
+    old equity-based participation scaled impact with account size and let any
+    order "fit".  ``equity`` is accepted for call-site compatibility and does
+    not affect the fill.
+    """
+    del equity  # liquidity is volume-based; account size must not gate a fill
+    plan = cost_model.execute(quantity, price, bar_volume, side)
+    if not plan.executable:
         return price, 0.0, 0.0, 0.0
-    side = 1 if side > 0 else -1
-    half_spread = cost_model.spread_bps / 2.0
-    participation = min(abs(quantity) * price / max(equity, 1e-12), cost_model.max_participation)
-    impact = cost_model.impact_coef_bps * math.sqrt(participation / cost_model.max_participation)
-    total_bps = half_spread + cost_model.slippage_bps + impact
-    execution_price = price * (1.0 + side * total_bps / 10_000.0)
-    base_notional = abs(quantity) * price
-    fee = abs(quantity) * execution_price * cost_model.fee_bps / 10_000.0
-    slippage_cost = abs(quantity) * price * (half_spread + cost_model.slippage_bps + impact) / 10_000.0
-    total = fee + slippage_cost
-    cost_bps = total / base_notional * 10_000.0 if base_notional > 0 else 0.0
-    return execution_price, fee, slippage_cost, total
+    return plan.price, plan.fee, plan.cost, plan.cost_bps
 
 
 class _ExecutionBook:
@@ -252,108 +250,166 @@ class _ExecutionBook:
             }
         )
 
-    def _open(self, symbol: str, qty: float, price: float, timestamp: int, equity: float) -> float:
-        if abs(qty) < 1e-15:
-            return 0.0
-        side = 1 if qty > 0 else -1
-        _, fee, _, total_cost = _cost_components(
-            self.cost_model,
-            price=price,
-            quantity=qty,
-            side=side,
-            equity=equity,
-        )
-        position = _Position(
-            symbol=symbol,
-            qty=float(qty),
-            entry_time=int(timestamp),
-            entry_price=float(price),
-            entry_cost=float(total_cost),
-        )
-        self.positions[symbol] = position
-        self._record(
-            symbol=symbol,
-            qty=qty,
-            side=side,
-            timestamp=timestamp,
-            price=price,
-            execution_price=price,
-            fee=fee,
-            total_cost=total_cost,
-            entry_time=timestamp,
-            entry_price=price,
-            status="open",
-        )
-        return total_cost
-
-    def _execute_delta(
+    def _apply(
         self,
         symbol: str,
         delta: float,
         price: float,
+        bar_volume: float,
         timestamp: int,
         equity: float,
-    ) -> float:
-        position = self.positions.get(symbol)
-        if position is None or abs(delta) < 1e-15:
-            return 0.0
+    ) -> tuple[float, bool]:
+        """Apply one net order of ``delta`` units, or defer if not fillable.
+
+        Returns (cost, executed).  A non-executable or size-capped order changes
+        nothing: the caller keeps the target pending.  A flip is one net order
+        charged once, with the new position carrying the target's sign.
+        """
+        if abs(delta) < 1e-15:
+            return 0.0, True
         side = 1 if delta > 0 else -1
-        _, fee, _, total_cost = _cost_components(
-            self.cost_model,
-            price=price,
-            quantity=delta,
-            side=side,
-            equity=equity,
-        )
-        position.qty += float(delta)
-        position.entry_cost += float(total_cost)
+        plan = self.cost_model.execute(abs(delta), price, bar_volume, side)
+        if not plan.executable:
+            return 0.0, False
+        # Atomic: if the bar cannot absorb the full target change, defer the
+        # whole order rather than opening a partial position.
+        if plan.quantity < abs(delta) - 1e-15:
+            return 0.0, False
+        signed_qty = plan.quantity if delta > 0 else -plan.quantity
+
+        position = self.positions.get(symbol)
+        if position is None:
+            self.positions[symbol] = _Position(
+                symbol=symbol,
+                qty=float(signed_qty),
+                entry_time=int(timestamp),
+                entry_price=float(plan.price),
+                entry_cost=float(plan.cost),
+            )
+            self._record(
+                symbol=symbol,
+                qty=plan.quantity,
+                side=side,
+                timestamp=timestamp,
+                price=price,
+                execution_price=plan.price,
+                fee=plan.fee,
+                total_cost=plan.cost,
+                entry_time=timestamp,
+                entry_price=plan.price,
+                status="open",
+            )
+            return plan.cost, True
+
+        new_qty = position.qty + signed_qty
+        if position.qty * new_qty < 0:
+            # Flip: one net order, charged once.  The closed leg's pnl excludes
+            # the order cost because it is booked on the new position.
+            pnl = (plan.price - position.entry_price) * position.qty - position.entry_cost
+            self._record(
+                symbol=symbol,
+                qty=-position.qty,
+                side=-side,
+                timestamp=timestamp,
+                price=price,
+                execution_price=plan.price,
+                fee=0.0,
+                total_cost=0.0,
+                entry_time=position.entry_time,
+                entry_price=position.entry_price,
+                exit_time=timestamp,
+                exit_price=plan.price,
+                pnl=float(pnl),
+                status="closed",
+            )
+            self.positions[symbol] = _Position(
+                symbol=symbol,
+                qty=float(signed_qty),
+                entry_time=int(timestamp),
+                entry_price=float(plan.price),
+                entry_cost=float(plan.cost),
+            )
+            self._record(
+                symbol=symbol,
+                qty=plan.quantity,
+                side=side,
+                timestamp=timestamp,
+                price=price,
+                execution_price=plan.price,
+                fee=plan.fee,
+                total_cost=plan.cost,
+                entry_time=timestamp,
+                entry_price=plan.price,
+                status="open",
+            )
+            return plan.cost, True
+
+        if abs(new_qty) < 1e-14:
+            pnl = (
+                (plan.price - position.entry_price) * position.qty
+                - position.entry_cost
+                - plan.cost
+            )
+            self._record(
+                symbol=symbol,
+                qty=-position.qty,
+                side=-side,
+                timestamp=timestamp,
+                price=price,
+                execution_price=plan.price,
+                fee=plan.fee,
+                total_cost=plan.cost,
+                entry_time=position.entry_time,
+                entry_price=position.entry_price,
+                exit_time=timestamp,
+                exit_price=plan.price,
+                pnl=float(pnl),
+                status="closed",
+            )
+            del self.positions[symbol]
+            return plan.cost, True
+
+        position.qty = float(new_qty)
+        position.entry_cost += float(plan.cost)
         self._record(
             symbol=symbol,
-            qty=float(delta),
+            qty=plan.quantity,
             side=side,
             timestamp=timestamp,
             price=price,
-            execution_price=price,
-            fee=fee,
-            total_cost=total_cost,
+            execution_price=plan.price,
+            fee=plan.fee,
+            total_cost=plan.cost,
             entry_time=position.entry_time,
             entry_price=position.entry_price,
             status="open",
         )
-        return total_cost
+        return plan.cost, True
 
-    def _close(self, symbol: str, price: float, timestamp: int, equity: float) -> float:
-        position = self.positions.pop(symbol)
-        qty = position.qty
-        # The exit trade is the opposite of the opening position side.  Using
-        # the position side here misprices the exit execution price and fee
-        # for both long and short closes.
-        side = -1 if qty > 0 else 1
-        _, fee, _, total_cost = _cost_components(
-            self.cost_model,
-            price=price,
-            quantity=qty,
-            side=side,
-            equity=equity,
+    def _close(
+        self,
+        symbol: str,
+        price: float,
+        bar_volume: float,
+        timestamp: int,
+        equity: float,
+    ) -> tuple[float, bool]:
+        position = self.positions.get(symbol)
+        if position is None:
+            return 0.0, True
+        return self._apply(symbol, -position.qty, price, bar_volume, timestamp, equity)
+
+    def weights(self, prices: pd.Series, equity: float) -> np.ndarray:
+        """Actual post-trade weights, never the intended target."""
+        return np.asarray(
+            [
+                0.0
+                if symbol not in self.positions
+                else self.positions[symbol].qty * float(prices[symbol]) / equity
+                for symbol in prices.index
+            ],
+            dtype=float,
         )
-        pnl = (price - position.entry_price) * qty - position.entry_cost - total_cost
-        self._record(
-            symbol=symbol,
-            qty=-qty,
-            side=-side,
-            timestamp=timestamp,
-            price=price,
-            execution_price=price,
-            fee=fee,
-            total_cost=total_cost,
-            entry_time=position.entry_time,
-            entry_price=position.entry_price,
-            exit_time=timestamp,
-            exit_price=price,
-            pnl=float(pnl),
-            status="closed",
-        )
-        return total_cost
 
     def rebalance_symbols(
         self,
@@ -361,45 +417,52 @@ class _ExecutionBook:
         symbols: Sequence[str],
         target_weights: np.ndarray,
         prices: pd.Series,
+        volumes: pd.Series,
         timestamp: int,
         equity: float,
-    ) -> float:
+    ) -> tuple[float, np.ndarray]:
         target = np.asarray(target_weights, dtype=float)
         if target.size != len(symbols):
             raise BacktestError("target weight vector does not match the symbol list")
         total_cost = 0.0
         for symbol, target_weight in zip(symbols, target, strict=True):
+            price = float(prices[symbol])
+            volume = float(volumes[symbol])
             raw_target = float(target_weight)
             if abs(raw_target) < 1e-14:
                 if symbol in self.positions:
-                    total_cost += self._close(symbol, float(prices[symbol]), timestamp, equity)
+                    cost, _ = self._close(symbol, price, volume, timestamp, equity)
+                    total_cost += cost
                 continue
-            target_qty = raw_target * equity / float(prices[symbol])
+            target_qty = raw_target * equity / price
             position = self.positions.get(symbol)
-            if position is None:
-                total_cost += self._open(symbol, target_qty, float(prices[symbol]), timestamp, equity)
-                continue
-            if (target_qty > 0 and position.qty < 0) or (target_qty < 0 and position.qty > 0):
-                total_cost += self._close(symbol, float(prices[symbol]), timestamp, equity)
-                total_cost += self._open(
-                    symbol, target_qty, float(prices[symbol]), timestamp, equity
-                )
-                continue
-            if abs(target_qty - position.qty) > 1e-14:
-                total_cost += self._execute_delta(
-                    symbol,
-                    target_qty - position.qty,
-                    float(prices[symbol]),
-                    timestamp,
-                    equity,
-                )
-        return total_cost
+            delta = target_qty if position is None else target_qty - position.qty
+            # A deferred order changes nothing; the target stays pending and is
+            # retried next bar with that bar's liquidity.
+            cost, _ = self._apply(symbol, delta, price, volume, timestamp, equity)
+            total_cost += cost
+        return total_cost, self.weights(prices, equity)
 
-    def close_all(self, prices: pd.Series, timestamp: int, equity: float) -> float:
+    def close_all(
+        self,
+        prices: pd.Series,
+        volumes: pd.Series,
+        timestamp: int,
+        equity: float,
+    ) -> tuple[float, float]:
+        """Liquidate at the last bar; return (cost, residual_exposure)."""
         total_cost = 0.0
+        residual = 0.0
         for symbol in list(self.positions):
-            total_cost += self._close(symbol, float(prices[symbol]), timestamp, equity)
-        return total_cost
+            price = float(prices[symbol])
+            volume = float(volumes[symbol])
+            cost, executed = self._close(symbol, price, volume, timestamp, equity)
+            total_cost += cost
+            if not executed:
+                position = self.positions.get(symbol)
+                if position is not None:
+                    residual += abs(position.qty) * price / equity
+        return total_cost, residual
 
 
 def _extract_target(
@@ -533,6 +596,8 @@ def run_backtest(
     exposures: list[float] = []
     current = np.zeros(len(symbols), dtype=float)
     pending = np.zeros(len(symbols), dtype=float)
+    deferred_bars = 0
+    deferred_units = 0.0
     equity = float(initial_equity)
     peak = equity
     blocked = False
@@ -555,15 +620,19 @@ def run_backtest(
                 np.any(np.abs(pending_target - current) > rebalance_tolerance)
             )
             if needs_trade:
-                execution_cost = book.rebalance_symbols(
+                execution_cost, current = book.rebalance_symbols(
                     symbols=symbols,
                     target_weights=pending_target,
                     prices=open_prices,
+                    volumes=view.volume.iloc[local_index].astype(float),
                     timestamp=int(view.timestamps[local_index]),
                     equity=equity,
                 )
                 equity -= execution_cost
-                current = pending_target.copy()
+                if not np.allclose(current, pending_target, atol=1e-12, rtol=0.0):
+                    deferred_bars += 1
+                    residual = pending_target - current
+                    deferred_units += float(np.abs(residual).sum())
             close_returns = symbol_prices.astype(float) / open_prices.astype(float) - 1.0
             equity *= 1.0 + float(np.dot(current, close_returns.to_numpy(dtype=float)))
         else:
@@ -584,7 +653,13 @@ def run_backtest(
     # Liquidate the final portfolio at the last close so the ledger and equity
     # curve end flat, with costs included in the final value.
     final_prices = panel.close.iloc[end - 1].astype(float)
-    liquidation_cost = book.close_all(final_prices, int(panel.timestamps[end - 1]), equity)
+    final_volumes = panel.volume.iloc[end - 1].astype(float)
+    liquidation_cost, residual_exposure = book.close_all(
+        final_prices,
+        final_volumes,
+        int(panel.timestamps[end - 1]),
+        equity,
+    )
     equity -= liquidation_cost
     if equity_values:
         equity_values[-1] = float(equity)
@@ -647,13 +722,28 @@ def run_backtest(
         "panel_fingerprint": panel.provenance.get("fingerprint"),
         "panel_symbols": symbols,
         "panel_timeframe": panel.timeframe,
-        "execution_model": "signal_close_fill_next_open",
+        "execution_model": "volume_capped_atomic_net_orders",
+        "deferred_bars": int(deferred_bars),
+        "deferred_weight_units": float(deferred_units),
+        "residual_exposure": float(residual_exposure),
     }
     notes: list[str] = []
     if bool(str(panel.source).startswith("synthetic")) or "synthetic" in str(panel.source):
         notes.append(
             "This panel is explicitly synthetic. Results are pipeline evidence, "
             "not market evidence."
+        )
+    if deferred_bars:
+        notes.append(
+            f"{deferred_bars} bar(s) had target changes deferred for liquidity or "
+            "zero volume and retried on a later bar; "
+            f"residual weight units deferred={deferred_units:.6f}."
+        )
+    if residual_exposure > 0:
+        notes.append(
+            f"Final liquidation left residual exposure {residual_exposure:.6f} "
+            "of equity because the last bar could not absorb the exit within "
+            "the participation cap; the position remains marked, not closed."
         )
     if trades_df.empty:
         notes.append("No trades were generated; the result is not evidence of alpha.")
