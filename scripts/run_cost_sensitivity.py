@@ -9,6 +9,9 @@ The frozen base result stays the reference.  This tool answers a specific
 question -- does the verdict change when transaction costs change? -- and does
 not re-threshold the base study.
 
+Scenarios are resumable: a completed manifest with a matching variant is
+reused, so an interrupted sweep does not redo finished work.
+
 Exit codes: 0 when every scenario completed and the table was written,
 2 when a scenario failed to produce a manifest.
 """
@@ -75,48 +78,37 @@ def _read_json(path: Path) -> dict[str, Any]:
 def _failed_checks(acceptance: dict[str, Any]) -> int | None:
     checks = acceptance.get("checks")
     if isinstance(checks, dict):
-        return sum(1 for value in checks.values() if isinstance(value, dict) and value.get("status") == "FAIL")
+        return sum(
+            1
+            for value in checks.values()
+            if isinstance(value, dict) and value.get("status") == "FAIL"
+        )
     if isinstance(checks, list):
-        return sum(1 for value in checks if isinstance(value, dict) and value.get("status") == "FAIL")
+        return sum(
+            1
+            for value in checks
+            if isinstance(value, dict) and value.get("status") == "FAIL"
+        )
     return None
 
 
-def run_scenario(
-    base: dict[str, Any],
+def _build_row(
     preset: str,
     out_root: Path,
     cycle_id: str,
-    runner: Path = RUNNER,
-    timeout: float | None = None,
+    returncode: int | None = None,
+    reused: bool = False,
+    stderr: str = "",
 ) -> dict[str, Any]:
-    """Run one preset and return a summary row (never raises for a non-positive verdict)."""
-    variant = make_variant(base, preset, out_root, cycle_id)
-    variants_dir = out_root / "variants"
-    _write_json(variants_dir / f"{preset}.json", variant)
-
-    proc = subprocess.run(
-        [
-            sys.executable,
-            str(runner),
-            "--prereg",
-            str(variants_dir / f"{preset}.json"),
-            "--cycle-id",
-            cycle_id,
-        ],
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-    )
-
     manifest_path = out_root / preset / cycle_id / "manifest.json"
     acceptance_path = out_root / preset / "acceptance.json"
     if not manifest_path.is_file():
         return {
             "preset": preset,
             "status": "failed",
-            "returncode": proc.returncode,
-            "stderr": (proc.stderr or "")[-2000:],
-            "variant": str(variants_dir / f"{preset}.json"),
+            "returncode": returncode,
+            "stderr": stderr[-2000:],
+            "manifest": str(manifest_path),
         }
 
     manifest = _read_json(manifest_path)
@@ -129,10 +121,10 @@ def run_scenario(
             key=lambda candidate: (candidate.get("summary") or {}).get("total_return") or 0.0,
         )
     summary = (best or {}).get("summary") or {}
-    return {
+    row = {
         "preset": preset,
         "status": "completed",
-        "returncode": proc.returncode,
+        "returncode": returncode,
         "verdict": acceptance.get("verdict"),
         "best_candidate": (best or {}).get("candidate_id"),
         "best_net_return": summary.get("total_return"),
@@ -142,6 +134,62 @@ def run_scenario(
         "manifest": str(manifest_path),
         "acceptance": str(acceptance_path),
     }
+    if reused:
+        row["reused"] = True
+    return row
+
+
+def _existing_row(preset: str, out_root: Path, cycle_id: str) -> dict[str, Any] | None:
+    manifest_path = out_root / preset / cycle_id / "manifest.json"
+    acceptance_path = out_root / preset / "acceptance.json"
+    if not manifest_path.is_file() or not acceptance_path.is_file():
+        return None
+    if _read_json(manifest_path).get("status") != "COMPLETED":
+        return None
+    return _build_row(preset, out_root, cycle_id, reused=True)
+
+
+def run_scenario(
+    base: dict[str, Any],
+    preset: str,
+    out_root: Path,
+    cycle_id: str,
+    runner: Path = RUNNER,
+    timeout: float | None = None,
+    resume: bool = True,
+) -> dict[str, Any]:
+    """Run one preset and return a summary row (never raises for a non-positive verdict)."""
+    variant = make_variant(base, preset, out_root, cycle_id)
+    variants_dir = out_root / "variants"
+    variant_path = variants_dir / f"{preset}.json"
+
+    if resume and variant_path.is_file() and _read_json(variant_path) == variant:
+        existing = _existing_row(preset, out_root, cycle_id)
+        if existing is not None:
+            return existing
+
+    _write_json(variant_path, variant)
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(runner),
+            "--prereg",
+            str(variant_path),
+            "--cycle-id",
+            cycle_id,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+    return _build_row(
+        preset,
+        out_root,
+        cycle_id,
+        returncode=proc.returncode,
+        stderr=proc.stderr or "",
+    )
 
 
 def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -156,6 +204,7 @@ def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "best_sharpe": row.get("best_sharpe"),
             "n_candidates": row.get("n_candidates"),
             "failed_checks": row.get("failed_checks"),
+            "reused": row.get("reused", False),
         }
         for row in rows
     ]
@@ -169,15 +218,16 @@ def render_markdown(study_id: str, rows: list[dict[str, Any]]) -> str:
         "`protocol.cost_model` changes per preset.  The base frozen result is",
         "the reference (see the EP bundle); this table isolates cost assumptions.",
         "",
-        "| Preset | Status | Verdict | Best candidate | Net return | Sharpe | Failed checks |",
-        "|---|---|---|---|---|---|---|",
+        "| Preset | Status | Verdict | Best candidate | Net return | Sharpe | Failed checks | Reused |",
+        "|---|---|---|---|---|---|---|---|",
     ]
-    for row in rows:
-        def fmt(value: Any, digits: int = 6) -> str:
-            return "" if value is None else f"{float(value):.{digits}f}"
 
+    def fmt(value: Any, digits: int = 6) -> str:
+        return "" if value is None else f"{float(value):.{digits}f}"
+
+    for row in rows:
         lines.append(
-            "| {preset} | {status} | {verdict} | {best} | {ret} | {sharpe} | {failed} |".format(
+            "| {preset} | {status} | {verdict} | {best} | {ret} | {sharpe} | {failed} | {reused} |".format(
                 preset=row.get("preset"),
                 status=row.get("status"),
                 verdict=row.get("verdict") or "",
@@ -185,6 +235,7 @@ def render_markdown(study_id: str, rows: list[dict[str, Any]]) -> str:
                 ret=fmt(row.get("best_net_return")),
                 sharpe=fmt(row.get("best_sharpe")),
                 failed="" if row.get("failed_checks") is None else row["failed_checks"],
+                reused="yes" if row.get("reused") else "",
             )
         )
     lines.extend(
@@ -206,6 +257,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--runner", default=str(RUNNER))
     parser.add_argument("--cycle-prefix", default="SENS")
     parser.add_argument("--timeout", type=float, default=None)
+    parser.add_argument(
+        "--no-resume",
+        action="store_true",
+        help="rerun scenarios even when a completed manifest with the same variant exists",
+    )
     args = parser.parse_args(argv)
 
     base_path = (ROOT / args.base).resolve()
@@ -228,11 +284,13 @@ def main(argv: list[str] | None = None) -> int:
             cycle_id,
             runner=Path(args.runner),
             timeout=args.timeout,
+            resume=not args.no_resume,
         )
         rows.append(row)
         print(
             f"  {row['status']}: verdict={row.get('verdict')} "
-            f"best={row.get('best_candidate')} return={row.get('best_net_return')}",
+            f"best={row.get('best_candidate')} return={row.get('best_net_return')}"
+            + (" (reused)" if row.get("reused") else ""),
             flush=True,
         )
 
@@ -242,16 +300,12 @@ def main(argv: list[str] | None = None) -> int:
         render_markdown(base["study_id"], summary), encoding="utf-8"
     )
 
-    print(f"\n{write_markdown_path(out_root)}", flush=True)
+    print(f"\n{out_root / 'SENSITIVITY.md'}", flush=True)
     failed = [row for row in rows if row.get("status") != "completed"]
     if failed:
         print(f"{len(failed)} scenario(s) failed to produce a manifest", file=sys.stderr)
         return 2
     return 0
-
-
-def write_markdown_path(out_root: Path) -> str:
-    return str((out_root / "SENSITIVITY.md").resolve())
 
 
 if __name__ == "__main__":

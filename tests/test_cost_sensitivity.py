@@ -119,3 +119,52 @@ def test_cli_end_to_end_with_fake_runner(tmp_path: Path) -> None:
     report = (out / "SENSITIVITY.md").read_text(encoding="utf-8")
     assert "zero_cost" in report and "high_cost" in report
     assert "APEX-EP-TEST" in report
+
+
+def test_resume_reuses_completed_manifest(tmp_path: Path) -> None:
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(_base()), encoding="utf-8")
+    out = tmp_path / "out"
+    preset = "zero_cost"
+    cycle_id = "SENS-zero_cost"
+
+    variant = diag.make_variant(_base(), preset, out, cycle_id)
+    variant_path = out / "variants" / f"{preset}.json"
+    variant_path.parent.mkdir(parents=True)
+    variant_path.write_text(json.dumps(variant), encoding="utf-8")
+
+    manifest_dir = out / preset / cycle_id
+    manifest_dir.mkdir(parents=True)
+    (manifest_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "status": "COMPLETED",
+                "candidates": [
+                    {"candidate_id": "C-009", "summary": {"total_return": 0.5, "sharpe": 1.0}}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (out / preset / "acceptance.json").write_text(
+        json.dumps({"verdict": "POSITIVE", "checks": {}}), encoding="utf-8"
+    )
+
+    fails_if_called = tmp_path / "fails.py"
+    fails_if_called.write_text(
+        "import sys\nprint('should not be called')\nsys.exit(3)\n", encoding="utf-8"
+    )
+
+    code = diag.main(
+        [
+            "--base", str(base),
+            "--presets", preset,
+            "--out", str(out),
+            "--runner", str(fails_if_called),
+        ]
+    )
+    assert code == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))["presets"][0]
+    assert summary["reused"] is True
+    assert summary["best_candidate"] == "C-009"
+    assert summary["best_net_return"] == 0.5
