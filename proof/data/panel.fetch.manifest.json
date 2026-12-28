@@ -1,0 +1,30 @@
+{
+  "BTC/USD": {
+    "first_timestamp": 1739970000000,
+    "last_timestamp": 1788145200000,
+    "rows": 13383,
+    "sha256": "f963462fd07ae606f00e2aa20900d4ff7fec0eecb04a2955886e7117ce82edcf"
+  },
+  "ETH/USD": {
+    "first_timestamp": 1739970000000,
+    "last_timestamp": 1788145200000,
+    "rows": 13383,
+    "sha256": "41dc8f245077cb23da0a9e1f375a020a5a64e706c9d91459ceb29eff7fd788c5"
+  },
+  "SOL/USD": {
+    "first_timestamp": 1739970000000,
+    "last_timestamp": 1788145200000,
+    "rows": 13383,
+    "sha256": "f1ff9a0c7ec71aa152a7b5e4ef1e9dcf0fdf39de82633cbda29b8d5d7750c1fe"
+  },
+  "end": "2026-08-31T04:00:00Z",
+  "rows": 40149,
+  "sha256": "eb29d1a5638153f3c21772e992bb04e2c769045f6b84940991ba7e019b84629d",
+  "start": "2025-02-19T13:00:00Z",
+  "symbols": [
+    "BTC/USD",
+    "ETH/USD",
+    "SOL/USD"
+  ],
+  "timeframe": "1h"
+}
