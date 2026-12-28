@@ -18,3 +18,8 @@ reports/*.json
 reports/*.md
 !docs/BASELINE_AUDIT.md
 .DS_Store
+.idea/
+.mypy_cache/
+data/*-shm
+data/*-wal
+reports/research_cost_smoke_artifacts/
