@@ -873,14 +873,25 @@ class PublicMarketDataClient:
                 )
                 if expected_next >= end_ms:
                     break
-                empty_attempts += 1
-                if empty_attempts >= 3:
+                if on_gap == "raise":
+                    empty_attempts += 1
+                    if empty_attempts >= 3:
+                        raise DataValidationError(
+                            f"fetch_range stalled for {symbol} {timeframe} at "
+                            f"{last_ts}: exchange returned no bars before {end_ms}"
+                        )
+                    time.sleep(0.5 * empty_attempts)
+                    continue
+                if not collected:
                     raise DataValidationError(
-                        f"fetch_range stalled for {symbol} {timeframe} at "
-                        f"{last_ts}: exchange returned no bars before {end_ms}"
+                        f"fetch_range returned no bars for {symbol} {timeframe} "
+                        f"before {end_ms}"
                     )
-                time.sleep(0.5 * empty_attempts)
-                continue
+                # Report mode: stop pagination and let the final validation
+                # mark the range incomplete with an explicit gap.  Raising
+                # here would discard the bars already fetched and conflate a
+                # known gap with an exchange outage.
+                break
             empty_attempts = 0
 
             if last_ts is not None:
