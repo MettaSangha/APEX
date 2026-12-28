@@ -706,12 +706,19 @@ class PanelView:
 
 
 def fingerprint_bars(bars: pd.DataFrame) -> str:
-    """Stable, content-based fingerprint for normalized OHLCV data."""
+    """Stable, content-based fingerprint for normalized OHLCV data.
+
+    The serialized payload uses CRLF line endings explicitly so the fingerprint
+    does not depend on the host OS's default line separator (and therefore on
+    the platform running the proof).
+    """
     normalized = normalize_bars(bars)
     canonical = normalized[
         ["symbol", "timeframe", "timestamp", "open", "high", "low", "close", "volume"]
     ].sort_values(["symbol", "timestamp"], kind="mergesort")
-    payload = canonical.to_csv(index=False, float_format="%.10f").encode("utf-8")
+    payload = canonical.to_csv(
+        index=False, float_format="%.10f", lineterminator="\r\n"
+    ).encode("utf-8")
     return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
