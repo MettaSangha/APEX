@@ -31,9 +31,11 @@ commercial/financial actions remains active.
 - Test status: `test_pipeline_cost_config.py` 4/4, `test_execution_model.py`
   6/6, `test_cost_exit_side.py` 2/2, `test_preregistration_harness.py` 5/5,
   `test_proof_acceptance.py` 7/7, `test_import_integrity.py` 3/3,
-  `test_tournament_pbo.py` 14/14. Full suite excluding PBO reached 91% green
-  with no F/E before a background job was reaped; the final 10 files (78 tests)
-  pass. No single unbroken 100% record yet (600s foreground cap).
+  `test_tournament_pbo.py` 14/14. Full suite excluding PBO is 100% exit 0
+  (`suite_rest.log`, 100% line, `EXIT=0`; no summary line captured). The single
+  failing test in older logs (`test_fetch_range_gap_reports_and_can_raise`)
+  predates `01fd85c` and passes now. Full suite including PBO is running for
+  the definitive record.
 - Golden Sharpe in `test_backtest_regressions.py` updated
   8.48673449660157 -> 8.549196046322438 to reflect the new execution model.
 
