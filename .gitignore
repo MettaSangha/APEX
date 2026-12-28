@@ -23,3 +23,6 @@ reports/*.md
 data/*-shm
 data/*-wal
 reports/research_cost_smoke_artifacts/
+reports/economic_sensitivity/**/*.sqlite3*
+reports/economic_sensitivity/*.sqlite3*
+reports/economic_sensitivity_run2/
