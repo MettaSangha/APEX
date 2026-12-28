@@ -1,26 +1,26 @@
 {
-  "bundle_sha256": "7b3ae82ed531aeed2198a4ac1c8030c5e0086f5d153600a15258ec85bc1849a2",
+  "bundle_sha256": "8cd34955cbba8fc277c14edd6ed61012c0a2864feca51141d9fc990992746953",
   "file_count": 9,
   "files": [
     {
-      "bytes": 24229,
+      "bytes": 24012,
       "path": "acceptance.json",
-      "sha256": "575c18c2ec8364c6185077ada6e8e9e1fa098c9483a49910e0b5c3abfdc5fe25"
+      "sha256": "b3d8f6f4828e76ff558ecab0d6e53e3a8e2c59b1a4af4884153557cd98328ff9"
     },
     {
-      "bytes": 1852,
+      "bytes": 1837,
       "path": "REPORT.md",
-      "sha256": "67c757040ada188863c15a13e3ff99d75b0557e273589d6fc47abc610a929b0f"
+      "sha256": "b258682ce02da9642567223832c3e81bc7d9d05782a0a5476fb3bdbc5dcb049a"
     },
     {
-      "bytes": 2824277,
+      "bytes": 2824616,
       "path": "SENS-high_cost\\candidates.json",
-      "sha256": "db816baf26ce5e387ef4165e02a3286cc60a8213575c1c067700c0ef3491184f"
+      "sha256": "90126ffd44941523f952fccbde08494ef1062a0925fff1f57992a296ffa7171d"
     },
     {
-      "bytes": 1302731,
+      "bytes": 1303088,
       "path": "SENS-high_cost\\evidence\\candidate_metrics.jsonl",
-      "sha256": "0e9caf624af82dfd173c89579114cd3e39c7624cf53ba22dcdb8d9112ffa6ad0"
+      "sha256": "a2cfc5ae647e422e8df572a72df772e75f7d0c587808c2dbe6c736d4f7453630"
     },
     {
       "bytes": 2,
@@ -43,9 +43,9 @@
       "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
     },
     {
-      "bytes": 4888084,
+      "bytes": 4888540,
       "path": "SENS-high_cost\\manifest.json",
-      "sha256": "aee896019a4731087eb324d01cb41dd0e5e778ad731bf6f42e1b0f3e19871866"
+      "sha256": "746fbc55d431663df5249622f58aebbd3ae12960ba0b094b53725600bb7ba023"
     }
   ],
   "root": "C:\\Users\\metta\\Desktop\\APEX\\reports\\economic_sensitivity\\high_cost"

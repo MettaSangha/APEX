@@ -1,0 +1,8 @@
+{
+  "created_at": "2026-12-28T20:53:51.857096+00:00",
+  "presets": [
+    "zero_cost",
+    "high_cost"
+  ],
+  "study_id": "APEX-EP-0001"
+}

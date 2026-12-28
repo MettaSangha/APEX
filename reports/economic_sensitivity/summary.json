@@ -1,24 +1,42 @@
 {
   "presets": [
     {
+      "best_active_candidate": "C-001",
+      "best_active_net_return": 1.0441071983958214,
+      "best_admissible": null,
+      "best_admissible_net_return": null,
       "best_candidate": "C-001",
       "best_net_return": 1.0441071983958214,
       "best_sharpe": 1.8589002198920086,
-      "failed_checks": 51,
+      "failed_checks": 45,
+      "flat_candidate_ids": [
+        "C-006"
+      ],
       "n_candidates": 6,
+      "no_admissible": true,
       "preset": "zero_cost",
-      "reused": true,
+      "reason": null,
+      "reused": false,
       "status": "completed",
       "verdict": "NEGATIVE"
     },
     {
+      "best_active_candidate": "C-001",
+      "best_active_net_return": -0.4035420317688396,
+      "best_admissible": null,
+      "best_admissible_net_return": null,
       "best_candidate": "C-006",
       "best_net_return": 0.0,
       "best_sharpe": 0.0,
-      "failed_checks": 51,
+      "failed_checks": 48,
+      "flat_candidate_ids": [
+        "C-006"
+      ],
       "n_candidates": 6,
+      "no_admissible": true,
       "preset": "high_cost",
-      "reused": true,
+      "reason": null,
+      "reused": false,
       "status": "completed",
       "verdict": "NEGATIVE"
     }

@@ -11481,7 +11481,7 @@
       "hypothesis_id": "H-ALPHA-001",
       "lifecycle": "REJECTED",
       "limitations": [
-        "Synthetic/public 1-hour data; no intraday order book or depth.",
+        "Local 1-hour market panel; no intraday order book or depth. Provenance and the synthetic flag are recorded in the pre-registration and cycle manifest.",
         "Backtest execution assumes the configured cost and liquidity model.",
         "Statistical intervals describe sampling variability, not future performance."
       ],
@@ -22936,14 +22936,13 @@
         "variant_count": 4
       },
       "pbo": {
-        "combinations": 0,
-        "evaluated": false,
+        "combinations": 6,
+        "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 1.0,
+        "pbo": 0.0,
         "pbo_eligible": true,
-        "pbo_min_folds": 4,
-        "reason": "fewer than 3 strategies"
+        "pbo_min_folds": 4
       },
       "rank": null,
       "rationale": "Trend persistence is a documented asset-class phenomenon; a crossover is a simple, tradeable filter rather than a return-maximizing fit.",
@@ -22983,8 +22982,8 @@
         "split_volatility": 0.0,
         "spread_sharpe": -1.8390687703707356
       },
-      "registry_run_id": "dcfb1194cbafa1bee3dc703640e697fff91e5dd852ec1a3b415ec023261e1743",
-      "rejection_reason": "Independent validation failed: statistical significance/DSR; PBO not evaluable: fewer than 3 strategies; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
+      "registry_run_id": "8eb821ad88bde49b24db0ebe64b42026b87de91e789e3720f2b88d3312e20c82",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.007681300700053029,
         "limits": {
@@ -34548,7 +34547,7 @@
       "hypothesis_id": "H-ALPHA-002",
       "lifecycle": "REJECTED",
       "limitations": [
-        "Synthetic/public 1-hour data; no intraday order book or depth.",
+        "Local 1-hour market panel; no intraday order book or depth. Provenance and the synthetic flag are recorded in the pre-registration and cycle manifest.",
         "Backtest execution assumes the configured cost and liquidity model.",
         "Statistical intervals describe sampling variability, not future performance."
       ],
@@ -46002,14 +46001,13 @@
         "variant_count": 3
       },
       "pbo": {
-        "combinations": 0,
-        "evaluated": false,
+        "combinations": 6,
+        "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 1.0,
+        "pbo": 0.0,
         "pbo_eligible": true,
-        "pbo_min_folds": 4,
-        "reason": "fewer than 3 strategies"
+        "pbo_min_folds": 4
       },
       "rank": null,
       "rationale": "Short-term dislocation and liquidity-driven selling can reverse, particularly in liquid synthetic/high-volume assets.",
@@ -46049,8 +46047,8 @@
         "split_volatility": 0.0,
         "spread_sharpe": -6.494421637093436
       },
-      "registry_run_id": "9eee68e9cb23e5033d3c9c2fd457248b47a437d14e1aa0de9eb59cd42591dec0",
-      "rejection_reason": "Independent validation failed: statistical significance/DSR; PBO not evaluable: fewer than 3 strategies; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
+      "registry_run_id": "27d894d68f175c895b84b1d633356a519597171c715c15800ba1cfbb0d6b2058",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.003602298111931216,
         "limits": {
@@ -57613,7 +57611,7 @@
       "hypothesis_id": "H-ALPHA-003",
       "lifecycle": "REJECTED",
       "limitations": [
-        "Synthetic/public 1-hour data; no intraday order book or depth.",
+        "Local 1-hour market panel; no intraday order book or depth. Provenance and the synthetic flag are recorded in the pre-registration and cycle manifest.",
         "Backtest execution assumes the configured cost and liquidity model.",
         "Statistical intervals describe sampling variability, not future performance."
       ],
@@ -69072,7 +69070,7 @@
         "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 0.5,
+        "pbo": 0.0,
         "pbo_eligible": true,
         "pbo_min_folds": 4
       },
@@ -69114,7 +69112,7 @@
         "split_volatility": 0.0,
         "spread_sharpe": -2.353349675410879
       },
-      "registry_run_id": "375c4aec3ef39c48898f4058c09f369e1353b605e481c5e23e633586706a68bc",
+      "registry_run_id": "3a2d27702bfe737d33a5d22ea7ada3fa4c9a8391ec316579dbcb7e244b17e53c",
       "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.00806557964212406,
@@ -80678,7 +80676,7 @@
       "hypothesis_id": "H-ALPHA-004",
       "lifecycle": "REJECTED",
       "limitations": [
-        "Synthetic/public 1-hour data; no intraday order book or depth.",
+        "Local 1-hour market panel; no intraday order book or depth. Provenance and the synthetic flag are recorded in the pre-registration and cycle manifest.",
         "Backtest execution assumes the configured cost and liquidity model.",
         "Statistical intervals describe sampling variability, not future performance."
       ],
@@ -92136,7 +92134,7 @@
         "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 0.6666666666666666,
+        "pbo": 0.0,
         "pbo_eligible": true,
         "pbo_min_folds": 4
       },
@@ -92178,7 +92176,7 @@
         "split_volatility": 0.0,
         "spread_sharpe": -6.207490216015522
       },
-      "registry_run_id": "39144f603ef2d3aad618c638f7c05a290dc23f0b11625e37efe4644880919438",
+      "registry_run_id": "36b7931bdf873fa8c753cd28c8a770c7b0cafce25b4c1813ec35d450c47badff",
       "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.00397815140001783,
@@ -103742,7 +103740,7 @@
       "hypothesis_id": "H-ALPHA-005",
       "lifecycle": "REJECTED",
       "limitations": [
-        "Synthetic/public 1-hour data; no intraday order book or depth.",
+        "Local 1-hour market panel; no intraday order book or depth. Provenance and the synthetic flag are recorded in the pre-registration and cycle manifest.",
         "Backtest execution assumes the configured cost and liquidity model.",
         "Statistical intervals describe sampling variability, not future performance."
       ],
@@ -115200,7 +115198,7 @@
         "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 0.5,
+        "pbo": 0.0,
         "pbo_eligible": true,
         "pbo_min_folds": 4
       },
@@ -115242,7 +115240,7 @@
         "split_volatility": 0.0,
         "spread_sharpe": -1.8830144997322087
       },
-      "registry_run_id": "b40e2f85b868c62c538b025de75e18c97ae7b01a719057dee299e495ff975068",
+      "registry_run_id": "3b70964ae692ecd2c10fb3a023ea8f72a96c0fa43ee2eeb5f475fc2b4735101d",
       "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.008239256604451163,
@@ -126806,7 +126804,7 @@
       "hypothesis_id": "H-ALPHA-006",
       "lifecycle": "REJECTED",
       "limitations": [
-        "Synthetic/public 1-hour data; no intraday order book or depth.",
+        "Local 1-hour market panel; no intraday order book or depth. Provenance and the synthetic flag are recorded in the pre-registration and cycle manifest.",
         "Backtest execution assumes the configured cost and liquidity model.",
         "Statistical intervals describe sampling variability, not future performance."
       ],
@@ -138291,7 +138289,7 @@
         ],
         "split_volatility": 0.0
       },
-      "registry_run_id": "6431e86d39989800a21273fdf693cc02fab81e3382660f50ab47d1390b023268",
+      "registry_run_id": "2770f35ee9ae6a6d68f62c4c475458ced73e7f9000e1d2386bed003a4ed50134",
       "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing not evaluable; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": 0.0,

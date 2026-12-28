@@ -22937,14 +22937,13 @@
         "variant_count": 4
       },
       "pbo": {
-        "combinations": 0,
-        "evaluated": false,
+        "combinations": 6,
+        "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 1.0,
+        "pbo": 0.16666666666666666,
         "pbo_eligible": true,
-        "pbo_min_folds": 4,
-        "reason": "fewer than 3 strategies"
+        "pbo_min_folds": 4
       },
       "rank": null,
       "rationale": "Trend persistence is a documented asset-class phenomenon; a crossover is a simple, tradeable filter rather than a return-maximizing fit.",
@@ -22984,8 +22983,8 @@
         "split_volatility": 0.0020719434878629676,
         "spread_sharpe": 2.542130644560661
       },
-      "registry_run_id": "8087adc89a5cb9b721b0026e4f4ec60df852cd385e5e9c70fa34569baa2774bf",
-      "rejection_reason": "Independent validation failed: statistical significance/DSR; PBO not evaluable: fewer than 3 strategies; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
+      "registry_run_id": "16b0d668d9efccc9795ec13e3e111feff838cdc591dca168b07e8e2e09f2d54d",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.008129965373778738,
         "limits": {
@@ -46003,14 +46002,13 @@
         "variant_count": 3
       },
       "pbo": {
-        "combinations": 0,
-        "evaluated": false,
+        "combinations": 6,
+        "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 1.0,
+        "pbo": 0.16666666666666666,
         "pbo_eligible": true,
-        "pbo_min_folds": 4,
-        "reason": "fewer than 3 strategies"
+        "pbo_min_folds": 4
       },
       "rank": null,
       "rationale": "Short-term dislocation and liquidity-driven selling can reverse, particularly in liquid synthetic/high-volume assets.",
@@ -46050,8 +46048,8 @@
         "split_volatility": 0.0,
         "spread_sharpe": -2.227630537950248
       },
-      "registry_run_id": "2e55dd41629829365027a55b3a940cf836847aaa582e3e4eabf82d8c39d2a795",
-      "rejection_reason": "Independent validation failed: statistical significance/DSR; PBO not evaluable: fewer than 3 strategies; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
+      "registry_run_id": "202d0f8b100aacd562bfe1858b266d6f0b71e7b544360a1049b7dc9b8361c3b8",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.004006739784348681,
         "limits": {
@@ -69073,7 +69071,7 @@
         "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 0.0,
+        "pbo": 0.16666666666666666,
         "pbo_eligible": true,
         "pbo_min_folds": 4
       },
@@ -69115,7 +69113,7 @@
         "split_volatility": 0.002491308022705324,
         "spread_sharpe": -0.6390077280530662
       },
-      "registry_run_id": "d377fdf0219a5959b95c840bf331d12681d0832135304adc9e9e39215fd60fc7",
+      "registry_run_id": "8f5eec13ae5c03eb99e448d388472a65f403f07fd7c38bdb39f4b3ae019af8f5",
       "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.009493957041944544,
@@ -92137,7 +92135,7 @@
         "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 0.0,
+        "pbo": 0.16666666666666666,
         "pbo_eligible": true,
         "pbo_min_folds": 4
       },
@@ -92179,7 +92177,7 @@
         "split_volatility": 0.0,
         "spread_sharpe": -1.5502469644161816
       },
-      "registry_run_id": "f99838f982ff394a0e21e665a5f01db93526928720d47eb6c4a84565c59738d2",
+      "registry_run_id": "415205644ff5402e0351d0fe1b7c567201956f5f28c2ca8e1abf046951436906",
       "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.006120058330479349,
@@ -115201,7 +115199,7 @@
         "evaluated": true,
         "folds": 4,
         "min_folds": 4,
-        "pbo": 0.0,
+        "pbo": 0.16666666666666666,
         "pbo_eligible": true,
         "pbo_min_folds": 4
       },
@@ -115243,7 +115241,7 @@
         "split_volatility": 0.0028402043057288206,
         "spread_sharpe": -2.196625985529343
       },
-      "registry_run_id": "cbec6b121d59483b5068a72ebe06990b93a36ec5f9ce7dd0b88ee7e30251c75f",
+      "registry_run_id": "e5962103ab786ef673ef0eb834f44f27c708e1f6fe0b3edd0451fb433d2199f5",
       "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": -0.007549643209072246,
@@ -138292,7 +138290,7 @@
         ],
         "split_volatility": 0.0
       },
-      "registry_run_id": "60c74f7bcc858235e291cf0461fd37400877c6a2c59419d080e6e9c99de3a40b",
+      "registry_run_id": "1e0e258b10542688e0cf5ee27cbbe01a01b1fe7c6f545844cfcf504b1a0f19d2",
       "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing not evaluable; risk limits; adversarial challenge",
       "risk": {
         "cvar_95": 0.0,

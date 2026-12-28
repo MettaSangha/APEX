@@ -14,21 +14,21 @@
 
 ## Candidates
 
-- **FAIL** `C-001` — net_expectancy, confidence, dsr, pbo, multiple_testing, risk, adversarial, fold_consistency, lifecycle
-- **FAIL** `C-002` — net_expectancy, confidence, dsr, pbo, multiple_testing, risk, adversarial, fold_consistency, lifecycle
+- **FAIL** `C-001` — net_expectancy, confidence, dsr, multiple_testing, risk, adversarial, fold_consistency, lifecycle
+- **FAIL** `C-002` — net_expectancy, confidence, dsr, multiple_testing, risk, adversarial, fold_consistency, lifecycle
 - **FAIL** `C-003` — net_expectancy, confidence, dsr, multiple_testing, risk, adversarial, fold_consistency, lifecycle
 - **FAIL** `C-004` — net_expectancy, confidence, dsr, multiple_testing, risk, adversarial, fold_consistency, lifecycle
 - **FAIL** `C-005` — net_expectancy, confidence, dsr, multiple_testing, risk, adversarial, fold_consistency, lifecycle
-- **FAIL** `C-006` — net_expectancy, confidence, dsr, pbo, multiple_testing, risk, adversarial, fold_consistency, lifecycle
+- **FAIL** `C-006` — net_expectancy, confidence, dsr, multiple_testing, risk, adversarial, fold_consistency, lifecycle
 
 ## Counts
 
 ```json
 {
   "candidate_checks": 60,
-  "failed": 51,
+  "failed": 48,
   "not_evaluable": 0,
-  "passed": 14,
+  "passed": 17,
   "study_checks": 5
 }
 ```
