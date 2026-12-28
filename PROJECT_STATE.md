@@ -239,6 +239,10 @@ is on this branch and should reach `main` only through PR + CI + review.
 
 ### Known issues added by this work
 
+- Branch pushed to `origin/research/net-cost-evaluation`; **PR #19** opened
+  against `main` as the review + CI gate (ruff, full suite on 3.11/3.12
+  queued). Not merged pending green CI and independent review.
+
 - The 1996 and larger evidence reports (`reports/apex_1996_evidence`,
   `reports/apex_larger_evidence`) were produced under the old execution model
   and are stale relative to the engine. Regenerate or label them before
