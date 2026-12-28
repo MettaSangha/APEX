@@ -120,3 +120,59 @@ def test_acceptance_does_not_mutate_inputs() -> None:
     manifest_snapshot = json.dumps(manifest, sort_keys=True, default=str)
     evaluate_acceptance(manifest, prereg)
     assert json.dumps(manifest, sort_keys=True, default=str) == manifest_snapshot
+
+
+def _passing_candidate(pbo_value: float) -> dict:
+    """A candidate that satisfies every gate except the one under test."""
+    return {
+        "candidate_id": "C-001",
+        "hypothesis_id": "H-ALPHA-001",
+        "lifecycle": "CONDITIONALLY_ACCEPTED",
+        "rank": 1,
+        "summary": {"total_return": 0.10, "sharpe": 1.0, "max_drawdown": -0.10},
+        "bootstrap": {"evaluated": True, "ci_low": 0.01},
+        "dsr": {"evaluated": True, "dsr": 0.99},
+        "pbo": {"pbo": pbo_value, "evaluated": True, "pbo_eligible": True},
+        "statistical": {
+            "pass": True,
+            "multiple_testing_rejected": False,
+            "multiple_testing_evaluated": True,
+        },
+        "stress": {"sharpe": 0.5},
+        "risk": {"passed": True},
+        "adversarial": {"survived": True},
+        "fold_sharpes": [0.5, 0.5, 0.5, 0.5],
+    }
+
+
+def _candidate_checks_by_id(acceptance: dict) -> dict[str, dict]:
+    return {
+        check["id"]: check
+        for check in acceptance["checks"]
+        if check["scope"] == "candidate"
+    }
+
+
+@pytest.mark.parametrize(
+    "pbo_value,expected",
+    [(0.0, "PASS"), (0.5, "PASS"), (0.5001, "FAIL"), (0.6667, "FAIL")],
+)
+def test_pbo_gate_uses_a_maximum_not_minimum(pbo_value, expected):
+    """PBO is a maximum threshold: 0.0 must pass, 0.6667 must fail.
+
+    Regression: the gate used a ``>=`` helper for a ``<=`` criterion, so a
+    perfect PBO of 0.0 failed while 0.6667 (above the 0.5 limit) passed.
+    """
+    prereg = _prereg()
+    manifest = _manifest(
+        candidates=[_passing_candidate(pbo_value)],
+        research_universe={
+            "hypothesis_count": 1,
+            "candidate_count": 1,
+            "eligible_candidate_count": 1,
+            "validation_rejected_candidate_count": 0,
+            "coverage_rejected_hypothesis_count": 0,
+        },
+    )
+    acceptance = evaluate_acceptance(manifest, prereg)
+    assert _candidate_checks_by_id(acceptance)["pbo"]["status"] == expected

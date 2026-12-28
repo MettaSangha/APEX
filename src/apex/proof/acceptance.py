@@ -44,6 +44,13 @@ def _cmp_pass(value: float | None, threshold: float, *, strict: bool) -> bool:
     return value > threshold if strict else value >= threshold
 
 
+def _cmp_le(value: float | None, threshold: float, *, strict: bool) -> bool:
+    """Compare against a maximum threshold (value must not exceed it)."""
+    if value is None:
+        return False
+    return value < threshold if strict else value <= threshold
+
+
 def _candidate_checks(
     candidate: dict[str, Any],
     prereg: dict[str, Any],
@@ -140,7 +147,7 @@ def _candidate_checks(
     if (
         pbo_evaluated
         and pbo_eligible
-        and _cmp_pass(pbo_value, float(protocol["max_pbo"]), strict=False)
+        and _cmp_le(pbo_value, float(protocol["max_pbo"]), strict=False)
     ):
         add(
             "pbo",
