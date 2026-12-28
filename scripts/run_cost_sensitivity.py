@@ -19,9 +19,11 @@ Exit codes: 0 when every scenario completed and the table was written,
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -138,6 +140,7 @@ def _build_row(
         "manifest": str(manifest_path),
         "acceptance": str(acceptance_path),
     }
+    row.update(_ranking(manifest))
     if reused:
         row["reused"] = True
     return row
@@ -151,6 +154,86 @@ def _existing_row(preset: str, out_root: Path, cycle_id: str) -> dict[str, Any] 
     if _read_json(manifest_path).get("status") != "COMPLETED":
         return None
     return _build_row(preset, out_root, cycle_id, reused=True)
+
+
+def _sweep_path(out_root: Path) -> Path:
+    """Record which presets a sweep was asked for, so summaries cannot drop any."""
+    return out_root / "sweep.json"
+
+
+def _write_sweep(out_root: Path, study_id: str, presets: list[str]) -> None:
+    _write_json(
+        _sweep_path(out_root),
+        {
+            "study_id": study_id,
+            "presets": presets,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+
+
+def _read_sweep(out_root: Path) -> dict[str, Any] | None:
+    path = _sweep_path(out_root)
+    if not path.is_file():
+        return None
+    try:
+        payload = _read_json(path)
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _not_run_row(preset: str, out_root: Path, cycle_id: str, reason: str) -> dict[str, Any]:
+    return {
+        "preset": preset,
+        "status": "not_run",
+        "verdict": None,
+        "best_candidate": None,
+        "best_net_return": None,
+        "best_sharpe": None,
+        "n_candidates": 0,
+        "failed_checks": None,
+        "manifest": str(out_root / preset / cycle_id / "manifest.json"),
+        "reason": reason,
+    }
+
+
+def _discover_presets(out_root: Path, cycle_prefix: str) -> list[str]:
+    """Presets that have an actual run directory under *out_root*."""
+    if not out_root.is_dir():
+        return []
+    found: list[str] = []
+    for child in sorted(out_root.iterdir()):
+        if not child.is_dir() or child.name not in PRESETS:
+            continue
+        if (child / f"{cycle_prefix}-{child.name}" / "manifest.json").is_file():
+            found.append(child.name)
+    return found
+
+
+def _preset_list(raw: str | None) -> list[str] | None:
+    if raw is None:
+        return None
+    return [name.strip() for name in raw.split(",") if name.strip()]
+
+
+def _resolve_presets(
+    out_root: Path, cycle_prefix: str, requested: list[str] | None, summary_only: bool
+) -> list[str]:
+    """Decide the preset set for a summary.
+
+    An explicit ``--presets`` is the request.  Otherwise the sweep record wins,
+    then presets that actually have a manifest on disk -- never a hardcoded
+    subset, so a summary cannot silently drop half the study.
+    """
+    if requested is not None:
+        return list(dict.fromkeys(requested))
+    if summary_only:
+        sweep = _read_sweep(out_root)
+        if sweep and isinstance(sweep.get("presets"), list):
+            return list(dict.fromkeys(sweep["presets"]))
+        return _discover_presets(out_root, cycle_prefix)
+    return list(PRESETS)
 
 
 def run_scenario(
@@ -186,6 +269,7 @@ def run_scenario(
         capture_output=True,
         text=True,
         timeout=timeout,
+        check=False,  # the runner's exit code is a verdict, read below
     )
     return _build_row(
         preset,
@@ -194,6 +278,61 @@ def run_scenario(
         returncode=proc.returncode,
         stderr=proc.stderr or "",
     )
+
+
+def _is_flat(candidate: dict[str, Any]) -> bool:
+    """A candidate with no measurable activity: flat book, zero return/Sharpe/DD.
+
+    Such a candidate can hold the maximum net return by default when every active
+    candidate loses money.  Presenting it as the "best" candidate would report a
+    cost floor as if it were robustness, so it is ranked separately.
+    """
+    summary = candidate.get("summary") or {}
+    for key in ("total_return", "sharpe", "max_drawdown"):
+        value = summary.get(key)
+        if value is not None and abs(float(value)) > 1e-12:
+            return False
+    fold_sharpes = candidate.get("fold_sharpes") or []
+    if fold_sharpes and any(abs(float(value)) > 1e-12 for value in fold_sharpes):
+        return False
+    return True
+
+
+def _ranking(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Rank candidates, separating flat books from active ones and admissible from rejected."""
+    candidates = manifest.get("candidates") or []
+
+    def best(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if not rows:
+            return None
+        return max(
+            rows,
+            key=lambda candidate: (candidate.get("summary") or {}).get("total_return") or 0.0,
+        )
+
+    active = [candidate for candidate in candidates if not _is_flat(candidate)]
+    flat = [candidate for candidate in candidates if _is_flat(candidate)]
+    admissible = [
+        candidate
+        for candidate in candidates
+        if str(candidate.get("lifecycle") or "") != "REJECTED"
+    ]
+    top = best(candidates)
+    best_active = best(active)
+    best_admissible = best(admissible)
+    return {
+        "n_candidates": len(candidates),
+        "n_active": len(active),
+        "n_flat": len(flat),
+        "flat_candidate_ids": [candidate.get("candidate_id") for candidate in flat],
+        "best_candidate": (top or {}).get("candidate_id"),
+        "best_net_return": ((top or {}).get("summary") or {}).get("total_return"),
+        "best_admissible": (best_admissible or {}).get("candidate_id"),
+        "best_admissible_net_return": ((best_admissible or {}).get("summary") or {}).get("total_return"),
+        "best_active_candidate": (best_active or {}).get("candidate_id"),
+        "best_active_net_return": ((best_active or {}).get("summary") or {}).get("total_return"),
+        "no_admissible": not admissible,
+    }
 
 
 def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -208,7 +347,14 @@ def summarize(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "best_sharpe": row.get("best_sharpe"),
             "n_candidates": row.get("n_candidates"),
             "failed_checks": row.get("failed_checks"),
+            "reason": row.get("reason"),
             "reused": row.get("reused", False),
+            "best_admissible": row.get("best_admissible"),
+            "best_admissible_net_return": row.get("best_admissible_net_return"),
+            "best_active_candidate": row.get("best_active_candidate"),
+            "best_active_net_return": row.get("best_active_net_return"),
+            "flat_candidate_ids": row.get("flat_candidate_ids", []),
+            "no_admissible": bool(row.get("no_admissible")),
         }
         for row in rows
     ]
@@ -222,26 +368,52 @@ def render_markdown(study_id: str, rows: list[dict[str, Any]]) -> str:
         "`protocol.cost_model` changes per preset.  The base frozen result is",
         "the reference (see the EP bundle); this table isolates cost assumptions.",
         "",
-        "| Preset | Status | Verdict | Best candidate | Net return | Sharpe | Failed checks | Reused |",
-        "|---|---|---|---|---|---|---|---|",
+        "| Preset | Status | Verdict | Best candidate | Best admissible | Net return | Sharpe | Flat candidates | Failed checks | Reused |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
 
     def fmt(value: Any, digits: int = 6) -> str:
         return "" if value is None else f"{float(value):.{digits}f}"
 
     for row in rows:
+        flat_ids = row.get("flat_candidate_ids") or []
+        best = row.get("best_candidate") or ""
         lines.append(
-            "| {preset} | {status} | {verdict} | {best} | {ret} | {sharpe} | {failed} | {reused} |".format(
+            "| {preset} | {status} | {verdict} | {best} | {adm} | {ret} | {sharpe} | {flat} | {failed} | {reused} |".format(
                 preset=row.get("preset"),
                 status=row.get("status"),
                 verdict=row.get("verdict") or "",
-                best=row.get("best_candidate") or "",
+                best=best,
+                adm=row.get("best_admissible") or ("none" if row.get("no_admissible") else ""),
                 ret=fmt(row.get("best_net_return")),
                 sharpe=fmt(row.get("best_sharpe")),
+                flat=", ".join(str(item) for item in flat_ids) if flat_ids else "-",
                 failed="" if row.get("failed_checks") is None else row["failed_checks"],
                 reused="yes" if row.get("reused") else "",
             )
         )
+
+    # A flat book can hold the maximum net return when every active candidate
+    # loses money.  Say so explicitly instead of letting a zero read as robustness.
+    for row in rows:
+        flat_ids = [str(item) for item in (row.get("flat_candidate_ids") or [])]
+        if str(row.get("best_candidate") or "") not in flat_ids:
+            continue
+        bits = [
+            f"- **{row.get('preset')}**: no admissible candidate."
+            if row.get("no_admissible")
+            else f"- **{row.get('preset')}**: the top net return is a flat/no-trade book.",
+            f"The highest net return is {row.get('best_candidate')} "
+            f"({fmt(row.get('best_net_return'))}) with no measurable activity",
+        ]
+        if row.get("best_active_candidate"):
+            bits.append(
+                f"best active candidate is {row.get('best_active_candidate')} "
+                f"({fmt(row.get('best_active_net_return'))})"
+            )
+        bits.append("; a zero here is a cost floor, not evidence of robustness.")
+        lines.append(" ".join(bits))
+
     lines.extend(
         [
             "",
@@ -256,7 +428,12 @@ def render_markdown(study_id: str, rows: list[dict[str, Any]]) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="proof/prereg/APEX-EP-0001.json")
-    parser.add_argument("--presets", default="zero_cost,high_cost")
+    parser.add_argument(
+        "--presets",
+        default=None,
+        help="comma-separated presets; default: every known preset "
+        "(or the sweep record / discovered runs with --summary-only)",
+    )
     parser.add_argument("--out", default="reports/economic_sensitivity")
     parser.add_argument("--runner", default=str(RUNNER))
     parser.add_argument("--cycle-prefix", default="SENS")
@@ -276,20 +453,42 @@ def main(argv: list[str] | None = None) -> int:
     base_path = (ROOT / args.base).resolve()
     out_root = (ROOT / args.out).resolve()
     base = _read_json(base_path)
-    presets = [name.strip() for name in args.presets.split(",") if name.strip()]
-    unknown = [name for name in presets if name not in PRESETS]
+    requested = _resolve_presets(
+        out_root, args.cycle_prefix, _preset_list(args.presets), args.summary_only
+    )
+    unknown = [name for name in requested if name not in PRESETS]
     if unknown:
         print(f"unknown presets: {unknown}; choose from {sorted(PRESETS)}", file=sys.stderr)
         return 2
 
     rows: list[dict[str, Any]] = []
-    for preset in presets:
-        cycle_id = f"{args.cycle_prefix}-{preset}"
-        if args.summary_only:
-            row = _existing_row(preset, out_root, cycle_id) or _build_row(
-                preset, out_root, cycle_id
+    if args.summary_only:
+        # A summary is only meaningful for the presets the sweep was asked for.
+        # Missing evidence becomes an explicit "not_run" row instead of vanishing.
+        for preset in requested:
+            cycle_id = f"{args.cycle_prefix}-{preset}"
+            row = _existing_row(preset, out_root, cycle_id)
+            if row is None:
+                manifest_path = out_root / preset / cycle_id / "manifest.json"
+                if not manifest_path.is_file():
+                    row = _not_run_row(
+                        preset,
+                        out_root,
+                        cycle_id,
+                        "no manifest for this preset; it was not completed",
+                    )
+                else:
+                    row = _build_row(preset, out_root, cycle_id)
+            rows.append(row)
+            print(
+                f"  {row['status']}: verdict={row.get('verdict')} "
+                f"best={row.get('best_candidate')} return={row.get('best_net_return')}",
+                flush=True,
             )
-        else:
+    else:
+        _write_sweep(out_root, base["study_id"], requested)
+        for preset in requested:
+            cycle_id = f"{args.cycle_prefix}-{preset}"
             print(f"running preset {preset} ({cycle_id}) ...", flush=True)
             row = run_scenario(
                 base,
@@ -300,13 +499,13 @@ def main(argv: list[str] | None = None) -> int:
                 timeout=args.timeout,
                 resume=not args.no_resume,
             )
-        rows.append(row)
-        print(
-            f"  {row['status']}: verdict={row.get('verdict')} "
-            f"best={row.get('best_candidate')} return={row.get('best_net_return')}"
-            + (" (reused)" if row.get("reused") else ""),
-            flush=True,
-        )
+            rows.append(row)
+            print(
+                f"  {row['status']}: verdict={row.get('verdict')} "
+                f"best={row.get('best_candidate')} return={row.get('best_net_return')}"
+                + (" (reused)" if row.get("reused") else ""),
+                flush=True,
+            )
 
     summary = summarize(rows)
     _write_json(out_root / "summary.json", {"study_id": base["study_id"], "presets": summary})

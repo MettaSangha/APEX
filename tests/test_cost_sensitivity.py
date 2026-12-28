@@ -139,6 +139,120 @@ def test_cli_end_to_end_with_fake_runner(tmp_path: Path) -> None:
     assert "APEX-EP-TEST" in report
 
 
+def _write_completed_scenario(
+    out: Path, preset: str, cycle_id: str, total_return: float = 0.12
+) -> None:
+    directory = out / preset / cycle_id
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "manifest.json").write_text(
+        json.dumps(
+            {
+                "status": "COMPLETED",
+                "candidates": [
+                    {"candidate_id": "C-001", "summary": {"total_return": total_return, "sharpe": 0.7}}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (out / preset / "acceptance.json").write_text(
+        json.dumps({"verdict": "POSITIVE", "checks": {}}), encoding="utf-8"
+    )
+
+
+def test_summary_only_defaults_to_discovered_presets(tmp_path: Path) -> None:
+    """Without --presets or a sweep record, discovery must not drop a run."""
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(_base()), encoding="utf-8")
+    out = tmp_path / "out"
+    _write_completed_scenario(out, "zero_cost", "SENS-zero_cost")
+    _write_completed_scenario(out, "high_cost", "SENS-high_cost")
+
+    code = diag.main(["--base", str(base), "--summary-only", "--out", str(out)])
+    assert code == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))["presets"]
+    assert {row["preset"] for row in summary} == {"zero_cost", "high_cost"}
+    assert all(row["status"] == "completed" for row in summary)
+
+
+def test_full_run_defaults_to_all_presets(tmp_path: Path) -> None:
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(_base()), encoding="utf-8")
+    runner = _fake_runner(tmp_path / "fake_runner.py")
+    out = tmp_path / "out"
+
+    code = diag.main(
+        ["--base", str(base), "--out", str(out), "--runner", str(runner)]
+    )
+    assert code == 0
+    sweep = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert sweep["presets"] == list(diag.PRESETS)
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))["presets"]
+    assert {row["preset"] for row in summary} == set(diag.PRESETS)
+
+
+def test_summary_only_does_not_drop_missing_presets(tmp_path: Path) -> None:
+    """A summary must never silently omit a preset the sweep requested."""
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(_base()), encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir(parents=True)
+    (out / "sweep.json").write_text(
+        json.dumps({"study_id": "APEX-EP-TEST", "presets": ["zero_cost", "high_cost"]}),
+        encoding="utf-8",
+    )
+    _write_completed_scenario(out, "zero_cost", "SENS-zero_cost")
+
+    code = diag.main(["--base", str(base), "--summary-only", "--out", str(out)])
+    assert code == 2  # incomplete sweep is a failure, not a successful partial table
+
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))["presets"]
+    assert {row["preset"] for row in summary} == {"zero_cost", "high_cost"}
+    by_preset = {row["preset"]: row for row in summary}
+    assert by_preset["zero_cost"]["status"] == "completed"
+    assert by_preset["high_cost"]["status"] in {"not_run", "incomplete"}
+    assert by_preset["high_cost"]["verdict"] is None
+    assert "high_cost" in (out / "SENSITIVITY.md").read_text(encoding="utf-8")
+
+
+def test_summary_only_all_complete_returns_zero(tmp_path: Path) -> None:
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(_base()), encoding="utf-8")
+    out = tmp_path / "out"
+    out.mkdir(parents=True)
+    (out / "sweep.json").write_text(
+        json.dumps({"study_id": "APEX-EP-TEST", "presets": ["zero_cost", "high_cost"]}),
+        encoding="utf-8",
+    )
+    _write_completed_scenario(out, "zero_cost", "SENS-zero_cost")
+    _write_completed_scenario(out, "high_cost", "SENS-high_cost")
+
+    code = diag.main(["--base", str(base), "--summary-only", "--out", str(out)])
+    assert code == 0
+    summary = json.loads((out / "summary.json").read_text(encoding="utf-8"))["presets"]
+    assert len(summary) == 2
+    assert {row["status"] for row in summary} == {"completed"}
+
+
+def test_real_run_records_requested_presets(tmp_path: Path) -> None:
+    base = tmp_path / "base.json"
+    base.write_text(json.dumps(_base()), encoding="utf-8")
+    runner = _fake_runner(tmp_path / "fake_runner.py")
+    out = tmp_path / "out"
+
+    code = diag.main(
+        [
+            "--base", str(base),
+            "--presets", "zero_cost,high_cost",
+            "--out", str(out),
+            "--runner", str(runner),
+        ]
+    )
+    assert code == 0
+    sweep = json.loads((out / "sweep.json").read_text(encoding="utf-8"))
+    assert sweep["presets"] == ["zero_cost", "high_cost"]
+
+
 def test_resume_reuses_completed_manifest(tmp_path: Path) -> None:
     base = tmp_path / "base.json"
     base.write_text(json.dumps(_base()), encoding="utf-8")
@@ -186,3 +300,70 @@ def test_resume_reuses_completed_manifest(tmp_path: Path) -> None:
     assert summary["reused"] is True
     assert summary["best_candidate"] == "C-009"
     assert summary["best_net_return"] == 0.5
+
+
+def _candidate(cid: str, net: float, lifecycle: str, sharpe: float = 0.0,
+               drawdown: float = 0.0, fold_sharpes=()) -> dict:
+    return {
+        "candidate_id": cid,
+        "lifecycle": lifecycle,
+        "summary": {"total_return": net, "sharpe": sharpe, "max_drawdown": drawdown},
+        "fold_sharpes": list(fold_sharpes),
+    }
+
+
+def test_ranking_separates_flat_book_from_active_and_admissible():
+    manifest = {
+        "candidates": [
+            _candidate("C-001", 0.0, "REJECTED", fold_sharpes=(0.0, 0.0, 0.0, 0.0)),
+            _candidate("C-002", -0.40, "REJECTED", sharpe=-1.2, drawdown=-0.5,
+                       fold_sharpes=(-1.2, -0.9, -0.8, -1.0)),
+            _candidate("C-003", -0.10, "CONDITIONALLY_ACCEPTED", sharpe=-0.5, drawdown=-0.15,
+                       fold_sharpes=(-0.5, -0.4, -0.3, -0.6)),
+        ]
+    }
+    ranking = diag._ranking(manifest)
+    assert ranking["best_candidate"] == "C-001"
+    assert ranking["best_active_candidate"] == "C-003"
+    assert ranking["best_active_net_return"] == -0.10
+    assert ranking["best_admissible"] == "C-003"
+    assert ranking["flat_candidate_ids"] == ["C-001"]
+    assert ranking["no_admissible"] is False
+
+
+def test_ranking_reports_no_admissible_when_every_candidate_rejected():
+    manifest = {
+        "candidates": [
+            _candidate("C-001", 0.0, "REJECTED", fold_sharpes=(0.0, 0.0, 0.0, 0.0)),
+            _candidate("C-002", -0.50, "REJECTED", sharpe=-2.0, drawdown=-0.6,
+                       fold_sharpes=(-2.0, -1.5, -1.8, -2.2)),
+        ]
+    }
+    ranking = diag._ranking(manifest)
+    assert ranking["no_admissible"] is True
+    assert ranking["best_admissible"] is None
+    assert ranking["best_candidate"] == "C-001"
+    assert ranking["best_active_candidate"] == "C-002"
+
+
+def test_render_markdown_discloses_flat_top_as_cost_floor_not_robust():
+    row = {
+        "preset": "high_cost",
+        "status": "completed",
+        "verdict": "NEGATIVE",
+        "best_candidate": "C-001",
+        "best_net_return": 0.0,
+        "best_sharpe": 0.0,
+        "failed_checks": 54,
+        "reused": False,
+        "best_admissible": None,
+        "best_admissible_net_return": None,
+        "best_active_candidate": "C-002",
+        "best_active_net_return": -0.403542,
+        "flat_candidate_ids": ["C-001"],
+        "no_admissible": True,
+    }
+    report = diag.render_markdown("APEX-EP-TEST", [row])
+    assert "no admissible candidate" in report
+    assert "cost floor" in report
+    assert "C-002" in report and "-0.403542" in report
