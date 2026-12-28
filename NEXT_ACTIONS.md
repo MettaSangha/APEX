@@ -41,12 +41,11 @@ commercial/financial actions remains active.
 
 ## Next work packages, in priority order
 
-1. **Merge `research/net-cost-evaluation` to `main` via PR #19.** It carries
-   the execution-model behavior change (golden Sharpe) and the proof harness.
-   Merge only after CI is green and independent review approves; do not bypass
-   branch protection. The delegated reviewer provider is down (HTTP 404), so a
-   direct review found no BLOCKER/MAJOR but an independent/owner approval is
-   still required.
+1. **Merge `research/net-cost-evaluation` to `main` via PR #19.** CI is green
+   (ruff + full suite on 3.14/3.11/3.12); the branch carries the execution-model
+   behavior change (golden Sharpe) and the proof harness. Merge only after
+   independent/owner approval (branch protection); the delegated reviewer
+   provider is down (HTTP 404), and a direct review found no BLOCKER/MAJOR.
 2. **Regenerate or retire the 1996/larger evidence** under the new execution
    model; the old reports are stale relative to the engine.
 3. **Follow-up study (APEX-EP-0002)** if the owner wants to pursue a signal:

@@ -239,9 +239,10 @@ is on this branch and should reach `main` only through PR + CI + review.
 
 ### Known issues added by this work
 
-- Branch pushed to `origin/research/net-cost-evaluation`; **PR #19** opened
-  against `main` as the review + CI gate (ruff, full suite on 3.11/3.12
-  queued). Not merged pending green CI and independent review.
+- Branch pushed; **PR #19** CI green (ruff + full suite on 3.14/3.11/3.12)
+  after fixing a platform-dependent panel fingerprint (`to_csv` line ending:
+  CRLF on Windows vs LF on Linux) and the panel checkout line endings.
+  Ready for review/merge; not merged pending independent/owner approval.
 - Independent delegated review was unavailable: three attempts failed on the
   nemotron provider (HTTP 404 / interrupt). A direct read-only review of
   `da0ff1c..HEAD` found no BLOCKER/MAJOR: the engine call site unpacks the new
