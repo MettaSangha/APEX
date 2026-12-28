@@ -145,11 +145,14 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    acceptance = evaluate_acceptance(
-        manifest,
-        prereg,
-        data_metadata=dict(manifest.get("data") or {}),
-    )
+    # Bind the evaluation to the frozen contract: the manifest's own data
+    # section is self-referential and must not be the source of the fingerprint
+    # or the fold grid the study is judged against.
+    data_metadata = {
+        "fingerprint": str(prereg["data"]["fingerprint"]),
+        "fold_bounds": [list(pair) for pair in prereg["protocol"]["fold_bounds"]],
+    }
+    acceptance = evaluate_acceptance(manifest, prereg, data_metadata=data_metadata)
 
     report_path = output_root / "REPORT.md"
     report_path.write_text(render_report(acceptance), encoding="utf-8")
