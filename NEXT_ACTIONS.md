@@ -140,3 +140,48 @@ commercial/financial actions remains active.
 - Retention integrated: `--max-log-bytes N` caps alert-log growth via PATH.1 rotation; default remains unlimited.
 - Retention extended: `--log-backups N` preserves N generations (.1-.N);
 default remains 1.
+
+
+---
+
+## 2026-12-28 (later) — current status and next phase
+
+Root-cause fixes landed on `research/net-cost-evaluation` (not merged to `main`;
+merge still needs PR/CI/review and owner approval):
+
+- `e78035d` PBO scored against the full strategy set (was incremental; C-001/C-002
+  falsely "not evaluable: fewer than 3 strategies" in a 6-strategy study).
+- `9a0290b` PBO gate direction corrected (`>=` was used for a `<=` criterion:
+  0.0 failed, 0.667 passed).
+- `6b6ae99` Data limitation derived from the pre-registration provenance flag
+  (was hard-coded "Synthetic" while `data.synthetic=false`).
+- `c57d378` Sensitivity summaries rank flat/no-trade books separately from
+  admissible and active candidates (a 0.0 no-trade book was presented as "best").
+
+Verification: `tests/test_tournament_pbo.py` 17/17; `tests/test_proof_acceptance.py`
+11/11; `tests/test_cost_sensitivity.py` 14/14; audit/cycle/monitoring/cost-config
+focused set 27/27. Each new test fails on the pre-fix code (RED confirmed).
+
+**Canonical evidence:** the full EP-0001 sweep is being regenerated with all four
+fixes. The runtime reaps background jobs (a first canonical attempt left a
+`RUNNING` manifest and no process); runs are relaunched and verified by manifest
+`status=COMPLETED` plus `acceptance.json` tallies. Pre-fix/duplicate runs are
+archived in `reports/_archive/20261228/` with a README.
+
+**Still open / next:**
+
+1. Confirm the canonical sweep result: both presets NEGATIVE, all candidates PBO
+   evaluated, and the corrected PBO gate no longer mis-marking 0.0 checks.
+2. DONE — `summary.json`/`SENSITIVITY.md` regenerated with the new summarizer
+   (`--summary-only`); the flat-book disclosure and the corrected PBO tallies
+   are in `reports/economic_sensitivity/`.
+3. DONE — full suite (excluding the slow PBO file) 100%, exit 0;
+   `tests/test_tournament_pbo.py` 17/17. A single combined run is the remaining
+   formality.
+4. In progress — re-run `zero_cost` alone with the current code to replace the
+   pre-`6b6ae99` limitations string; stage in `reports/economic_sensitivity_zc/`
+   and promote only on `COMPLETED` (background reaping is intermittent).
+5. Merge to `main` remains blocked on PR/CI/review and owner authorization —
+   not attempted.
+6. Label or regenerate the pre-execution-model 1996/larger evidence before
+   citation (still stale per `KNOWN_ISSUES.md`).

@@ -265,3 +265,44 @@ is on this branch and should reach `main` only through PR + CI + review.
   regenerating the bundle.
 - `research/net-cost-evaluation` is not merged to `main`; the execution model
   changes the golden Sharpe, so the merge needs PR + CI + review.
+
+
+## 2026-12-28 (later) — PBO evaluation, PBO gate direction, and provenance text
+
+Three root causes found by inspecting actual manifests rather than trusting summaries.
+All are fixed on `research/net-cost-evaluation` with regression tests that fail on
+the old behaviour.
+
+| Fix | Commit | Evidence |
+|---|---|---|
+| PBO scored against the full strategy set | `e78035d` | PBO was computed inside the per-hypothesis loop, so each candidate saw only the hypotheses processed before it. C-001/C-002 were marked "not evaluable: fewer than 3 strategies" in a six-strategy study. Recomputed after the loop; all 6 candidates now PBO-evaluated with 6 combinations. New test fails on old code with `C-001 ... fewer than 3 strategies (combinations=0)`, passes with the fix. Full `tests/test_tournament_pbo.py`: 17/17. |
+| PBO gate compared against the wrong direction | `9a0290b` | The PBO criterion is `PBO <= max_pbo` but used a `>=` helper: 0.0 failed and 0.6667 (above the 0.5 limit) passed. Added `_cmp_le`; new test covers 0.0 / 0.5 boundary / 0.5001 / 0.6667 and fails on the old comparison for 0.0, 0.5001, 0.6667. `tests/test_proof_acceptance.py`: 11/11. |
+| Data limitation hardcoded "Synthetic" | `6b6ae99` | The pre-registration records `data.synthetic=false`, but the candidate/manifest limitations said "Synthetic". The runner now passes the flag and the text is derived from it. New tests cover both flags; they fail on the old hard-coded text. |
+
+**Why the sensitivity numbers changed for C-003–C-005:** the old PBO values
+(0.5 / 0.667 / 0.5) were computed on partial strategy subsets of 3–5 strategies;
+the full 6-strategy set gives 0.0 for every candidate. The old values were
+partial-set artifacts, not different results. Fold sharpes are byte-identical
+between old and new manifests.
+
+**Evidence archive:** the three pre-fix/duplicate sensitivity runs were moved to
+`reports/_archive/20261228/` with a README (not deleted). The canonical,
+post-fix set is regenerated at `reports/economic_sensitivity/`.
+
+### Canonical sensitivity evidence (final)
+
+A full two-preset sweep completed post-`e78035d` (the earlier background
+attempts had been reaped). Both presets NEGATIVE: zero_cost best C-001
++1.044107, high_cost best C-006 0.000000 (flat book; best active C-001
+-0.403542). All six candidates per preset are PBO-evaluated (6 combinations;
+0.1667 and 0.0000). `acceptance.json` was re-derived with the fixed gate
+(`9a0290b`): zero_cost 20 passed / 45 failed / 0 not-evaluable, high_cost
+17 / 48 / 0, and every PBO check PASSes. `summary.json`/`SENSITIVITY.md` were
+re-rendered with the flat-book-aware summarizer (`c57d378`), including the
+high_cost cost-floor disclosure. See
+`reports/economic_sensitivity/EVIDENCE_NOTES.md` for per-preset provenance;
+the zero_cost manifest still carries the pre-`6b6ae99` wording and a re-run is
+staged in `reports/economic_sensitivity_zc/`.
+
+Full suite (excluding `tests/test_tournament_pbo.py`): 100%, exit 0.
+`tests/test_tournament_pbo.py`: 17/17.

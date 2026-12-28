@@ -52,6 +52,14 @@ and record the difference rather than declaring the concern closed.
 | E-012 | TOOLS | Lead | same | this commit | COMMITTED | Cost-sensitivity diagnostic plus 4 passing tests; base pre-registration never modified | `scripts/run_cost_sensitivity.py`, `tests/test_cost_sensitivity.py` | 2026-12-28 |
 | E-013 | GOV | Lead | same | this commit | COMMITTED | `governance/` integrated: STATE re-pin, D-014–D-020, O-02 resolved, E-005 result, this row | `governance/` | 2026-12-28 |
 
+| E-014 | TOURNAMENT | Lead | same | `e78035d` | VERIFIED | PBO recomputed against the full strategy set after the per-hypothesis loop; regression test fails on old code (C-001 "fewer than 3 strategies", combinations=0) and passes with fix; full file 17/17 | `src/apex/tournament/pipeline.py`, `tests/test_tournament_pbo.py` | 2026-12-28 |
+| E-015 | PROOF | Lead | same | `9a0290b` | VERIFIED | PBO gate used `>=` for a `<=` criterion (0.0 failed, 0.6667 passed). Added `_cmp_le`; 4-case regression test fails on old comparison for 0.0/0.5001/0.6667; acceptance file 11/11 | `src/apex/proof/acceptance.py`, `tests/test_proof_acceptance.py` | 2026-12-28 |
+| E-016 | PROOF | Lead | same | `6b6ae99` | VERIFIED | Hard-coded "Synthetic" limitation contradicted pre-registration `synthetic=false`. Runner now passes the flag; text derived; both-flags regression tests fail on old text | `scripts/run_economic_proof.py`, `src/apex/tournament/pipeline.py`, `tests/test_tournament_pbo.py` | 2026-12-28 |
+| E-017 | EVIDENCE | Lead | same | this commit | COMMITTED | Pre-fix and duplicate sensitivity runs archived to `reports/_archive/20261228/` with README; canonical run regenerated with all fixes | `reports/_archive/`, `reports/economic_sensitivity/` | 2026-12-28 |
+
+| E-018 | PROOF | Lead | same | this commit | VERIFIED | Full EP-0001 sweep completed post-PBO-fix: both presets NEGATIVE (zero_cost C-001 +1.044107, high_cost C-006 0.0 flat / best active C-001 -0.403542); all candidates PBO-evaluated; acceptance re-derived with the fixed gate (20/45/0 and 17/48/0, 0 not-evaluable, all PBO PASS); summary re-rendered with flat-book disclosure. Zero_cost manifest still carries pre-6b6ae99 text; re-run staged. | `reports/economic_sensitivity/`, `scripts/regenerate_acceptance.py` | 2026-12-28 |
+| E-019 | TESTS | Lead | same | this commit | VERIFIED | Full suite excluding `test_tournament_pbo.py`: 100%, exit 0. `test_tournament_pbo.py`: 17/17. Combined single full-suite record still outstanding. | `pytest tests/` | 2026-12-28 |
+
 No commit, push, merge, deletion, or overwrite occurred during the 2026-12-23 phase
 recorded above. On 2026-12-28 the branch advanced through the commits in E-006–E-013;
 the working tree was clean at the snapshot except for the entries integrated by
