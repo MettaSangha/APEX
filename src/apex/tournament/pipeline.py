@@ -86,6 +86,32 @@ def _default_config(config: Mapping[str, Any] | None) -> dict[str, Any]:
     return merged
 
 
+_COST_FIELDS = frozenset(
+    {"fee_bps", "spread_bps", "slippage_bps", "impact_coef_bps", "max_participation"}
+)
+_RISK_FIELDS = frozenset({"max_weight", "max_leverage", "allow_short", "drawdown_stop"})
+
+
+def _validate_cost_config(value: Any) -> dict[str, Any]:
+    """Return a CostModel kwargs dict, rejecting unknown/typo'd keys."""
+    if not value:
+        return {}
+    unknown = set(value) - _COST_FIELDS
+    if unknown:
+        raise BacktestError(f"unknown cost_model keys: {sorted(unknown)}")
+    return dict(value)
+
+
+def _validate_risk_config(value: Any) -> dict[str, Any]:
+    """Return a RiskConfig kwargs dict, rejecting unknown/typo'd keys."""
+    if not value:
+        return {}
+    unknown = set(value) - _RISK_FIELDS
+    if unknown:
+        raise BacktestError(f"unknown risk_config keys: {sorted(unknown)}")
+    return dict(value)
+
+
 def _jsonable(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
@@ -999,8 +1025,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     cycle_id = _cycle_id(config)
     output_root = Path(str(config["output_dir"])) / cycle_id
     manifest_path = output_root / "manifest.json"
-    cost_model = CostModel()
-    risk_config = RiskConfig()
+    cost_model = CostModel(**_validate_cost_config(config.get("cost_model")))
+    risk_config = RiskConfig(**_validate_risk_config(config.get("risk_config")))
+    # Record the effective configuration so the manifest/research identity bind
+    # the frozen cost and risk contract, not just the inputs that produced it.
+    config = {
+        **config,
+        "cost_model": {name: float(getattr(cost_model, name)) for name in _COST_FIELDS},
+        "risk_config": {name: getattr(risk_config, name) for name in _RISK_FIELDS},
+    }
     if manifest_path.exists() and config.get("resume") and not config.get("force"):
         try:
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
