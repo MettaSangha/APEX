@@ -161257,7 +161257,7 @@
   ],
   "completed_at": "2026-12-28T17:04:03.897625Z",
   "completion": {
-    "evidence_digest": "e11b9cd58f12673e1040e1b826436bf214962e4cfeeb4e249b685e385bd79d44",
+    "evidence_digest": "feeb602765f77362c31d87543bb6a3d6aac1dc48b2f783579c58a5d5dae237e5",
     "evidence_file_count": 6,
     "protocol": "evidence-then-manifest-v1"
   },
@@ -161531,13 +161531,13 @@
     "unexpected_folds": false,
     "unique_timestamps": true
   },
-  "evidence_digest": "e11b9cd58f12673e1040e1b826436bf214962e4cfeeb4e249b685e385bd79d44",
+  "evidence_digest": "feeb602765f77362c31d87543bb6a3d6aac1dc48b2f783579c58a5d5dae237e5",
   "evidence_files": {
-    "candidates.json": "73422837116213992b642a6e22f2a05a38fc282e4505ab9c8d77d917efd9d082",
-    "evidence/candidate_metrics.jsonl": "065f5fc5f223e1ba273e2f02de3cb39999481d73395a34a9e0e07428648a6496",
+    "candidates.json": "c3c2bcc90d7511826157d4e2431c4f8fbf15df98b116a2d91651c5dcd97248f2",
+    "evidence/candidate_metrics.jsonl": "2b04501fec6fb8c9d787bf17df1172c34f5dd479e6c055af21757720a1e3ce1a",
     "evidence/coverage_rejections.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "evidence/events.jsonl": "8a556aa76415bb15834dddab9601ca4600d99b6ef0677bc271c27e39974e7dff",
-    "evidence/fold_results.jsonl": "ad7101f0a57f42ebc1b1933b9258c829dc6da8d947e4040b4af96f79a8ed0174",
+    "evidence/events.jsonl": "ef9133bc971c45d826b74dfce478b22e57e866e9c02246aadb56c66bbfba23b6",
+    "evidence/fold_results.jsonl": "dd4b79f6cf39ce82e97491e6e943eb30117e65ae1c46e267becd84b0a4b9ee02",
     "evidence/rejected_candidates.json": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "fold_evidence_scope": "per-hypothesis selected fold evidence; fold_results remains the global per-fold selection; coverage-rejected hypotheses are excluded (T7)",
@@ -161618,7 +161618,7 @@
     "Synthetic data is not evidence of tradable economic edges.",
     "The cycle is a research demonstration, not a capital allocation."
   ],
-  "manifest_payload_digest": "6b79519e2b8fad5a3f955b9361a55dcf976e68ea3f1ac7ef29f899d9a7f27834",
+  "manifest_payload_digest": "6e5d2642bf1c8268c3d01aab242551b87bf7de1a35e73026fa9e7fed7821bae8",
   "multiple_testing": {
     "alpha": 0.05,
     "bh_q": {
