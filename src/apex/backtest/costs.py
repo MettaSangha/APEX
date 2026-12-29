@@ -76,54 +76,60 @@ class CostModel:
         total_bps = half_spread + self.slippage_bps + impact_bps
         return open_price * (1.0 + side * total_bps / 10_000.0)
 
-    def fill_quantity(
+    def execute(
         self,
         desired_quantity: float,
         open_price: float,
         bar_volume: float,
-        cash_available: float,
-        *,
         side: int,
-    ) -> tuple[float, float, float, float]:
-        """Solve for the executable quantity and its cost components.
+    ) -> "FillPlan":
+        """Solve for the size and cost of one net order in one bar.
 
-        Returns ``(quantity, executed_price, impact_bps, max_quantity)``.
-        The returned quantity is never greater than ``desired_quantity`` and
-        never consumes more cash than ``cash_available`` for a buy.  A sell is
-        liquidity-capped only.  If the bar has no volume, the result is
-        ``(0, open_price, 0, 0)`` so the caller can record a skipped order.
+        The order is capped at ``max_participation`` of the bar's notional
+        volume.  A bar with no volume cannot fill anything.  There is no cash
+        argument: the engine sizes orders from target weights and equity, and
+        cash is implicit in the weight vector.
         """
-        if desired_quantity <= 0 or open_price <= 0 or bar_volume <= 0:
-            return 0.0, open_price, 0.0, 0.0
+        if side not in (-1, 1):
+            raise BacktestError("side must be -1 or +1")
+        if desired_quantity <= 0 or open_price <= 0:
+            return FillPlan(0.0, open_price, 0.0, 0.0, 0.0, False, "no_desired")
+        if bar_volume <= 0:
+            return FillPlan(0.0, open_price, 0.0, 0.0, 0.0, False, "zero_volume")
 
-        bar_notional = max(float(bar_volume), 0.0) * open_price
+        bar_notional = bar_volume * open_price
         max_notional = self.max_participation * bar_notional
         quantity = min(abs(desired_quantity), max_notional / open_price)
         if quantity <= 0:
-            return 0.0, open_price, 0.0, 0.0
-
-        executed_price = open_price
-        impact_bps = 0.0
-        for _ in range(12):
-            impact_bps = self.impact_bps(quantity * open_price, bar_notional)
-            executed_price = self.price(open_price, side, impact_bps=impact_bps)
-            liquidity_quantity = max_notional / executed_price
-            if side > 0:
-                affordability = max(0.0, cash_available) / (
-                    executed_price * (1.0 + self.fee_rate)
-                )
-                liquidity_quantity = min(liquidity_quantity, affordability)
-            new_quantity = min(abs(desired_quantity), liquidity_quantity)
-            if new_quantity <= 0:
-                return 0.0, open_price, 0.0, 0.0
-            if math.isclose(new_quantity, quantity, rel_tol=1e-12, abs_tol=1e-15):
-                quantity = new_quantity
-                break
-            quantity = new_quantity
+            return FillPlan(0.0, open_price, 0.0, 0.0, 0.0, False, "liquidity_cap")
 
         impact_bps = self.impact_bps(quantity * open_price, bar_notional)
         executed_price = self.price(open_price, side, impact_bps=impact_bps)
-        return quantity, executed_price, impact_bps, max_notional / open_price
+        fee = quantity * executed_price * self.fee_rate
+        half_spread = self.spread_bps / 2.0
+        total_bps = half_spread + self.slippage_bps + impact_bps
+        cost = quantity * open_price * total_bps / 10_000.0 + fee
+        cost_bps = cost / (quantity * open_price) * 10_000.0
+        return FillPlan(quantity, executed_price, fee, cost, cost_bps, True, "ok")
 
 
-__all__ = ["CostModel"]
+@dataclass(frozen=True)
+class FillPlan:
+    """Outcome of an executable-order calculation for one bar.
+
+    ``quantity`` is the size that can actually be filled.  When it is zero the
+    order is not executable and the caller must leave the target pending.
+    ``cost`` is charged on the executed notional and includes fee, half-spread,
+    slippage, and impact.
+    """
+
+    quantity: float
+    price: float
+    fee: float
+    cost: float
+    cost_bps: float
+    executable: bool
+    reason: str
+
+
+__all__ = ["CostModel", "FillPlan"]

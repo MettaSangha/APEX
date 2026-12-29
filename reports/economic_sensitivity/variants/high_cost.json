@@ -1,0 +1,120 @@
+{
+  "acceptance": {
+    "candidate_criteria": [
+      {
+        "description": "Pooled out-of-sample net total return and Sharpe are both strictly positive after the frozen cost and liquidity model.",
+        "id": "net_expectancy"
+      },
+      {
+        "description": "The block-bootstrap 95% confidence interval for net Sharpe has a lower bound strictly above zero.",
+        "id": "confidence"
+      },
+      {
+        "description": "Deflated Sharpe ratio is at least the frozen minimum after accounting for the number of trials and estimator variance.",
+        "id": "dsr"
+      },
+      {
+        "description": "Probability of backtest overfitting is at most the frozen maximum and the estimate is eligible/evaluated.",
+        "id": "pbo"
+      },
+      {
+        "description": "The candidate survives Holm/Benjamini-Hochberg correction across the full hypothesis family and is not flagged as rejected.",
+        "id": "multiple_testing"
+      },
+      {
+        "description": "Risk gates pass: stress Sharpe and maximum drawdown are within the frozen limits.",
+        "id": "risk"
+      },
+      {
+        "description": "The candidate survives the 2x cost stress, per-fold minimum, and parameter-dispersion challenges.",
+        "id": "adversarial"
+      },
+      {
+        "description": "At least the required number of folds have positive net Sharpe and the minimum fold Sharpe clears the frozen gate.",
+        "id": "fold_consistency"
+      }
+    ],
+    "decision_rule": "Promote a candidate only when every candidate criterion passes in every evaluated fold and the study-level coverage checks pass; otherwise reject and record the failing criterion ids.",
+    "falsification": "The study is falsified if any candidate has non-positive pooled OOS net return, a confidence interval bound at or below zero, DSR below the frozen minimum, PBO above the frozen maximum, a rejected multiple-testing result, a failed risk or adversarial gate, or fewer than the required number of positive folds.",
+    "study_criteria": [
+      {
+        "description": "The pinned data file, row counts, symbol set, and panel fingerprint match the frozen pre-registration.",
+        "id": "data_identity"
+      },
+      {
+        "description": "Every candidate has selected evidence in every fold, with no silent fold or row drops.",
+        "id": "coverage"
+      },
+      {
+        "description": "Re-running the frozen configuration reproduces the same substantive metrics and fold selections.",
+        "id": "reproducibility"
+      }
+    ]
+  },
+  "artifacts": {
+    "output_dir": "C:\\Users\\metta\\Desktop\\APEX\\reports\\economic_sensitivity_pbofix\\high_cost",
+    "registry_path": "C:\\Users\\metta\\Desktop\\APEX\\reports\\economic_sensitivity_pbofix\\registry-high_cost.sqlite3",
+    "report_path": "C:\\Users\\metta\\Desktop\\APEX\\reports\\economic_sensitivity_pbofix\\high_cost\\REPORT.md"
+  },
+  "created_at": "2026-12-28T00:00:00-05:00",
+  "data": {
+    "bars_per_symbol": 13383,
+    "end_ms": 1788145200000,
+    "fingerprint": "sha256:2f184a5d3df77e082bc94dad2cf74a70e93ecb3228c02f0355adfd1bc6266aea",
+    "path": "proof/data/panel_20250219_20260831.csv",
+    "rows": 40149,
+    "sha256": "eb29d1a5638153f3c21772e992bb04e2c769045f6b84940991ba7e019b84629d",
+    "start_ms": 1739970000000,
+    "symbols": [
+      "BTC/USD",
+      "ETH/USD",
+      "SOL/USD"
+    ],
+    "synthetic": false,
+    "timeframe": "1h"
+  },
+  "protocol": {
+    "bootstrap_block": 24,
+    "bootstrap_n": 500,
+    "cost_model": {
+      "fee_bps": 10.0,
+      "impact_coef_bps": 50.0,
+      "max_participation": 0.05,
+      "slippage_bps": 25.0,
+      "spread_bps": 10.0
+    },
+    "embargo_bars": 24,
+    "fold_bounds": [
+      [
+        2000,
+        5335
+      ],
+      [
+        5335,
+        8670
+      ],
+      [
+        8670,
+        12005
+      ],
+      [
+        12005,
+        13383
+      ]
+    ],
+    "folds": 4,
+    "max_drawdown": -0.2,
+    "max_pbo": 0.5,
+    "min_fold_sharpe": -0.5,
+    "min_folds": 4,
+    "min_positive_folds": 3,
+    "min_stress_sharpe": 0.0,
+    "min_test_bars": 500,
+    "min_validation_dsr": 0.95,
+    "pbo_min_folds": 4,
+    "seed": 20261228
+  },
+  "study_id": "APEX-EP-0001-cost-high_cost",
+  "title": "Volume-capped execution on the frozen 2025-2026 BTC/ETH/SOL 1h panel",
+  "version": 1
+}

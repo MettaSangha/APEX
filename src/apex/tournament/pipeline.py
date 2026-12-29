@@ -86,6 +86,42 @@ def _default_config(config: Mapping[str, Any] | None) -> dict[str, Any]:
     return merged
 
 
+def _resolve_n_trials(config: Mapping[str, Any], variants: Sequence[Any]) -> int:
+    """Return the DSR trial count, never below this run's variant count.
+
+    A config-supplied n_trials may account for prior or program trials, but it
+    must never reduce the count for variants actually evaluated here.
+    """
+    configured = int(config.get("n_trials") or len(variants))
+    return max(len(variants), configured)
+
+
+_COST_FIELDS = frozenset(
+    {"fee_bps", "spread_bps", "slippage_bps", "impact_coef_bps", "max_participation"}
+)
+_RISK_FIELDS = frozenset({"max_weight", "max_leverage", "allow_short", "drawdown_stop"})
+
+
+def _validate_cost_config(value: Any) -> dict[str, Any]:
+    """Return a CostModel kwargs dict, rejecting unknown/typo'd keys."""
+    if not value:
+        return {}
+    unknown = set(value) - _COST_FIELDS
+    if unknown:
+        raise BacktestError(f"unknown cost_model keys: {sorted(unknown)}")
+    return dict(value)
+
+
+def _validate_risk_config(value: Any) -> dict[str, Any]:
+    """Return a RiskConfig kwargs dict, rejecting unknown/typo'd keys."""
+    if not value:
+        return {}
+    unknown = set(value) - _RISK_FIELDS
+    if unknown:
+        raise BacktestError(f"unknown risk_config keys: {sorted(unknown)}")
+    return dict(value)
+
+
 def _jsonable(value: Any) -> Any:
     if isinstance(value, Mapping):
         return {str(key): _jsonable(item) for key, item in value.items()}
@@ -370,6 +406,25 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
     return result if math.isfinite(result) else default
+
+
+def _data_limitation(config: dict[str, Any]) -> str:
+    """Provenance-aware data limitation.
+
+    The frozen pre-registration records whether the panel is synthetic.  A
+    hard-coded "Synthetic" claim would misstate real-market evidence (and the
+    reverse), so the text is derived from the effective configuration instead.
+    """
+    if config.get("synthetic") is True:
+        return (
+            "Synthetic 1-hour panel; pipeline evidence, not market evidence. "
+            "No intraday order book or depth."
+        )
+    return (
+        "Local 1-hour market panel; no intraday order book or depth. "
+        "Provenance and the synthetic flag are recorded in the pre-registration "
+        "and cycle manifest."
+    )
 
 
 def _pbo_status(folds: int, min_folds: int) -> dict[str, Any]:
@@ -932,6 +987,63 @@ def _statistical_audit(
     }
 
 
+class ResumeIntegrityError(RuntimeError):
+    """Raised when a resume request cannot be verified against existing evidence."""
+
+
+class ResumeIdentityError(ResumeIntegrityError):
+    """Raised when a resume request's cycle identity does not match the manifest."""
+
+
+RESEARCH_ENGINE_VERSION = "1"
+
+
+def _research_id(
+    config: Mapping[str, Any],
+    cycle_id: str,
+    experiment_name: str,
+    registry_path: str,
+    cost_model: Any,
+    risk_config: Any,
+    data_path: str | None,
+) -> str:
+    """Canonical identity for a research configuration and its result-affecting inputs."""
+    payload = {
+        "engine_version": RESEARCH_ENGINE_VERSION,
+        "cycle_id": cycle_id,
+        "experiment_name": experiment_name,
+        "registry_path": str(Path(registry_path).resolve()),
+        "cycle": {
+            "cycle": config.get("cycle"),
+            "bars": config.get("bars"),
+            "symbols": config.get("symbols"),
+            "timeframe": config.get("timeframe"),
+            "seed": config.get("seed"),
+            "folds": config.get("folds"),
+            "min_test_bars": config.get("min_test_bars"),
+            "embargo": config.get("embargo"),
+            "bootstrap_n": config.get("bootstrap_n"),
+            "bootstrap_block": config.get("bootstrap_block"),
+            "min_fold_sharpe": config.get("min_fold_sharpe"),
+            "max_parameter_sensitivity": config.get("max_parameter_sensitivity"),
+            "min_folds": config.get("min_folds"),
+            "cost_stress_multiplier": config.get("cost_stress_multiplier"),
+            "min_validation_dsr": config.get("min_validation_dsr"),
+            "max_pbo": config.get("max_pbo"),
+            "max_drawdown": config.get("max_drawdown"),
+            "max_cvar_95": config.get("max_cvar_95"),
+            "min_worst_bar": config.get("min_worst_bar"),
+            "min_stress_sharpe": config.get("min_stress_sharpe"),
+            "fold_bounds": config.get("fold_bounds"),
+            "data_path": str(Path(data_path).resolve()) if data_path else None,
+        },
+        "cost_model": dict(cost_model.__dict__),
+        "risk_config": dict(risk_config.__dict__),
+    }
+    canonical = json.dumps(_jsonable(payload), sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Run a full APEX research cycle and return a compact, serializable result.
 
@@ -942,13 +1054,57 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
     cycle_id = _cycle_id(config)
     output_root = Path(str(config["output_dir"])) / cycle_id
     manifest_path = output_root / "manifest.json"
+    cost_model = CostModel(**_validate_cost_config(config.get("cost_model")))
+    risk_config = RiskConfig(**_validate_risk_config(config.get("risk_config")))
+    # Record the effective configuration so the manifest/research identity bind
+    # the frozen cost and risk contract, not just the inputs that produced it.
+    config = {
+        **config,
+        "cost_model": {name: float(getattr(cost_model, name)) for name in _COST_FIELDS},
+        "risk_config": {name: getattr(risk_config, name) for name in _RISK_FIELDS},
+    }
     if manifest_path.exists() and config.get("resume") and not config.get("force"):
         try:
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-            if existing.get("status") == "completed":
-                return {**existing, "resumed": True}
         except (OSError, json.JSONDecodeError):
-            pass
+            existing = None
+        if isinstance(existing, dict):
+            stored_status = str(existing.get("status") or "").upper()
+            if stored_status in {"COMPLETED", "COMPLETED_WITH_REGISTRY_WARNING"}:
+                current_research_id = _research_id(
+                    config,
+                    cycle_id,
+                    config["experiment_name"],
+                    config["registry_path"],
+                    cost_model,
+                    risk_config,
+                    config.get("data_path"),
+                )
+                if existing.get("research_id") != current_research_id:
+                    raise ResumeIdentityError(
+                        "refusing to resume: cycle identity mismatch "
+                        f"(manifest={existing.get('research_id')}, "
+                        f"current={current_research_id})"
+                    )
+                verification = manifest_completion_status(output_root)
+                acceptable = (
+                    verification.get("evidence_intact") is True
+                    and (
+                        verification.get("complete") is True
+                        or stored_status == "COMPLETED_WITH_REGISTRY_WARNING"
+                    )
+                )
+                if not acceptable:
+                    raise ResumeIntegrityError(
+                        "refusing to resume unverified manifest: "
+                        f"{verification.get('reason', 'unknown reason')}"
+                    )
+                return {
+                    **existing,
+                    "resumed": True,
+                    "verified": True,
+                    "manifest_completion": verification,
+                }
 
     manifest: dict[str, Any] = {
         "cycle_id": cycle_id,
@@ -1020,8 +1176,6 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
         hypotheses_by_id = {hypothesis.id: hypothesis for hypothesis in hypotheses}
         variants_by_id = {variant.id: variant for variant in variants}
 
-        cost_model = CostModel()
-        risk_config = RiskConfig()
         fold_results: list[dict[str, Any]] = []
         candidate_fold_records: dict[str, list[dict[str, Any]]] = {
             hypothesis.id: [] for hypothesis in hypotheses
@@ -1233,7 +1387,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             dsr = stats_lib.deflated_sharpe_ratio(
                 _safe_float(summary.get("sharpe")) / math.sqrt(PERIODS_PER_YEAR),
                 n_observations=int(len(oos_returns)),
-                n_trials=len(variants),
+                n_trials=_resolve_n_trials(config, variants),
                 skew=_safe_float(summary.get("skewness")),
                 kurtosis=_safe_float(summary.get("kurtosis")),
             )
@@ -1385,13 +1539,40 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 "lifecycle": "IN_VALIDATION",
                 "rejection_reason": None,
                 "limitations": [
-                    "Synthetic/public 1-hour data; no intraday order book or depth.",
+                    _data_limitation(config),
                     "Backtest execution assumes the configured cost and liquidity model.",
                     "Statistical intervals describe sampling variability, not future performance.",
                 ],
                 "registry_run_id": None,
             }
             candidates.append(candidate)
+
+        # PBO must be scored against the complete strategy set, not incrementally.
+        # Computing it inside the per-hypothesis loop above scored each candidate
+        # against only the hypotheses processed so far, so the earliest candidates
+        # were marked "not evaluable: fewer than 3 strategies" even when the
+        # study had six.  Recompute once, after every hypothesis has contributed.
+        for candidate in candidates:
+            fold_sharpes = fold_sharpes_for_pbo.get(candidate.get("hypothesis_id"))
+            if fold_sharpes is None:
+                continue
+            recomputed = dict(
+                stats_lib.probability_of_backtest_overfitting(
+                    fold_sharpes_for_pbo, n_groups=4
+                )
+            )
+            recomputed.update(
+                {
+                    "folds": len(folds),
+                    "min_folds": int(config["min_folds"]),
+                    "pbo_min_folds": 4,
+                    "pbo_eligible": bool(pbo_status["eligible"]),
+                }
+            )
+            if not pbo_status["eligible"]:
+                recomputed["evaluated"] = False
+                recomputed["reason"] = pbo_status["reason"] or "PBO not evaluable"
+            candidate["pbo"] = recomputed
 
         # T7: retain coverage-rejected hypotheses as rejected lifecycle
         # records with structured coverage evidence and a registry run.  They
@@ -1800,7 +1981,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
                 ],
                 "limitations": [
                     "No live trading path; promotion requires explicit owner approval.",
-                    "Synthetic data is not evidence of tradable economic edges.",
+                    _data_limitation(config),
                     "The cycle is a research demonstration, not a capital allocation.",
                 ],
                 "next_objective": "The highest-leverage next step is a purged walk-forward study on a frozen, versioned public dataset with a pre-registered out-of-sample window and a second independent cost/liquidity model.",
@@ -1864,6 +2045,15 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             manifest["registry_exempt_run_ids"] = []
             manifest["registry_warning_count"] = 0
         manifest["completed_at"] = _utc_now()
+        manifest["research_id"] = _research_id(
+            config,
+            cycle_id,
+            config["experiment_name"],
+            config["registry_path"],
+            cost_model,
+            risk_config,
+            config.get("data_path"),
+        )
         manifest["evidence_digest"] = evidence_digest
         manifest["evidence_files"] = evidence_files
         manifest["registry_run_ids"] = {

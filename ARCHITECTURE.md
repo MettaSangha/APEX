@@ -37,8 +37,10 @@ and API stages, with operations and monitoring still maturing.
 
 - `src/apex/backtest/panel.py` — panel construction, `DataQuality`, provenance
   and fold evidence.
-- `src/apex/backtest/engine.py` — next-open execution, weights/risk constraints,
-  cost/ledger accounting, equity curve.
+- `src/apex/backtest/engine.py` — next-open execution through one atomic net
+  order per bar (`CostModel.execute` -> `FillPlan`), volume-based participation,
+  deferral of capped/unfillable orders, weights/risk constraints, cost/ledger
+  accounting, equity curve, and residual-exposure reporting at liquidation.
 - `src/apex/backtest/metrics.py`, `costs.py`, `signals.py` — returns/metrics,
   explicit cost model, strategy primitives.
 - `src/apex/portfolio/` — constraints and cost-aware rebalancing.
@@ -51,6 +53,22 @@ and API stages, with operations and monitoring still maturing.
   assembly, coverage/rejection reasons, multiple-testing and risk gates.
 - `src/apex/tournament/stats.py` — bootstrap, DSR/PBO/multiple-testing inputs
   and limits used by the tournament.
+
+### Proof and cost sensitivity
+
+- `src/apex/proof/preregistration.py` — frozen pre-registration loader/validator:
+  data SHA-256, row counts, symbol set, per-symbol bars, panel fingerprint,
+  contiguous fold grid, and acceptance-criteria coverage. Refuses synthetic data
+  as market evidence and fails closed on any mismatch.
+- `src/apex/proof/acceptance.py` — manifest evaluator bound to the frozen
+  fingerprint/fold grid; a missing or mismatched binding is FAIL, and a candidate
+  is admissible only when every criterion passes. It never lowers a threshold.
+- `scripts/run_economic_proof.py` — runs the frozen study, writes the manifest,
+  acceptance report, and a content-addressed bundle; pins this checkout's source
+  tree and refuses a stale editable install.
+- `scripts/run_cost_sensitivity.py` — reruns the same frozen study under
+  alternative cost presets with isolated outputs/registries/bundles; it does not
+  modify or re-threshold the base pre-registration.
 
 ### Paper execution and risk
 
@@ -83,10 +101,15 @@ and API stages, with operations and monitoring still maturing.
 
 ## Current maturity
 
-The core research and paper-execution paths are implemented and covered by a
-132-test suite. The full autonomous institution is not yet built: continuous
-scheduling, monitoring, performance attribution, dashboard exploration,
-independent risk approval workflows, and production recovery need work. The
-documentation set (`PROJECT_STATE.md`, `IMPLEMENTATION_PLAN.md`,
-`KNOWN_ISSUES.md`, `VERIFICATION_REPORT.md`, `NEXT_ACTIONS.md`) is the current
-authoritative state.
+The core research, proof-harness, paper-execution, and cost-sensitivity paths are
+implemented and covered by 491 collected tests across 45 modules (all passing as of
+2026-12-28; the suite is long-running, so it is executed in segmented runs). The
+full autonomous institution is not yet built: continuous scheduling, monitoring,
+performance attribution, dashboard exploration, independent risk approval
+workflows, and production recovery need work. The documentation set is split by
+concern: `governance/STATE.md`, `governance/DECISIONS.md`, `governance/LEDGER.md`,
+and `governance/AUTHORIZATIONS.md` are canonical for state, decisions, work evidence,
+and authority; `README.md` and this file are the user-facing overviews;
+`docs/ROADMAP.md` is the strategic reference. Root `PROJECT_STATE.md`,
+`docs/CURRENT_STATUS_20261223.md`, `docs/DEVELOPMENT_LEDGER.md`, and root
+`DECISIONS.md` are historical lineage, not the live record.

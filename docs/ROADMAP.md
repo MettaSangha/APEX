@@ -8,6 +8,23 @@
 
 > **Strategic ambitions, not current capabilities.** The ten-year stages and six-month program describe intended direction and acceptance criteria. They do not claim that any capability already exists, that a milestone has been completed, or that delivery dates are guaranteed. Claims of completion require the acceptance criteria in this document and independent verification.
 
+## Current implementation vs roadmap (2026-12-28)
+
+Status aid only; it does not change the roadmap's acceptance criteria. Evidence and
+scope are recorded in `governance/STATE.md` and `reports/`.
+
+| Roadmap area | Status as of 2026-12-28 | Evidence |
+|---|---|---|
+| Month 1 — data, backtesting, registry, reproducibility | Implemented for public Binance.US spot bars: local SQLite store, fail-closed range reads, cost model with deferral, append-only registry, reproducible run IDs | 491 collected tests / 45 modules green; proof harness |
+| Month 2 — strategy research engine | Implemented as a tournament pipeline with hypotheses/variants, coverage/rejections, and multiple-testing gates | `src/apex/tournament/`; test suite |
+| Month 3 — statistical validation | Implemented: purged folds, DSR/PBO, block bootstrap, multiple testing. APEX-EP-0001 on real data is NEGATIVE (0/6 admissible), with the full bundle committed | `reports/economic_proof/REPORT.md`, commit `d2b9c02` |
+| Month 4 — ML strategy intelligence | Not evidenced in this repository; no ML strategy result is claimed | — |
+| Month 5 — portfolio and execution intelligence | Paper execution, order lifecycle, duplicate/rejection handling, and portfolio constraints implemented; independent risk approval workflow not built | paper/portfolio tests; governance open item A6 |
+| Month 6 — autonomous research institution | Not built: no automated discovery, prioritization, retirement, or dashboard exploration | — |
+
+Cross-cutting: live trading is absent by design (paper only); the §182 hold remains
+active; no push, force-push, or history rewrite was performed in this reconciliation.
+
 ---
 
 ## 1. Mission

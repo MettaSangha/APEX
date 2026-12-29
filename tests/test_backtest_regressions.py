@@ -609,20 +609,15 @@ def test_1996_short_final_fold_anomaly_is_baseline_not_candidate():
     )
     assert baseline_fold is not None and baseline_fold["valid"], baseline_fold
     assert len(baseline_fold["test_returns"]) == 99
-    # The historical manifest recorded 19.957602763264717; the current
-    # panel/backtest path records 19.957692436830026.  The difference is
-    # far below the short-window instability, and both are the baseline.
+    # Golden value for the current volume-based execution model
+    # (2026-12-28).  The pre-change equity-based impact model produced
+    # 19.957692436830026 / 19.957602763264717; the shift is the intended
+    # execution-model change, not a panel or fold change.
     assert math.isclose(
         baseline_fold["test_sharpe"],
-        19.957692436830026,
+        20.170504018275995,
         rel_tol=0,
         abs_tol=1e-9,
-    )
-    assert math.isclose(
-        baseline_fold["test_sharpe"],
-        19.957602763264717,
-        rel_tol=0,
-        abs_tol=1e-3,
     )
 
     candidate = Variant(
@@ -641,12 +636,11 @@ def test_1996_short_final_fold_anomaly_is_baseline_not_candidate():
         run_prefix="OLDGRID",
     )
     assert candidate_fold is not None and candidate_fold["valid"], candidate_fold
-    # The historical candidate value was 16.750738153899377; the current
-    # equity-path run records 16.750833731856716.  It is still not the
-    # 19.9576 baseline value.
+    # Golden value for the current volume-based execution model; the previous
+    # equity-path value was 16.750833731856716.  It is still not the baseline.
     assert math.isclose(
         candidate_fold["test_sharpe"],
-        16.750833731856716,
+        17.195053420349836,
         rel_tol=0,
         abs_tol=1e-9,
     )
@@ -664,7 +658,7 @@ def test_1996_short_final_fold_anomaly_is_baseline_not_candidate():
     assert default_fold is not None and default_fold["valid"], default_fold
     assert math.isclose(
         default_fold["test_sharpe"],
-        8.48673449660157,
+        8.549196046322438,  # current volume-based execution model
         rel_tol=0,
         abs_tol=1e-9,
     )

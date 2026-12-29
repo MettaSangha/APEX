@@ -1,9 +1,65 @@
 # NEXT_ACTIONS — APEX
 
-Date: 2026-12-21. Prioritized next phase after the T5–T9 reconciliation.
-Nothing here is authorized as trading execution; APEX remains paper/research
-only, and the §182 hold for SoloEmpire commercial/financial actions remains
-active.
+Date: 2026-12-28. Prioritized next phase after the T5–T9 reconciliation and the
+APEX-EP-0001 economic proof. Nothing here is authorized as trading execution;
+APEX remains paper/research only, and the §182 hold for SoloEmpire
+commercial/financial actions remains active.
+
+## Current state (2026-12-28)
+
+- Branch `research/net-cost-evaluation` @ `d2b9c02`; **not merged to `main`**
+  (main remains at the 2026-12-21 baseline `7266afe`).
+- The execution model now uses one atomic path (`CostModel.execute` ->
+  `FillPlan`, `_ExecutionBook._apply` single net order per bar, capped orders
+  deferred rather than partially filled), volume-based participation, and the
+  correct exit side. `synthetic_bars` default volume is 1e6 (was 10, which
+  caused equity explosion and a permanently binding cap).
+- Data adapter honors `on_gap=report` (stops and reports an incomplete range
+  instead of treating a short page as a stall); `on_gap=raise` still fails
+  closed.
+- `run_cycle` honors frozen `cost_model`/`risk_config`, validates unknown keys,
+  records the effective config, and binds it into the research identity.
+- The proof runner pins this checkout, passes the frozen fold bounds, and writes
+  a SHA-256 bundle; the evaluator fails closed when the data fingerprint is
+  missing from both manifest and frozen metadata.
+- **APEX-EP-0001 (real 40,149-bar panel, 4 folds, 6 candidates) is NEGATIVE**:
+  all study checks pass; 60 candidate checks (13 passed / 52 failed / 0 not
+  evaluable); no admissible candidate. C-001 is closest (+30.1% net, sharpe
+  0.779) but fails confidence, DSR, PBO, multiple testing, risk, adversarial,
+  fold consistency (2/4 positive) and lifecycle. See the report and bundle in
+  `reports/economic_proof/`.
+- Test status: `test_pipeline_cost_config.py` 4/4, `test_execution_model.py`
+  6/6, `test_cost_exit_side.py` 2/2, `test_preregistration_harness.py` 5/5,
+  `test_proof_acceptance.py` 7/7, `test_import_integrity.py` 3/3,
+  `test_tournament_pbo.py` 14/14. Full suite excluding PBO is 100% exit 0
+  (`suite_rest.log`, 100% line, `EXIT=0`; no summary line captured). The single
+  failing test in older logs (`test_fetch_range_gap_reports_and_can_raise`)
+  predates `01fd85c` and passes now. Full suite including PBO is 100% exit 0
+  (`full_final.log`, reaches 100%, `EXIT=0`; no summary line captured).
+- Golden Sharpe in `test_backtest_regressions.py` updated
+  8.48673449660157 -> 8.549196046322438 to reflect the new execution model.
+
+## Next work packages, in priority order
+
+1. **Merge `research/net-cost-evaluation` to `main` via PR #19.** CI is green
+   (ruff + full suite on 3.14/3.11/3.12); the branch carries the execution-model
+   behavior change (golden Sharpe) and the proof harness. Merge only after
+   independent/owner approval (branch protection); the delegated reviewer
+   provider is down (HTTP 404), and a direct review found no BLOCKER/MAJOR.
+2. **Run the full EP-0001 cost sensitivity sweep** (`zero_cost`, `high_cost`)
+   under a runtime that supports long jobs without reaping; the current runtime
+   reaps background jobs and the 600s foreground cap is shorter than a 6-fold
+   preset. A fresh attempt left a RUNNING manifest with no completed result;
+   rerun with `--no-resume` if the partial manifest interferes. This produces
+   the first real cost-sensitivity evidence under the new execution model.
+3. **Regenerate or retire the 1996/larger evidence** under the new execution
+   model; the old reports are stale relative to the engine.
+4. **Follow-up study (APEX-EP-0002)** if the owner wants to pursue a signal:
+   freeze a new pre-registration with a new hypothesis/grid/cost sensitivity;
+   do not re-threshold EP-0001 after seeing the NEGATIVE.
+5. **Done — single full-suite record:** full suite including PBO 100% exit 0
+   (`full_final.log`).
+6. **A6 — promotion identity** remains an owner decision (see 2026-12-21).
 
 ## Verified baseline
 
@@ -84,3 +140,48 @@ active.
 - Retention integrated: `--max-log-bytes N` caps alert-log growth via PATH.1 rotation; default remains unlimited.
 - Retention extended: `--log-backups N` preserves N generations (.1-.N);
 default remains 1.
+
+
+---
+
+## 2026-12-28 (later) — current status and next phase
+
+Root-cause fixes landed on `research/net-cost-evaluation` (not merged to `main`;
+merge still needs PR/CI/review and owner approval):
+
+- `e78035d` PBO scored against the full strategy set (was incremental; C-001/C-002
+  falsely "not evaluable: fewer than 3 strategies" in a 6-strategy study).
+- `9a0290b` PBO gate direction corrected (`>=` was used for a `<=` criterion:
+  0.0 failed, 0.667 passed).
+- `6b6ae99` Data limitation derived from the pre-registration provenance flag
+  (was hard-coded "Synthetic" while `data.synthetic=false`).
+- `c57d378` Sensitivity summaries rank flat/no-trade books separately from
+  admissible and active candidates (a 0.0 no-trade book was presented as "best").
+
+Verification: `tests/test_tournament_pbo.py` 17/17; `tests/test_proof_acceptance.py`
+11/11; `tests/test_cost_sensitivity.py` 14/14; audit/cycle/monitoring/cost-config
+focused set 27/27. Each new test fails on the pre-fix code (RED confirmed).
+
+**Canonical evidence:** the full EP-0001 sweep is being regenerated with all four
+fixes. The runtime reaps background jobs (a first canonical attempt left a
+`RUNNING` manifest and no process); runs are relaunched and verified by manifest
+`status=COMPLETED` plus `acceptance.json` tallies. Pre-fix/duplicate runs are
+archived in `reports/_archive/20261228/` with a README.
+
+**Still open / next:**
+
+1. Confirm the canonical sweep result: both presets NEGATIVE, all candidates PBO
+   evaluated, and the corrected PBO gate no longer mis-marking 0.0 checks.
+2. DONE — `summary.json`/`SENSITIVITY.md` regenerated with the new summarizer
+   (`--summary-only`); the flat-book disclosure and the corrected PBO tallies
+   are in `reports/economic_sensitivity/`.
+3. DONE — full suite (excluding the slow PBO file) 100%, exit 0;
+   `tests/test_tournament_pbo.py` 17/17. A single combined run is the remaining
+   formality.
+4. In progress — re-run `zero_cost` alone with the current code to replace the
+   pre-`6b6ae99` limitations string; stage in `reports/economic_sensitivity_zc/`
+   and promote only on `COMPLETED` (background reaping is intermittent).
+5. Merge to `main` remains blocked on PR/CI/review and owner authorization —
+   not attempted.
+6. Label or regenerate the pre-execution-model 1996/larger evidence before
+   citation (still stale per `KNOWN_ISSUES.md`).

@@ -18,3 +18,13 @@ reports/*.json
 reports/*.md
 !docs/BASELINE_AUDIT.md
 .DS_Store
+.idea/
+.mypy_cache/
+data/*-shm
+data/*-wal
+reports/research_cost_smoke_artifacts/
+reports/economic_sensitivity/**/*.sqlite3*
+reports/economic_sensitivity/*.sqlite3*
+reports/economic_sensitivity_run2/
+reports/**/*.sqlite3-shm
+reports/**/*.sqlite3-wal
