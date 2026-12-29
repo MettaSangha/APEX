@@ -69,6 +69,8 @@ and record the difference rather than declaring the concern closed.
 
 | E-024 | GOVERNANCE | Lead | same | commit 8d40ae3 (EP-0001 reconciliation) then this governance-only re-pin | VERIFIED | STATE.md re-pinned to 8d40ae3; post-pin governance checker and bundle-integrity re-run recorded in E-025. Unrelated working-tree changes left untouched. | `governance/STATE.md` | 2026-12-28 |
 
+| E-025 | VERIFICATION | Lead | same | commit 15749a3 (re-pin) then this governance-only row | VERIFIED | Post-pin: governance checker 21/21 pass, 0 FAIL, 5 WARN legacy-only; HEAD lag 1 governance-only (8d40ae3 -> 15749a3); final set committed clean; bundles 9/9, 0 missing, 0 mismatch, root==parent both presets; summary NEGATIVE/NEGATIVE; full pytest suite reached 84% then 600s timeout — OUTSTANDING, not passed. | `governance/check_governance.py`, `pytest` | 2026-12-28 |
+
 No commit, push, merge, deletion, or overwrite occurred during the 2026-12-23 phase
 recorded above. On 2026-12-28 the branch advanced through the commits in E-006–E-013;
 the working tree was clean at the snapshot except for the entries integrated by
