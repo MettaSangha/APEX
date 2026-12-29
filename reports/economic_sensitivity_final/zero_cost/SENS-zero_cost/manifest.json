@@ -161257,7 +161257,7 @@
   ],
   "completed_at": "2026-12-28T22:48:06.131676Z",
   "completion": {
-    "evidence_digest": "f2a24e1a7b8eae04317a4d13bd048014e5c732ed5c2b4690139e80ee82cda289",
+    "evidence_digest": "1c576e53b3c28b23bd60d70b2d3d519d9e12491fb0fa8c563cf8bc9ce298518a",
     "evidence_file_count": 6,
     "protocol": "evidence-then-manifest-v1"
   },
@@ -161532,13 +161532,13 @@
     "unexpected_folds": false,
     "unique_timestamps": true
   },
-  "evidence_digest": "f2a24e1a7b8eae04317a4d13bd048014e5c732ed5c2b4690139e80ee82cda289",
+  "evidence_digest": "1c576e53b3c28b23bd60d70b2d3d519d9e12491fb0fa8c563cf8bc9ce298518a",
   "evidence_files": {
-    "candidates.json": "25c60c6fd4a4a3090c812a93b94eef461167ac95050acedd1bcaee19d3c0db6d",
-    "evidence/candidate_metrics.jsonl": "0cc88ed2d7f83540b6625ca2151d1fa910c0aa70cb2dc0ca46c3ea30c13d08d7",
+    "candidates.json": "c93d36edffb83bbf90b4e7f863340f4658bfbf6f53af0dd51a71cf44a6e42657",
+    "evidence/candidate_metrics.jsonl": "55da94a79d81b49f36daded4cefdc0d3c782ee4a80a369640403745f33c702b7",
     "evidence/coverage_rejections.json": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "evidence/events.jsonl": "bb19821d2f325e36f220ee5f6b10a295dac02881aff5a2b0296bb1fa1ae601bb",
-    "evidence/fold_results.jsonl": "129a97273358ca2155cf3655c7fab2bd5372c4ac2ef1755797066985ea74a41d",
+    "evidence/events.jsonl": "ec3b14668a92e65cb6ba61f770e2f5e058895f60c0463eca86ca2dff54e0ad13",
+    "evidence/fold_results.jsonl": "ceaa2828692f8c1525b34a9a938e6c54f12a941acc27ad6542d6be2a3eb8bb24",
     "evidence/rejected_candidates.json": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
   },
   "fold_evidence_scope": "per-hypothesis selected fold evidence; fold_results remains the global per-fold selection; coverage-rejected hypotheses are excluded (T7)",
@@ -161619,7 +161619,7 @@
     "Local 1-hour market panel; no intraday order book or depth. Provenance and the synthetic flag are recorded in the pre-registration and cycle manifest.",
     "The cycle is a research demonstration, not a capital allocation."
   ],
-  "manifest_payload_digest": "af636d689060c3b5a8ec77821894031a1d4d9ad39cd3f1b92f8edcdb3e2ce99a",
+  "manifest_payload_digest": "6293154c46be2313553ca9d966b897ceed1a092747d37d0c268fddfa5be1b747",
   "multiple_testing": {
     "alpha": 0.05,
     "bh_q": {

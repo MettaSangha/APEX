@@ -140,3 +140,14 @@ jobs:
         run: |
           set -o pipefail
           python -m pytest -q --timeout=300 2>&1 | tee pytest-${{ matrix.python-version }}.log
+
+  evidence-integrity:
+    name: evidence-integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify committed evidence bundles
+        run: python scripts/verify_evidence_bundles.py .

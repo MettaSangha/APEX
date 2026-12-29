@@ -86,6 +86,16 @@ def _default_config(config: Mapping[str, Any] | None) -> dict[str, Any]:
     return merged
 
 
+def _resolve_n_trials(config: Mapping[str, Any], variants: Sequence[Any]) -> int:
+    """Return the DSR trial count, never below this run's variant count.
+
+    A config-supplied n_trials may account for prior or program trials, but it
+    must never reduce the count for variants actually evaluated here.
+    """
+    configured = int(config.get("n_trials") or len(variants))
+    return max(len(variants), configured)
+
+
 _COST_FIELDS = frozenset(
     {"fee_bps", "spread_bps", "slippage_bps", "impact_coef_bps", "max_participation"}
 )
@@ -1377,7 +1387,7 @@ def run_cycle(config: Mapping[str, Any] | None = None) -> dict[str, Any]:
             dsr = stats_lib.deflated_sharpe_ratio(
                 _safe_float(summary.get("sharpe")) / math.sqrt(PERIODS_PER_YEAR),
                 n_observations=int(len(oos_returns)),
-                n_trials=len(variants),
+                n_trials=_resolve_n_trials(config, variants),
                 skew=_safe_float(summary.get("skewness")),
                 kurtosis=_safe_float(summary.get("kurtosis")),
             )
