@@ -149,5 +149,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install package
+        run: python -m pip install -e . -c constraints.txt
+
       - name: Verify committed evidence bundles
         run: python scripts/verify_evidence_bundles.py .
