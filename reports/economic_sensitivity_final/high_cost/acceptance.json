@@ -1,0 +1,635 @@
+{
+  "admissible_candidate_ids": [],
+  "checks": [
+    {
+      "candidate_id": null,
+      "description": "Manifest status is a completed research cycle",
+      "detail": "status='COMPLETED'",
+      "id": "manifest_status",
+      "scope": "study",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": null,
+      "description": "Data audit passed with the pinned panel",
+      "detail": "passed=True, fingerprint='sha256:2f184a5d3df77e082bc94dad2cf74a70e93ecb3228c02f0355adfd1bc6266aea'",
+      "id": "data_audit",
+      "scope": "study",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": null,
+      "description": "Manifest data fingerprint equals the frozen panel",
+      "detail": "fingerprint='sha256:2f184a5d3df77e082bc94dad2cf74a70e93ecb3228c02f0355adfd1bc6266aea'",
+      "id": "data_fingerprint",
+      "scope": "study",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": null,
+      "description": "Fold grid equals the frozen grid",
+      "detail": "actual=[[2000, 5335], [5335, 8670], [8670, 12005], [12005, 13383]], frozen=[[2000, 5335], [5335, 8670], [8670, 12005], [12005, 13383]]",
+      "id": "fold_bounds",
+      "scope": "study",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": null,
+      "description": "Research-universe counts reconcile exactly",
+      "detail": "candidates=6, coverage=0, universe={'candidate_count': 6, 'coverage_rejected_hypothesis_count': 0, 'coverage_rejection_count': 0, 'eligible_candidate_count': 0, 'hypothesis_count': 6, 'rejected_candidate_count': 6, 'validation_rejected_candidate_count': 6}, expected=6",
+      "id": "research_universe",
+      "scope": "study",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "coverage",
+      "detail": "4/4 folds with selected evidence",
+      "id": "coverage",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "Pooled out-of-sample net total return and Sharpe are both strictly positive after the frozen cost and liquidity model.",
+      "detail": "net OOS total_return=-0.4035420317688396, sharpe=-1.2939916447477562; both must be > 0",
+      "id": "net_expectancy",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "The block-bootstrap 95% confidence interval for net Sharpe has a lower bound strictly above zero.",
+      "detail": "bootstrap CI low=-3.1121376612072176, evaluated=True; must be > 0",
+      "id": "confidence",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "Deflated Sharpe ratio is at least the frozen minimum after accounting for the number of trials and estimator variance.",
+      "detail": "DSR=0.000431043957152134, evaluated=True; must be >= 0.95",
+      "id": "dsr",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "Probability of backtest overfitting is at most the frozen maximum and the estimate is eligible/evaluated.",
+      "detail": "PBO=0.0000 <= 0.5, eligible=True, evaluated=True",
+      "id": "pbo",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "The candidate survives Holm/Benjamini-Hochberg correction across the full hypothesis family and is not flagged as rejected.",
+      "detail": "statistical.pass=False, multiple_testing_rejected=True",
+      "id": "multiple_testing",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "Risk gates pass: stress Sharpe and maximum drawdown are within the frozen limits.",
+      "detail": "risk.passed=False, stress Sharpe=-3.9185058188016146, max DD=-0.5153971095871217",
+      "id": "risk",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "The candidate survives the 2x cost stress, per-fold minimum, and parameter-dispersion challenges.",
+      "detail": "adversarial.survived=False",
+      "id": "adversarial",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "At least the required number of folds have positive net Sharpe and the minimum fold Sharpe clears the frozen gate.",
+      "detail": "1/4 positive folds (need 3), min fold Sharpe=-4.0642118518554256 (gate -0.5)",
+      "id": "fold_consistency",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-001",
+      "description": "lifecycle",
+      "detail": "lifecycle='REJECTED', rank=None",
+      "id": "lifecycle",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "coverage",
+      "detail": "4/4 folds with selected evidence",
+      "id": "coverage",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "Pooled out-of-sample net total return and Sharpe are both strictly positive after the frozen cost and liquidity model.",
+      "detail": "net OOS total_return=-0.4066165629740346, sharpe=-2.649751207873432; both must be > 0",
+      "id": "net_expectancy",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "The block-bootstrap 95% confidence interval for net Sharpe has a lower bound strictly above zero.",
+      "detail": "bootstrap CI low=-4.048655361542124, evaluated=True; must be > 0",
+      "id": "confidence",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "Deflated Sharpe ratio is at least the frozen minimum after accounting for the number of trials and estimator variance.",
+      "detail": "DSR=1.4755331892629862e-07, evaluated=True; must be >= 0.95",
+      "id": "dsr",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "Probability of backtest overfitting is at most the frozen maximum and the estimate is eligible/evaluated.",
+      "detail": "PBO=0.0000 <= 0.5, eligible=True, evaluated=True",
+      "id": "pbo",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "The candidate survives Holm/Benjamini-Hochberg correction across the full hypothesis family and is not flagged as rejected.",
+      "detail": "statistical.pass=False, multiple_testing_rejected=True",
+      "id": "multiple_testing",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "Risk gates pass: stress Sharpe and maximum drawdown are within the frozen limits.",
+      "detail": "risk.passed=False, stress Sharpe=-3.4852775230773294, max DD=-0.4411191229184074",
+      "id": "risk",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "The candidate survives the 2x cost stress, per-fold minimum, and parameter-dispersion challenges.",
+      "detail": "adversarial.survived=False",
+      "id": "adversarial",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "At least the required number of folds have positive net Sharpe and the minimum fold Sharpe clears the frozen gate.",
+      "detail": "0/4 positive folds (need 3), min fold Sharpe=-4.500294391009542 (gate -0.5)",
+      "id": "fold_consistency",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-002",
+      "description": "lifecycle",
+      "detail": "lifecycle='REJECTED', rank=None",
+      "id": "lifecycle",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "coverage",
+      "detail": "4/4 folds with selected evidence",
+      "id": "coverage",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "Pooled out-of-sample net total return and Sharpe are both strictly positive after the frozen cost and liquidity model.",
+      "detail": "net OOS total_return=-0.45517130193827393, sharpe=-1.4956087507963853; both must be > 0",
+      "id": "net_expectancy",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "The block-bootstrap 95% confidence interval for net Sharpe has a lower bound strictly above zero.",
+      "detail": "bootstrap CI low=-3.4058997468302086, evaluated=True; must be > 0",
+      "id": "confidence",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "Deflated Sharpe ratio is at least the frozen minimum after accounting for the number of trials and estimator variance.",
+      "detail": "DSR=0.00018237864578113375, evaluated=True; must be >= 0.95",
+      "id": "dsr",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "Probability of backtest overfitting is at most the frozen maximum and the estimate is eligible/evaluated.",
+      "detail": "PBO=0.0000 <= 0.5, eligible=True, evaluated=True",
+      "id": "pbo",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "The candidate survives Holm/Benjamini-Hochberg correction across the full hypothesis family and is not flagged as rejected.",
+      "detail": "statistical.pass=False, multiple_testing_rejected=True",
+      "id": "multiple_testing",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "Risk gates pass: stress Sharpe and maximum drawdown are within the frozen limits.",
+      "detail": "risk.passed=False, stress Sharpe=-2.900231791344541, max DD=-0.5771132869737289",
+      "id": "risk",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "The candidate survives the 2x cost stress, per-fold minimum, and parameter-dispersion challenges.",
+      "detail": "adversarial.survived=False",
+      "id": "adversarial",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "At least the required number of folds have positive net Sharpe and the minimum fold Sharpe clears the frozen gate.",
+      "detail": "0/4 positive folds (need 3), min fold Sharpe=-3.240889081207163 (gate -0.5)",
+      "id": "fold_consistency",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-003",
+      "description": "lifecycle",
+      "detail": "lifecycle='REJECTED', rank=None",
+      "id": "lifecycle",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "coverage",
+      "detail": "4/4 folds with selected evidence",
+      "id": "coverage",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "Pooled out-of-sample net total return and Sharpe are both strictly positive after the frozen cost and liquidity model.",
+      "detail": "net OOS total_return=-0.42194311885997526, sharpe=-2.411593546812759; both must be > 0",
+      "id": "net_expectancy",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "The block-bootstrap 95% confidence interval for net Sharpe has a lower bound strictly above zero.",
+      "detail": "bootstrap CI low=-4.029423941256139, evaluated=True; must be > 0",
+      "id": "confidence",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "Deflated Sharpe ratio is at least the frozen minimum after accounting for the number of trials and estimator variance.",
+      "detail": "DSR=1.7907816549013348e-06, evaluated=True; must be >= 0.95",
+      "id": "dsr",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "Probability of backtest overfitting is at most the frozen maximum and the estimate is eligible/evaluated.",
+      "detail": "PBO=0.0000 <= 0.5, eligible=True, evaluated=True",
+      "id": "pbo",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "The candidate survives Holm/Benjamini-Hochberg correction across the full hypothesis family and is not flagged as rejected.",
+      "detail": "statistical.pass=False, multiple_testing_rejected=True",
+      "id": "multiple_testing",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "Risk gates pass: stress Sharpe and maximum drawdown are within the frozen limits.",
+      "detail": "risk.passed=False, stress Sharpe=-3.3232982145527568, max DD=-0.4256759357965807",
+      "id": "risk",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "The candidate survives the 2x cost stress, per-fold minimum, and parameter-dispersion challenges.",
+      "detail": "adversarial.survived=False",
+      "id": "adversarial",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "At least the required number of folds have positive net Sharpe and the minimum fold Sharpe clears the frozen gate.",
+      "detail": "0/4 positive folds (need 3), min fold Sharpe=-5.1519321309341395 (gate -0.5)",
+      "id": "fold_consistency",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-004",
+      "description": "lifecycle",
+      "detail": "lifecycle='REJECTED', rank=None",
+      "id": "lifecycle",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "coverage",
+      "detail": "4/4 folds with selected evidence",
+      "id": "coverage",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "Pooled out-of-sample net total return and Sharpe are both strictly positive after the frozen cost and liquidity model.",
+      "detail": "net OOS total_return=-0.4133532068442055, sharpe=-1.2626538508337297; both must be > 0",
+      "id": "net_expectancy",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "The block-bootstrap 95% confidence interval for net Sharpe has a lower bound strictly above zero.",
+      "detail": "bootstrap CI low=-3.146860658100327, evaluated=True; must be > 0",
+      "id": "confidence",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "Deflated Sharpe ratio is at least the frozen minimum after accounting for the number of trials and estimator variance.",
+      "detail": "DSR=0.0004505522960605691, evaluated=True; must be >= 0.95",
+      "id": "dsr",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "Probability of backtest overfitting is at most the frozen maximum and the estimate is eligible/evaluated.",
+      "detail": "PBO=0.0000 <= 0.5, eligible=True, evaluated=True",
+      "id": "pbo",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "The candidate survives Holm/Benjamini-Hochberg correction across the full hypothesis family and is not flagged as rejected.",
+      "detail": "statistical.pass=False, multiple_testing_rejected=True",
+      "id": "multiple_testing",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "Risk gates pass: stress Sharpe and maximum drawdown are within the frozen limits.",
+      "detail": "risk.passed=False, stress Sharpe=-2.9707555935471084, max DD=-0.5179001228339724",
+      "id": "risk",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "The candidate survives the 2x cost stress, per-fold minimum, and parameter-dispersion challenges.",
+      "detail": "adversarial.survived=False",
+      "id": "adversarial",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "At least the required number of folds have positive net Sharpe and the minimum fold Sharpe clears the frozen gate.",
+      "detail": "1/4 positive folds (need 3), min fold Sharpe=-2.5230649621243777 (gate -0.5)",
+      "id": "fold_consistency",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-005",
+      "description": "lifecycle",
+      "detail": "lifecycle='REJECTED', rank=None",
+      "id": "lifecycle",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "coverage",
+      "detail": "4/4 folds with selected evidence",
+      "id": "coverage",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "Pooled out-of-sample net total return and Sharpe are both strictly positive after the frozen cost and liquidity model.",
+      "detail": "net OOS total_return=0.0, sharpe=0.0; both must be > 0",
+      "id": "net_expectancy",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "The block-bootstrap 95% confidence interval for net Sharpe has a lower bound strictly above zero.",
+      "detail": "bootstrap CI low=0.0, evaluated=False; must be > 0",
+      "id": "confidence",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "Deflated Sharpe ratio is at least the frozen minimum after accounting for the number of trials and estimator variance.",
+      "detail": "DSR=0.0301894944253563, evaluated=True; must be >= 0.95",
+      "id": "dsr",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "Probability of backtest overfitting is at most the frozen maximum and the estimate is eligible/evaluated.",
+      "detail": "PBO=0.0000 <= 0.5, eligible=True, evaluated=True",
+      "id": "pbo",
+      "scope": "candidate",
+      "status": "PASS"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "The candidate survives Holm/Benjamini-Hochberg correction across the full hypothesis family and is not flagged as rejected.",
+      "detail": "statistical.pass=False, multiple_testing_rejected=True",
+      "id": "multiple_testing",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "Risk gates pass: stress Sharpe and maximum drawdown are within the frozen limits.",
+      "detail": "risk.passed=False, stress Sharpe=0.0, max DD=0.0",
+      "id": "risk",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "The candidate survives the 2x cost stress, per-fold minimum, and parameter-dispersion challenges.",
+      "detail": "adversarial.survived=False",
+      "id": "adversarial",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "At least the required number of folds have positive net Sharpe and the minimum fold Sharpe clears the frozen gate.",
+      "detail": "0/4 positive folds (need 3), min fold Sharpe=0.0 (gate -0.5)",
+      "id": "fold_consistency",
+      "scope": "candidate",
+      "status": "FAIL"
+    },
+    {
+      "candidate_id": "C-006",
+      "description": "lifecycle",
+      "detail": "lifecycle='REJECTED', rank=None",
+      "id": "lifecycle",
+      "scope": "candidate",
+      "status": "FAIL"
+    }
+  ],
+  "coverage_rejections": {},
+  "manifest_status": "COMPLETED",
+  "near_misses": [],
+  "rejected_candidates": [
+    {
+      "candidate_id": "C-001",
+      "failed_criteria": [
+        "net_expectancy",
+        "confidence",
+        "dsr",
+        "multiple_testing",
+        "risk",
+        "adversarial",
+        "fold_consistency",
+        "lifecycle"
+      ],
+      "hypothesis_id": "H-ALPHA-001",
+      "lifecycle": "REJECTED",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge"
+    },
+    {
+      "candidate_id": "C-002",
+      "failed_criteria": [
+        "net_expectancy",
+        "confidence",
+        "dsr",
+        "multiple_testing",
+        "risk",
+        "adversarial",
+        "fold_consistency",
+        "lifecycle"
+      ],
+      "hypothesis_id": "H-ALPHA-002",
+      "lifecycle": "REJECTED",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge"
+    },
+    {
+      "candidate_id": "C-003",
+      "failed_criteria": [
+        "net_expectancy",
+        "confidence",
+        "dsr",
+        "multiple_testing",
+        "risk",
+        "adversarial",
+        "fold_consistency",
+        "lifecycle"
+      ],
+      "hypothesis_id": "H-ALPHA-003",
+      "lifecycle": "REJECTED",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge"
+    },
+    {
+      "candidate_id": "C-004",
+      "failed_criteria": [
+        "net_expectancy",
+        "confidence",
+        "dsr",
+        "multiple_testing",
+        "risk",
+        "adversarial",
+        "fold_consistency",
+        "lifecycle"
+      ],
+      "hypothesis_id": "H-ALPHA-004",
+      "lifecycle": "REJECTED",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge"
+    },
+    {
+      "candidate_id": "C-005",
+      "failed_criteria": [
+        "net_expectancy",
+        "confidence",
+        "dsr",
+        "multiple_testing",
+        "risk",
+        "adversarial",
+        "fold_consistency",
+        "lifecycle"
+      ],
+      "hypothesis_id": "H-ALPHA-005",
+      "lifecycle": "REJECTED",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing: not significant after Holm/BH; risk limits; adversarial challenge"
+    },
+    {
+      "candidate_id": "C-006",
+      "failed_criteria": [
+        "net_expectancy",
+        "confidence",
+        "dsr",
+        "multiple_testing",
+        "risk",
+        "adversarial",
+        "fold_consistency",
+        "lifecycle"
+      ],
+      "hypothesis_id": "H-ALPHA-006",
+      "lifecycle": "REJECTED",
+      "rejection_reason": "Independent validation failed: statistical significance/DSR/PBO; multiple testing not evaluable; risk limits; adversarial challenge"
+    }
+  ],
+  "study_id": "APEX-EP-0001-cost-high_cost",
+  "summary": {
+    "candidate_checks": 60,
+    "failed": 48,
+    "not_evaluable": 0,
+    "passed": 17,
+    "study_checks": 5
+  },
+  "verdict": "NEGATIVE"
+}

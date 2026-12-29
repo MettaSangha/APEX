@@ -59,6 +59,13 @@ and record the difference rather than declaring the concern closed.
 
 | E-018 | PROOF | Lead | same | this commit | VERIFIED | Full EP-0001 sweep completed post-PBO-fix: both presets NEGATIVE (zero_cost C-001 +1.044107, high_cost C-006 0.0 flat / best active C-001 -0.403542); all candidates PBO-evaluated; acceptance re-derived with the fixed gate (20/45/0 and 17/48/0, 0 not-evaluable, all PBO PASS); summary re-rendered with flat-book disclosure. Zero_cost manifest still carries pre-6b6ae99 text; re-run staged. | `reports/economic_sensitivity/`, `scripts/regenerate_acceptance.py` | 2026-12-28 |
 | E-019 | TESTS | Lead | same | this commit | VERIFIED | Full suite excluding `test_tournament_pbo.py`: 100%, exit 0. `test_tournament_pbo.py`: 17/17. Combined single full-suite record still outstanding. | `pytest tests/` | 2026-12-28 |
+| E-020 | EVIDENCE | Lead | same | this commit | VERIFIED | zero_cost re-run with current code completed (post-6b6ae99) and promoted; both presets now carry provenance-derived text and synthetic=false. Superseded pre-fix manifest archived. Acceptance/summary re-derived: 20/45/0 and 17/48/0, 0 not-evaluable. | `reports/economic_sensitivity/` | 2026-12-28 |
+
+| E-021 | PROOF | Lead | same | this working-tree edit | VERIFIED | Acceptance re-derivation from the final manifests reproduces both acceptance.json exactly (20/45/0 and 17/48/0, 0 not-evaluable); summary.json identical; SENSITIVITY.md prose regenerated; final bundles 9/9 files, 0 missing, 0 mismatches, root==parent. | `reports/economic_sensitivity_final/` | 2026-12-28 |
+
+| E-022 | EVIDENCE | Lead | same | this working-tree edit | VERIFIED | Reconciliation: final set is authoritative for the EP-0001 verdict; canonical reports/economic_sensitivity/ is staging (uncommitted 23:09:08Z zero_cost manifest; stale bundles). Candidate metrics identical (0 diffs). No code changes; no commit (R-04). | `reports/economic_sensitivity_final/RECONCILIATION_20261228.md` | 2026-12-28 |
+
+| E-023 | TESTS | Lead | same | this working-tree edit | VERIFIED | M7 verification: governance checker 21/21 pass (0 FAIL, 5 WARN legacy-only); focused proof/sensitivity tests 28/28 pass; final bundles 9/9, 0 mismatches; `SENSITIVITY.md` prose regenerated and clean. Commit withheld: R-04 (no automatic commits) conflicts with D-020/task M7; requires explicit owner decision. | `governance/check_governance.py`, `pytest tests/test_cost_sensitivity.py tests/test_regenerate_acceptance.py tests/test_proof_acceptance.py` | 2026-12-28 |
 
 No commit, push, merge, deletion, or overwrite occurred during the 2026-12-23 phase
 recorded above. On 2026-12-28 the branch advanced through the commits in E-006–E-013;

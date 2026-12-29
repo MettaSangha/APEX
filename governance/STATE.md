@@ -16,7 +16,7 @@
 | Repository | `C:/Users/metta/Desktop/APEX` |
 | Remote | `https://github.com/MettaSangha/APEX.git` |
 | Branch (checkout) | `research/net-cost-evaluation` |
-| HEAD | `2a21f36b4b378827e1254b2b4030703a8d8a27f8` (`2a21f36`) |
+| HEAD | `4a0232d9bf622bbba42bb9a798c1c5be8e919ea4` (`4a0232d`) | re-pinned 2026-12-28 ~18:45 Haiti; this edit is uncommitted |
 | `main` | `2b33d77d34ee61a0592a059e90b0c17dce7c15c1` (`2b33d77`) |
 | `origin/main` | `f6c933b54b8d354d7fa7c50a92e3d363cfc972cc` (`f6c933b`, PR #18) |
 | `main` vs `origin/main` | 0 ahead / 2 behind |

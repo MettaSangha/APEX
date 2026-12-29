@@ -1,0 +1,52 @@
+{
+  "bundle_sha256": "4bcc6a492092a60a0b94e651606866367da6f589277d10cc49e41ba1eb8837e5",
+  "file_count": 9,
+  "files": [
+    {
+      "bytes": 24012,
+      "path": "acceptance.json",
+      "sha256": "b3d8f6f4828e76ff558ecab0d6e53e3a8e2c59b1a4af4884153557cd98328ff9"
+    },
+    {
+      "bytes": 1837,
+      "path": "REPORT.md",
+      "sha256": "b258682ce02da9642567223832c3e81bc7d9d05782a0a5476fb3bdbc5dcb049a"
+    },
+    {
+      "bytes": 2824616,
+      "path": "SENS-high_cost\\candidates.json",
+      "sha256": "1787434e0da77db00054f3af2e78609a7fd17447849d23df7a47a2ff3dc5e41b"
+    },
+    {
+      "bytes": 1303088,
+      "path": "SENS-high_cost\\evidence\\candidate_metrics.jsonl",
+      "sha256": "72d66d1dfa4754aecca939aaa7d71c63d8148b9e28161a963805baa4cb272398"
+    },
+    {
+      "bytes": 2,
+      "path": "SENS-high_cost\\evidence\\coverage_rejections.json",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "bytes": 820,
+      "path": "SENS-high_cost\\evidence\\events.jsonl",
+      "sha256": "4a20484bb03169d44663c3ffd42fa8e032abf900fb75db804809fbfe4eca8b74"
+    },
+    {
+      "bytes": 876,
+      "path": "SENS-high_cost\\evidence\\fold_results.jsonl",
+      "sha256": "301e0127694d713287a6c22953924f9e283a4a3fc269af2712a1e34763a92667"
+    },
+    {
+      "bytes": 2,
+      "path": "SENS-high_cost\\evidence\\rejected_candidates.json",
+      "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "bytes": 4888552,
+      "path": "SENS-high_cost\\manifest.json",
+      "sha256": "4627e046401b1b5c3a9ee1742031460d0a41134c344fcbc4c34cb0c6016f603f"
+    }
+  ],
+  "root": "C:\\Users\\metta\\Desktop\\APEX\\reports\\economic_sensitivity_final\\high_cost"
+}
